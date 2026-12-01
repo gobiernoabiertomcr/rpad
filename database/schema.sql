@@ -1158,3 +1158,90 @@ CREATE TABLE `dato_quincena_votos` (
   KEY `fk_dato_quincena_votos_persona` (`persona_id`),
   CONSTRAINT `fk_dato_quincena_votos_persona` FOREIGN KEY (`persona_id`) REFERENCES `dato_quincena_votacion_personas` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =====================================================
+-- Datito en Datasets (database/updates/migracion-datito.sql): la configuración, en una sola fila (id = 1, apagado, con los límites
+-- 10 por hora por persona, 60 por hora por conexión y 500 por día en el sitio); los cupos y los votos de «¿Te sirvió?», por tipo,
+-- clave (un hash: ni la IP ni el identificador del navegador) y ventana; el uso de cada día; lo que falló, con el dataset si hay
+-- (borrarlo lo deja en NULL); los datasets mostrados cada día (borrarlo borra sus filas); y la caché del catálogo del portal y de los
+-- archivos leídos. Ninguna apunta a otra de las siete
+-- =====================================================
+CREATE TABLE `datito_config` (
+  `id` tinyint(4) NOT NULL,
+  `estado` enum('apagado','piloto','publico') NOT NULL DEFAULT 'apagado',
+  `limite_persona_hora` smallint(6) NOT NULL DEFAULT 10,
+  `limite_conexion_hora` smallint(6) NOT NULL DEFAULT 60,
+  `limite_sitio_dia` int(11) NOT NULL DEFAULT 500,
+  `limpieza_at` datetime DEFAULT NULL,
+  `catalogo_at` datetime DEFAULT NULL,
+  `cambiado_por` int(11) DEFAULT NULL,
+  `cambiado_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `fk_datito_config_usuario` (`cambiado_por`),
+  CONSTRAINT `fk_datito_config_usuario` FOREIGN KEY (`cambiado_por`) REFERENCES `usuarios` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `datito_config` (`id`) VALUES (1);
+
+CREATE TABLE `datito_cupos` (
+  `tipo` enum('persona','conexion','sitio','voto') NOT NULL,
+  `clave` char(64) NOT NULL,
+  `ventana` varchar(13) NOT NULL,
+  `cantidad` int(11) NOT NULL DEFAULT 0,
+  `creado_at` datetime NOT NULL,
+  PRIMARY KEY (`tipo`, `clave`, `ventana`),
+  KEY `idx_datito_cupos_creado` (`creado_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `datito_uso` (
+  `fecha` date NOT NULL,
+  `preguntas` int(11) NOT NULL DEFAULT 0,
+  `llamadas` int(11) NOT NULL DEFAULT 0,
+  `redactadas` int(11) NOT NULL DEFAULT 0,
+  `errores` int(11) NOT NULL DEFAULT 0,
+  `archivos_no_leidos` int(11) NOT NULL DEFAULT 0,
+  `votos_si` int(11) NOT NULL DEFAULT 0,
+  `tokens_entrada` bigint(20) NOT NULL DEFAULT 0,
+  `tokens_salida` bigint(20) NOT NULL DEFAULT 0,
+  `tokens_cache_escritura` bigint(20) NOT NULL DEFAULT 0,
+  `tokens_cache_lectura` bigint(20) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`fecha`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `datito_fallidas` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `creada_at` datetime NOT NULL,
+  `pregunta` varchar(600) NOT NULL,
+  `motivo` enum('no_esta','sin_filas','cuenta','no_sirvio') NOT NULL,
+  `dataset_id` int(11) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_datito_fallidas_creada` (`creada_at`),
+  KEY `fk_datito_fallidas_dataset` (`dataset_id`),
+  CONSTRAINT `fk_datito_fallidas_dataset` FOREIGN KEY (`dataset_id`) REFERENCES `datasets` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `datito_mostrados` (
+  `fecha` date NOT NULL,
+  `dataset_id` int(11) NOT NULL,
+  `veces` int(11) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`fecha`, `dataset_id`),
+  KEY `fk_datito_mostrados_dataset` (`dataset_id`),
+  CONSTRAINT `fk_datito_mostrados_dataset` FOREIGN KEY (`dataset_id`) REFERENCES `datasets` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `datito_catalogo` (
+  `slug` varchar(120) NOT NULL,
+  `datos` mediumtext NOT NULL,
+  `leido_at` datetime NOT NULL,
+  PRIMARY KEY (`slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `datito_archivos` (
+  `recurso_id` varchar(64) NOT NULL,
+  `url` varchar(1000) NOT NULL,
+  `columnas` text NOT NULL,
+  `filas` mediumblob NOT NULL,
+  `bytes` int(11) NOT NULL,
+  `leido_at` datetime NOT NULL,
+  PRIMARY KEY (`recurso_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

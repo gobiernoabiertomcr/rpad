@@ -22,7 +22,7 @@ Historia y motivos, en las specs:
 
 ## Base de datos
 
-- 59 tablas (ver `database/schema.sql`).
+- 66 tablas (ver `database/schema.sql`).
   Usuarios:
   `usuarios` (rol, cargo, vínculo, `sesion_version`), `usuarios_tokens` (links de acceso, solo el hash), `usuarios_auditoria` (historial del panel), `usuarios_licencias` (licencias; nunca se borran, se anulan) y `usuarios_firmas` (firma de cada usuario para las notas).
   Notas de auditoría:
@@ -39,6 +39,7 @@ Historia y motivos, en las specs:
   El dato de la quincena:
   `dato_quincena_ediciones`, `dato_quincena_propuestas` y `dato_quincena_adjuntos`, y su correo:
   `dato_quincena_correo_config`, `dato_quincena_destinatarios`, `dato_quincena_correos` y `dato_quincena_envios`, la principal que elige el equipo, `dato_quincena_principal_equipo`, y su votación: `dato_quincena_votantes`, `dato_quincena_votaciones`, `dato_quincena_votacion_personas` y `dato_quincena_votos` (ver abajo).
+  Datito: siete tablas, descriptas en `datito.md`.
 - Campos JSON validados en `cambios_pendientes` (datos_nuevos, datos_anteriores)
 - Foreign keys con CASCADE en deletes relevantes
 

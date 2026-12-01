@@ -25,9 +25,10 @@ const VERSION = '20261204';
 // hábiles, spec 2026-10-27-feriados-en-notas, 6; la confirmación de «Anular» que avisa que una licencia cargada desde Mi espacio
 // también se borra de ahí, spec 2026-10-28-mi-espacio-licencia-anulada, 2.1; lo que dice de la reiteración una licencia sin persona
 // autorizada, spec 2026-11-03-reiteracion-bimestral, 5; la ayuda del lector nombra El dato de la quincena, spec 2026-11-07-dato-quincena,
-// 11, con el número siguiente al más alto de este archivo): su versión es propia (solo la usa configuracion.html; es independiente de
-// VERSION_FERIADOS)
-const VERSION_PANTALLAS = '20261228';
+// 11, con el número siguiente al más alto de este archivo; la quinta pestaña, Datito, que al mostrarla llama a cargarDatito de
+// datito-config.js, spec 2026-11-30-datito-en-datasets, 7, otra vez con el número siguiente al más alto): su versión es propia (solo
+// la usa configuracion.html; es independiente de VERSION_FERIADOS)
+const VERSION_PANTALLAS = '20261241';
 // areas.js (reescrito para la pestaña Áreas de Configuración, spec 2026-10-24-configuracion, 4 y 6), que en areas.html cargaba
 // ?v=20261204: un areas.js viejo en la caché con el HTML nuevo rompería la pestaña. Su versión es propia (solo la usa
 // configuracion.html)
@@ -123,6 +124,15 @@ const VERSION_MI_ESPACIO = '20261235';
 // del equipo —la franja, las marcas, el diálogo y el rótulo de la tarjeta—, spec 2026-11-21-dato-quincena-principal-equipo, 4). Su
 // versión es propia
 const VERSION_DATO_QUINCENA = '20261239';
+// datito.js y datito.css (el panel de Datito en Datasets y en el detalle, spec 2026-11-30-datito-en-datasets, 1 y 9): una hoja
+// propia, solo en esas dos páginas, así no sube VERSION_CSS en las 15. El número siguiente al más alto de este archivo cuando se
+// crearon. Sus versiones son propias
+const VERSION_DATITO = '20261240';
+const VERSION_DATITO_CSS = '20261240';
+// datito-config.js (la pestaña Configuración → Datito, la quinta: el estado, los límites, el mes, los más consultados y lo que
+// falló, spec 2026-11-30-datito-en-datasets, 7): el número siguiente al más alto de este archivo cuando se creó (el mismo que
+// VERSION_PANTALLAS, que subió con ella; son independientes). Su versión es propia (solo la usa configuracion.html)
+const VERSION_DATITO_CONFIG = '20261241';
 const DIRECTORIO = new URL('../public/', import.meta.url);
 const paginas = fs.readdirSync(DIRECTORIO).filter(nombre => nombre.endsWith('.html'));
 const leer = (pagina) => fs.readFileSync(new URL(pagina, DIRECTORIO), 'utf8');
@@ -176,17 +186,32 @@ describe('páginas', () => {
     assert.ok(posicion('usuarios') !== -1 && posicion('usuarios') < posicion('areas'), 'areas.js después de usuarios.js');
     // Todos, en el orden de siempre y a secas (sin defer ni otros atributos)
     assert.deepEqual(scripts, ['js/config.js', `js/auth.js?v=${VERSION}`, `js/main.js?v=${VERSION}`, `js/api.js?v=${VERSION}`,
-      `js/usuarios.js?v=${VERSION_PANTALLAS}`, `js/areas.js?v=${VERSION_AREAS}`, `js/feriados.js?v=${VERSION_FERIADOS}`]);
+      `js/usuarios.js?v=${VERSION_PANTALLAS}`, `js/areas.js?v=${VERSION_AREAS}`, `js/feriados.js?v=${VERSION_FERIADOS}`,
+      `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`]);
     assert.equal(html.match(/<script\b/g).length, scripts.length, 'ningún <script> con otros atributos');
   });
 
-  // feriados.js va al final, después de areas.js: usuarios.js llama a su cargarFeriados al mostrar la pestaña Feriados (spec
+  // feriados.js va después de areas.js: usuarios.js llama a su cargarFeriados al mostrar la pestaña Feriados (spec
   // 2026-10-26-feriados, 4)
-  it(`configuracion.html: feriados.js con la versión ${VERSION_FERIADOS}, una sola vez, el último (después de usuarios.js y areas.js)`, () => {
+  it(`configuracion.html: feriados.js con la versión ${VERSION_FERIADOS}, una sola vez, después de usuarios.js y areas.js`, () => {
     const scripts = [...leer('configuracion.html').matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
     assert.deepEqual(scripts.filter(src => src.startsWith('js/feriados.js')), [`js/feriados.js?v=${VERSION_FERIADOS}`]);
-    assert.equal(scripts.at(-1), `js/feriados.js?v=${VERSION_FERIADOS}`);
+    const posicion = (nombre) => scripts.findIndex(src => src.startsWith(`js/${nombre}.js`));
+    assert.ok(posicion('areas') !== -1 && posicion('areas') < posicion('feriados'), 'después de areas.js');
     assert.ok(Number(VERSION_FERIADOS) > Number(VERSION_REPORTES), 'mayor que la más alta cuando se sumó');
+  });
+
+  // datito-config.js va al final, después de feriados.js: usuarios.js llama a su cargarDatito al mostrar la pestaña Datito (spec
+  // 2026-11-30-datito-en-datasets, 7 y 9)
+  it(`configuracion.html: datito-config.js con la versión ${VERSION_DATITO_CONFIG}, una sola vez, el último (después de feriados.js)`, () => {
+    const scripts = [...leer('configuracion.html').matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
+    assert.deepEqual(scripts.filter(src => src.startsWith('js/datito-config.js')), [`js/datito-config.js?v=${VERSION_DATITO_CONFIG}`]);
+    assert.equal(scripts.at(-1), `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`);
+    assert.equal(scripts.at(-2), `js/feriados.js?v=${VERSION_FERIADOS}`);
+    // Solo Configuración la carga
+    for (const pagina of paginas.filter(nombre => nombre !== 'configuracion.html')) {
+      assert.doesNotMatch(leer(pagina), /datito-config\.js/, pagina);
+    }
   });
 
   // La página (spec 1 y 6): el título, el h1 con la ruedita, las tres pestañas y el botón de cada una, y lo de Áreas con los ids
@@ -203,18 +228,18 @@ describe('páginas', () => {
 
     it('el título, la descripción y el h1 "Configuración" con la ruedita decorativa', () => {
       assert.ok(html().includes('<title>Configuración - RPAD</title>'));
-      assert.ok(html().includes('<meta name="description" content="Usuarios, licencias, áreas responsables y feriados del RPAD">'));
+      assert.ok(html().includes('<meta name="description" content="Usuarios, licencias, áreas responsables, feriados y Datito del RPAD">'));
       const h1 = bloque(/<h1 class="page-title">[\s\S]*?<\/h1>/);
       assert.match(h1, /<svg aria-hidden="true"[^>]*><path d="M12\.22 2h-\.44/);
       assert.equal(h1.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<[^>]+>/g, '').trim(), 'Configuración');
     });
 
-    it('las pestañas Usuarios, Licencias, Áreas y Feriados; "Nueva área", oculta, después de "Nuevo usuario"; la vista Áreas, oculta, después de Licencias', () => {
+    it('las pestañas Usuarios, Licencias, Áreas, Feriados y Datito; "Nueva área", oculta, después de "Nuevo usuario"; la vista Áreas, oculta, después de Licencias', () => {
       const pestanas = [...bloque(/<div class="usuario-pestanas pagina-pestanas" id="pagina-pestanas" role="tablist">[\s\S]*?<\/div>/)
         .matchAll(/<button type="button" class="usuario-pestana[^"]*" data-vista="([^"]+)" role="tab" aria-selected="(true|false)">([^<]+)<\/button>/g)]
         .map(([, vista, elegida, texto]) => [vista, elegida, texto]);
       assert.deepEqual(pestanas, [['usuarios', 'true', 'Usuarios'], ['licencias', 'false', 'Licencias'], ['areas', 'false', 'Áreas'],
-        ['feriados', 'false', 'Feriados']]);
+        ['feriados', 'false', 'Feriados'], ['datito', 'false', 'Datito']]);
       const posicion = (texto) => html().indexOf(texto);
       assert.match(html(), /<button type="button" class="btn btn-primary" id="btn-nueva-area" hidden>\s*<svg aria-hidden="true"[^>]*>[\s\S]*?<\/svg>\s*Nueva área\s*<\/button>/);
       assert.ok(posicion('id="btn-nuevo-usuario"') < posicion('id="btn-nueva-area"'), '"Nueva área" después de "Nuevo usuario"');
@@ -285,7 +310,8 @@ describe('páginas', () => {
   describe('configuracion.html: la pestaña Feriados', () => {
     const html = () => leer('configuracion.html');
     const bloque = (patron) => html().match(patron)?.[0] ?? '';
-    const vista = () => bloque(/<div id="vista-feriados" hidden>[\s\S]*?(?=\s*<!-- Footer -->)/);
+    // Hasta lo que sigue: la vista de Datito (spec 2026-11-30-datito-en-datasets, 7) y el footer
+    const vista = () => bloque(/<div id="vista-feriados" hidden>[\s\S]*?(?=\s*<!-- (?:Datito|Footer))/);
     const IDS_DE_FERIADOS = ['btn-nuevo-feriado', 'vista-feriados', 'feriados-aviso', 'titulo-feriados', 'feriados-anio',
       'feriados-filtros', 'feriados-lista', 'feriados-vacio', 'feriados-anuncio'];
     const posicion = (texto) => html().indexOf(texto);
@@ -474,6 +500,92 @@ describe('páginas', () => {
     });
   });
 
+  // La quinta pestaña (spec 2026-11-30-datito-en-datasets, 7): la vista con los contenedores fijos donde datito-config.js arma cada
+  // tarjeta, sin botón en el encabezado, y una sola región viva (#datito-anuncio: lo que se vuelve a dibujar no lleva aria-live ni
+  // role="status")
+  describe('configuracion.html: la pestaña Datito', () => {
+    const html = () => leer('configuracion.html');
+    const bloque = (patron) => html().match(patron)?.[0] ?? '';
+    const vista = () => bloque(/<div id="vista-datito" hidden>[\s\S]*?(?=\s*<!-- Footer -->)/);
+    const posicion = (texto) => html().indexOf(texto);
+    const IDS_DE_DATITO = ['vista-datito', 'datito-aviso', 'datito-tarjetas', 'titulo-datito-estado', 'datito-estado', 'titulo-datito-mes',
+      'datito-mes', 'titulo-datito-consultados', 'datito-consultados', 'titulo-datito-fallidas', 'datito-fallidas-cuenta', 'datito-fallidas',
+      'datito-anuncio'];
+
+    it('la vista, oculta, después de la de Feriados y antes del footer; sin botón en el encabezado', () => {
+      assert.ok(html().includes('<div id="vista-datito" hidden>'));
+      assert.ok(posicion('id="vista-feriados"') < posicion('id="vista-datito"'), 'Datito después de Feriados');
+      assert.ok(posicion('id="vista-datito"') < posicion('<footer class="footer">'), 'dentro del contenido, antes del footer');
+      assert.ok(vista(), 'la vista se encuentra');
+      const encabezado = bloque(/<div class="page-header">[\s\S]*?(?=<div class="usuario-pestanas)/);
+      assert.ok(encabezado.includes('id="btn-nuevo-usuario"'), 'el encabezado se encuentra');
+      assert.doesNotMatch(encabezado, /datito/i);
+    });
+
+    it('sus ids están una sola vez, dentro de la vista, y ninguno empieza con dc- (los que arma datito-config.js)', () => {
+      const ids = [...html().matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], 'ningún id repetido');
+      for (const id of IDS_DE_DATITO) {
+        assert.equal(ids.filter(otro => otro === id).length, 1, id);
+        assert.ok(id === 'vista-datito' || vista().includes(`id="${id}"`), `${id} dentro de la vista`);
+      }
+      assert.deepEqual(ids.filter(id => id.startsWith('dc-')), []);
+    });
+
+    it('las cuatro tarjetas con su título, en el orden de la spec, dentro de #datito-tarjetas (oculta hasta que llegan los datos)', () => {
+      assert.match(vista(), /<div id="datito-aviso"><div class="loading"><div class="spinner"><\/div><\/div><\/div>/);
+      assert.match(vista(), /<div class="dc-grilla" id="datito-tarjetas" hidden>/);
+      const titulos = [...vista().matchAll(/<section class="ar-tarjeta[^"]*" aria-labelledby="(titulo-datito-[a-z]+)">\s*<div class="ar-cabeza"><h2 id="\1"(?: tabindex="-1")?>([^<]+)<\/h2>/g)]
+        .map(([, id, texto]) => [id, texto]);
+      assert.deepEqual(titulos, [['titulo-datito-estado', 'Estado y límites'], ['titulo-datito-mes', 'El mes'],
+        ['titulo-datito-consultados', 'Los más consultados'], ['titulo-datito-fallidas', 'Lo que falló']]);
+      // Al borrar la última pregunta, el foco va al título de su tarjeta
+      assert.match(vista(), /<h2 id="titulo-datito-fallidas" tabindex="-1">Lo que falló<\/h2><span id="datito-fallidas-cuenta"><\/span>/);
+      for (const id of ['datito-estado', 'datito-mes', 'datito-consultados', 'datito-fallidas']) {
+        assert.match(vista(), new RegExp(`<div id="${id}"></div>`), id);
+      }
+    });
+
+    it('«Lo que falló» dice lo que se tapa y lo que no, sin prometer que van sin datos personales (Ruling 62)', () => {
+      assert.ok(vista().includes('<p class="dc-bajada">Las preguntas de los últimos 90 días que Datito no pudo resolver o que alguien '
+        + 'marcó que no le sirvieron, con los correos y los números largos tapados (los nombres y las direcciones, no). Se borran solas '
+        + 'a los 90 días.</p>'));
+      assert.doesNotMatch(vista(), /sin datos personales/);
+    });
+
+    it('#datito-anuncio es la única región viva de la vista, fuera de las tarjetas', () => {
+      assert.match(vista(), /<p class="sr-only" id="datito-anuncio" role="status"><\/p>/);
+      assert.equal(vista().match(/role="(status|alert|log)"/g)?.length, 1);
+      assert.doesNotMatch(vista(), /aria-live/);
+      const tarjetas = bloque(/<div class="dc-grilla" id="datito-tarjetas" hidden>[\s\S]*?(?=\s*<p class="sr-only" id="datito-anuncio")/);
+      assert.ok(tarjetas && !tarjetas.includes('datito-anuncio'), 'fuera de las tarjetas');
+    });
+
+    it('el foco visible de la vista, como el de Áreas y Feriados', () => {
+      const estilo = bloque(/<style>[\s\S]*?<\/style>/);
+      const anillo = 'outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 5px var(--sol-fuerte);';
+      assert.ok(estilo.includes(`#vista-datito :focus-visible { ${anillo} }`));
+    });
+
+    // Se ve como Áreas y Feriados: sus estilos van en el mismo <style>, después de los de Feriados, y toda var() que usan se define en
+    // main.css o en este <style>
+    it('los estilos .dc-* van después de los .fe-*, con los tokens que ya tiene la página', () => {
+      const estilo = bloque(/<style>[\s\S]*?<\/style>/);
+      const primeraDc = estilo.indexOf('.dc-');
+      assert.ok(primeraDc > estilo.lastIndexOf('.fe-pie-izquierda'), 'después de los de Feriados');
+      assert.ok(primeraDc < estilo.indexOf('@media (max-width: 768px)'), 'antes de las del teléfono');
+      const reglasDc = estilo.split('\n').filter(linea => linea.includes('.dc-') || linea.includes('#vista-datito'));
+      assert.ok(reglasDc.length > 5, 'hay reglas .dc-*');
+      const css = fs.readFileSync(new URL('../public/css/main.css', import.meta.url), 'utf8') + estilo;
+      for (const linea of reglasDc) {
+        for (const [, variable] of linea.matchAll(/var\((--[\w-]+)\)/g)) {
+          assert.ok(new RegExp(`${variable}\\s*:`).test(css), `${variable} definida`);
+        }
+      }
+      assert.doesNotMatch(reglasDc.join('\n'), /text-transform:\s*uppercase/);
+    });
+  });
+
   // Correos pasó a pestañas (spec 2026-10-17-correos-pestanas)
   it(`correos.html: correos.js con la versión ${VERSION_CORREOS}`, () => {
     assert.ok(leer('correos.html').includes(`js/correos.js?v=${VERSION_CORREOS}"`));
@@ -509,7 +621,8 @@ describe('páginas', () => {
   for (const [pagina, script, version] of [['datasets.html', 'datasets', VERSION_PUBLICAS], ['dataset.html', 'dataset-detail', VERSION_PUBLICAS],
     ['calendario.html', 'calendario', VERSION_PUBLICAS], ['index.html', 'dashboard', VERSION_PORTADA], ['seguimiento.html', 'seguimiento', VERSION_SEGUIMIENTO],
     ['reportes.html', 'reportes', VERSION_REPORTES], ['notas.html', 'notas', VERSION_NOTAS], ['proyectos.html', 'proyectos', VERSION_PROYECTOS],
-    ['mi-espacio.html', 'mi-espacio', VERSION_MI_ESPACIO], ['dato-quincena.html', 'dato-quincena', VERSION_DATO_QUINCENA]]) {
+    ['mi-espacio.html', 'mi-espacio', VERSION_MI_ESPACIO], ['dato-quincena.html', 'dato-quincena', VERSION_DATO_QUINCENA],
+    ['datasets.html', 'datito', VERSION_DATITO], ['dataset.html', 'datito', VERSION_DATITO]]) {
     it(`${pagina}: ${script}.js con la versión ${version}, después de api.js`, () => {
       const scripts = [...leer(pagina).matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
       assert.deepEqual(scripts.filter(src => src.startsWith(`js/${script}.js`)), [`js/${script}.js?v=${version}`]);
@@ -517,6 +630,47 @@ describe('páginas', () => {
       assert.ok(posicion('api') !== -1 && posicion('api') < posicion(script), `${script}.js después de api.js`);
     });
   }
+
+  // Datito (spec 2026-11-30-datito-en-datasets, 1 y 9): solo Datasets y el detalle cargan datito.js y su hoja, una vez cada uno;
+  // la hoja va después de publico.css (usa sus tokens), y los contenedores fijos donde datito.js arma los llamados van ocultos
+  // (sin Datito disponible, la página queda como antes)
+  describe('Datito: el script, la hoja y los contenedores', () => {
+    const CON_DATITO = ['datasets.html', 'dataset.html'];
+    for (const pagina of paginas) {
+      it(`${pagina}: datito.js y datito.css ${CON_DATITO.includes(pagina) ? `con ?v=${VERSION_DATITO} y ?v=${VERSION_DATITO_CSS}` : 'no'}`, () => {
+        const html = leer(pagina);
+        assert.deepEqual(html.match(/js\/datito\.js[^"]*"/g) ?? [], CON_DATITO.includes(pagina) ? [`js/datito.js?v=${VERSION_DATITO}"`] : []);
+        assert.deepEqual(html.match(/css\/datito\.css[^"]*"/g) ?? [], CON_DATITO.includes(pagina) ? [`css/datito.css?v=${VERSION_DATITO_CSS}"`] : []);
+      });
+    }
+
+    for (const pagina of CON_DATITO) {
+      it(`${pagina}: <link rel="stylesheet" href="css/datito.css?v=…"> después de publico.css, y datito.js a secas, el último`, () => {
+        const html = leer(pagina);
+        assert.ok(html.includes(`<link rel="stylesheet" href="css/datito.css?v=${VERSION_DATITO_CSS}">`));
+        assert.ok(html.indexOf('css/publico.css?v=') < html.indexOf('css/datito.css?v='), 'después de publico.css');
+        const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
+        assert.equal(scripts.at(-1), `js/datito.js?v=${VERSION_DATITO}`);
+      });
+    }
+
+    it('datasets.html: #datito-llamado oculto, debajo de las herramientas, y #datito-vacio oculto, dentro de #empty-state', () => {
+      const html = leer('datasets.html');
+      assert.equal(html.match(/id="datito-llamado"/g)?.length, 1);
+      assert.equal(html.match(/id="datito-vacio"/g)?.length, 1);
+      assert.match(html, /<div class="herramientas">[\s\S]*?<\/div>\s*<\/div>\s*<\/div>\s*(?:<!--[^>]*-->\s*)?<div id="datito-llamado" class="hidden"><\/div>/);
+      assert.match(html, /<div id="empty-state" class="vacio hidden">[\s\S]*?<div id="datito-vacio" class="hidden"><\/div>\s*<\/div>/);
+      assert.ok(html.indexOf('id="datito-llamado"') < html.indexOf('id="resultado"'), 'antes del resultado');
+      assert.doesNotMatch(html, /id="datito-detalle"/);
+    });
+
+    it('dataset.html: #datito-detalle oculto, dentro de #dataset-cabeza', () => {
+      const html = leer('dataset.html');
+      assert.equal(html.match(/id="datito-detalle"/g)?.length, 1);
+      assert.match(html, /<div class="detalle-cabeza hidden" id="dataset-cabeza">[\s\S]*?<div class="detalle-temas" id="dataset-temas"><\/div>\s*(?:<!--[^>]*-->\s*)?<div id="datito-detalle" class="hidden"><\/div>\s*<\/div>/);
+      assert.doesNotMatch(html, /id="datito-(llamado|vacio)"/);
+    });
+  });
 
   // Gestión pasa a llamarse Proyectos (spec 2026-10-25-proyectos, 1 y 11): la página vieja y su script ya no están (su dirección la
   // redirige app.js a proyectos.html: tests/proyectos-api.test.js)

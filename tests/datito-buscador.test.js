@@ -1,0 +1,519 @@
+// Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 2.3, pasos 4 a 7, y 3): las reglas puras del
+// buscador (BM25 con palabras vacías, recorte, prefijo de rescate y sinónimos, el de la maqueta), los candidatos, el archivo
+// legible, la búsqueda en las filas y la validación de las dos salidas del modelo. Puro: sin base ni Date local.
+// El catálogo (tests/fixtures/datito/catalogo.json) y las filas son inventados: ningún nombre ni cifra de producción.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  SINONIMOS, UMBRAL, armarIndice, buscar, palabrasQueFaltan, candidatos, TOPES_DE_LA_BUSQUEDA,
+  FORMATOS_LEGIBLES, esLegible, elegirArchivo, buscarFilas,
+  TIPOS_DE_ELECCION, TOPES_DE_LAS_SALIDAS, ESQUEMA_ELEGIR, ESQUEMA_REDACTAR, validarEleccion, validarRedaccion
+} from '../services/datitoReglas.js';
+
+const CATALOGO = JSON.parse(fs.readFileSync(new URL('./fixtures/datito/catalogo.json', import.meta.url), 'utf8'));
+const INDICE = armarIndice(CATALOGO);
+const ids = (resultados) => resultados.map((r) => r.id);
+const datasetDe = (id) => CATALOGO.find((d) => d.id === id);
+
+// Un catálogo chico más 20 datasets de relleno, que no comparten palabras con las preguntas: con pocos datasets ningún
+// puntaje llega al umbral, y las reglas del prefijo y del desempate solo se ven por encima de él
+const conRelleno = (datasets) => [
+  ...datasets,
+  ...Array.from({ length: 20 }, (_, i) => ({
+    id: 900 + i, titulo: 'Archivo de relleno', descripcion: 'Texto de relleno sin relación con las preguntas.',
+    etiquetas: ['relleno'], grupos: [], recursos: []
+  }))
+];
+
+describe('el buscador', () => {
+  it('el umbral y la lista de sinónimos de la prueba de viabilidad', () => {
+    assert.equal(UMBRAL, 3);
+    assert.equal(SINONIMOS.colectivo, 'transporte publico');
+    assert.equal(SINONIMOS.bondi, 'transporte publico paradas');
+    assert.equal(SINONIMOS.deportivas, 'deportes infraestructura deportiva');
+    assert.equal(Object.keys(SINONIMOS).length, 25);
+    assert.ok(Object.isFrozen(SINONIMOS));
+  });
+
+  it('«¿Cuántas líneas de colectivo hay?» trae primero el de líneas de transporte, por el sinónimo', () => {
+    const resultados = buscar(INDICE, '¿Cuántas líneas de colectivo hay?');
+    assert.equal(resultados[0].id, 101);
+    assert.ok(ids(resultados).includes(102), 'las paradas también son de transporte público');
+  });
+
+  it('una palabra que solo está en un sinónimo encuentra su dataset («bondi»)', () => {
+    assert.equal(buscar(INDICE, 'paradas del bondi')[0].id, 102);
+  });
+
+  it('«hoteles» trae el de hotelería, por el prefijo', () => {
+    assert.deepEqual(ids(buscar(INDICE, 'hoteles')), [103]);
+    assert.deepEqual(ids(buscar(INDICE, 'HOTEL')), [103]);
+  });
+
+  it('sin tildes ni mayúsculas, con plurales y la vocal final recortados', () => {
+    assert.equal(buscar(INDICE, 'INFRACCIÓN de transito')[0].id, 109);
+    assert.equal(buscar(INDICE, 'el siniestro vial')[0].id, 108);
+    assert.equal(buscar(INDICE, 'directora general')[0].id, 104);
+  });
+
+  it('«no está»: lo que se parece por una palabra no pasa el umbral', () => {
+    // «barrio» está en dos descripciones, pero ni «consumo» ni «gas» están en el catálogo
+    assert.deepEqual(buscar(INDICE, '¿Hay datos de consumo de gas por barrio?'), []);
+    assert.deepEqual(buscar(INDICE, '¿Dónde hay farmacias de turno?'), []);
+  });
+
+  it('devuelve { id, puntaje }, de mayor a menor, todos sobre el umbral y hasta n (5 por defecto)', () => {
+    const resultados = buscar(INDICE, 'transporte tránsito salud elecciones presupuesto escala hotelería directores');
+    assert.equal(resultados.length, 5);
+    for (const r of resultados) {
+      assert.deepEqual(Object.keys(r), ['id', 'puntaje']);
+      assert.ok(r.puntaje >= UMBRAL);
+    }
+    for (let i = 1; i < resultados.length; i++) assert.ok(resultados[i - 1].puntaje >= resultados[i].puntaje);
+    assert.equal(buscar(INDICE, 'transporte tránsito salud elecciones presupuesto escala', 2).length, 2);
+    assert.ok(buscar(INDICE, 'transporte tránsito salud elecciones presupuesto escala hotelería directores', 20).length > 5);
+  });
+
+  it('a igual puntaje, desempata por título', () => {
+    const indice = armarIndice(conRelleno([
+      { id: 1, titulo: 'Zeta de transporte', descripcion: '', etiquetas: [], grupos: [], recursos: [] },
+      { id: 2, titulo: 'Alfa de transporte', descripcion: '', etiquetas: [], grupos: [], recursos: [] }
+    ]));
+    const resultados = buscar(indice, 'transporte');
+    assert.deepEqual(ids(resultados), [2, 1]);
+    assert.equal(resultados[0].puntaje, resultados[1].puntaje);
+  });
+
+  it('el prefijo es de rescate: desde 5 letras, solo si la palabra no está en ningún dataset', () => {
+    const indice = armarIndice(conRelleno([
+      { id: 1, titulo: 'Hotelería', descripcion: 'Establecimientos hoteleros', etiquetas: ['hoteleros', 'hotelera'], grupos: [], recursos: [] }
+    ]));
+    assert.deepEqual(ids(buscar(indice, 'hotel')), [1]);
+    assert.deepEqual(buscar(indice, 'hote'), [], 'con 4 letras no se busca por prefijo');
+    // «hotel» encuentra «hoteleri» y «hoteler» a mitad de peso: la mitad de lo que suman las dos palabras enteras
+    const [porPrefijo] = buscar(indice, 'hotel');
+    const [enteras] = buscar(indice, 'hotelería hoteleros');
+    assert.ok(Math.abs(porPrefijo.puntaje - enteras.puntaje / 2) < 1e-9);
+
+    const conLaPalabra = armarIndice(conRelleno([
+      { id: 1, titulo: 'Hotelería', descripcion: 'Establecimientos hoteleros', etiquetas: ['hoteleros', 'hotelera'], grupos: [], recursos: [] },
+      { id: 2, titulo: 'Hotel escuela', descripcion: '', etiquetas: [], grupos: [], recursos: [] }
+    ]));
+    assert.deepEqual(ids(buscar(conLaPalabra, 'hotel')), [2], 'si la palabra está, manda ella');
+  });
+
+  it('el prefijo no se aplica a las palabras que suma un sinónimo («público» traía «publicidad»)', () => {
+    const indice = armarIndice(conRelleno([
+      { id: 1, titulo: 'Pauta publicitaria', descripcion: 'Gasto en publicidad oficial por medio.', etiquetas: ['publicidad'], grupos: [], recursos: [] },
+      { id: 2, titulo: 'Transporte escolar', descripcion: '', etiquetas: [], grupos: [], recursos: [] }
+    ]));
+    assert.deepEqual(ids(buscar(indice, 'colectivo')), [2]);
+  });
+
+  it('pesa el título ×3, las etiquetas ×2 y los grupos, la descripción y los nombres de los recursos ×1', () => {
+    const base = { descripcion: '', etiquetas: [], grupos: [], recursos: [] };
+    const indice = armarIndice(conRelleno([
+      { ...base, id: 1, titulo: 'Cisternas' },
+      { ...base, id: 2, titulo: 'Uno', etiquetas: ['cisternas'] },
+      { ...base, id: 3, titulo: 'Dos', grupos: ['Cisternas'] },
+      { ...base, id: 4, titulo: 'Tres', descripcion: 'Cisternas' },
+      { ...base, id: 5, titulo: 'Cuatro', recursos: [{ id: 'r', nombre: 'Cisternas', formato: 'CSV', url: '', cargado: '', columnas: [] }] }
+    ]));
+    const indice2 = armarIndice(conRelleno([{ ...base, id: 1, titulo: 'Cisternas' }]));
+    const [doc1] = indice.docs;
+    assert.equal(doc1.tf.get('cistern'), 3);
+    assert.deepEqual(indice.docs.slice(1, 5).map((d) => d.tf.get('cistern')), [2, 1, 1, 1]);
+    assert.equal(indice2.docs[0].tf.get('cistern'), 3);
+  });
+
+  it('no tira con entradas raras ni con palabras que son nombres de propiedades de los objetos', () => {
+    assert.deepEqual(buscar(INDICE, ''), []);
+    assert.deepEqual(buscar(INDICE, 'de la los'), [], 'solo palabras vacías');
+    assert.deepEqual(buscar(INDICE, null), []);
+    assert.deepEqual(buscar(INDICE, 42), []);
+    assert.deepEqual(buscar(INDICE, 'constructor toString __proto__ hasOwnProperty valueOf'), []);
+    assert.deepEqual(buscar(armarIndice([]), 'transporte'), []);
+    assert.deepEqual(buscar(armarIndice(null), 'transporte'), []);
+    const raro = armarIndice([{ id: 1, titulo: 'constructor', etiquetas: [{ name: 'x' }, 'prototype'], recursos: [null, {}] }]);
+    assert.deepEqual(buscar(raro, 'toString'), []);
+  });
+});
+
+describe('palabrasQueFaltan', () => {
+  it('nombra las palabras que no están en ningún dataset, ni enteras, ni por prefijo, ni por raíz', () => {
+    assert.deepEqual(palabrasQueFaltan(INDICE, '¿Hay datos de consumo de gas por barrio?'), ['consumo', 'gas']);
+    assert.deepEqual(palabrasQueFaltan(INDICE, '¿Dónde hay farmacias de turno?'), ['farmacias', 'turno']);
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'hoteles'), [], 'la encuentra el prefijo');
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'gasto presupuestario'), [], '«presupuestari» tiene la raíz «presupuest»');
+  });
+
+  it('no nombra los sinónimos, los verbos comunes, los números ni las palabras de menos de 3 letras', () => {
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'cuántos turistas vienen'), []);
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'listado de multas 2026 xy'), []);
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'Farmacias, farmacias'), ['farmacias'], 'sin repetir');
+    assert.deepEqual(palabrasQueFaltan(INDICE, null), []);
+  });
+});
+
+describe('candidatos', () => {
+  const turno = (datasetId) => ({ pregunta: '¿Y el de antes?', respuesta: 'Está en el archivo.', dataset_id: datasetId });
+
+  it('los de la memoria primero, aunque el buscador no los traiga, y después los del buscador', () => {
+    const resultado = candidatos({
+      indice: INDICE, catalogo: CATALOGO, pregunta: '¿Cuántas líneas de colectivo hay?', memoria: [turno(111)], datasetId: null
+    });
+    assert.equal(resultado[0], 111);
+    assert.deepEqual(resultado.slice(1), ids(buscar(INDICE, '¿Cuántas líneas de colectivo hay?', 5)));
+  });
+
+  it('sin repetir, en el orden de la memoria; un id de la memoria que no está en el catálogo (o null) se descarta', () => {
+    const resultado = candidatos({
+      indice: INDICE, catalogo: CATALOGO, pregunta: '¿Cuántas líneas de colectivo hay?',
+      memoria: [turno(999), turno(112), turno(null), turno(101), turno(112)], datasetId: null
+    });
+    assert.deepEqual(resultado.slice(0, 2), [112, 101]);
+    assert.ok(!resultado.includes(999));
+    assert.equal(new Set(resultado).size, resultado.length);
+    assert.equal(resultado.filter((id) => id === 101).length, 1, 'el 101 lo trae también el buscador');
+  });
+
+  it('con alcance, solo ese (aunque haya memoria); un alcance que no está en el catálogo no da candidatos', () => {
+    assert.deepEqual(candidatos({
+      indice: INDICE, catalogo: CATALOGO, pregunta: '¿Cuántas líneas de colectivo hay?', memoria: [turno(111)], datasetId: 104
+    }), [104]);
+    assert.deepEqual(candidatos({ indice: INDICE, catalogo: CATALOGO, pregunta: 'hoteles', memoria: [], datasetId: 999 }), []);
+  });
+
+  it('hasta 5 del buscador y hasta 8 en total', () => {
+    assert.deepEqual(TOPES_DE_LA_BUSQUEDA, { delBuscador: 5, candidatos: 8, filas: 20 });
+    const pregunta = 'transporte tránsito salud elecciones presupuesto escala hotelería directores';
+    const sinMemoria = candidatos({ indice: INDICE, catalogo: CATALOGO, pregunta, memoria: [], datasetId: null });
+    assert.equal(sinMemoria.length, 5);
+
+    // La memoria válida trae hasta 3 turnos; con más (no pasa la validación del pedido) se toman los 3 primeros (Ruling 19), y
+    // con los 5 del buscador son 8
+    const memoria = [turno(111), turno(107), turno(108), turno(109)];
+    const conMemoria = candidatos({ indice: INDICE, catalogo: CATALOGO, pregunta, memoria, datasetId: null });
+    assert.deepEqual(conMemoria, [111, 107, 108, ...sinMemoria]);
+    assert.ok(!conMemoria.includes(109), 'el cuarto turno no cuenta');
+  });
+
+  it('sin memoria ni nada que encontrar, ninguno; no tira con entradas raras', () => {
+    assert.deepEqual(candidatos({ indice: INDICE, catalogo: CATALOGO, pregunta: 'farmacias de turno', memoria: [] }), []);
+    assert.deepEqual(candidatos({ indice: INDICE, catalogo: CATALOGO, pregunta: 'farmacias de turno', memoria: null }), []);
+    assert.deepEqual(candidatos({ indice: armarIndice([]), catalogo: null, pregunta: 'hoteles', memoria: [turno(103)] }), [],
+      'sin catálogo, nada de la memoria existe');
+    assert.deepEqual(candidatos({ indice: INDICE, catalogo: CATALOGO, pregunta: 'hoteles', memoria: 'x' }), [103]);
+    // Ruling 19: sin argumento, o con null, tampoco tira
+    assert.deepEqual(candidatos(null), []);
+    assert.deepEqual(candidatos(), []);
+  });
+});
+
+describe('elegirArchivo', () => {
+  it('los formatos legibles, sin importar mayúsculas', () => {
+    assert.deepEqual(FORMATOS_LEGIBLES, ['CSV', 'XLSX', 'GEOJSON']);
+    assert.ok(Object.isFrozen(FORMATOS_LEGIBLES));
+    assert.ok(esLegible({ formato: 'csv' }));
+    assert.ok(esLegible({ formato: ' GeoJSON ' }));
+    assert.ok(!esLegible({ formato: 'KML' }));
+    assert.ok(!esLegible({ formato: 'XLS' }));
+    assert.ok(!esLegible({}));
+    assert.ok(!esLegible(null));
+  });
+
+  it('el legible de carga más nueva, aunque haya uno no legible más nuevo y aunque no sea el primero', () => {
+    assert.equal(elegirArchivo(datasetDe(101).recursos).id, 'rec-101-geojson');
+    assert.equal(elegirArchivo(datasetDe(110).recursos).id, 'rec-110-xlsx', 'el PDF es más nuevo pero no se lee');
+    const recursos = [
+      { id: 'a', formato: 'CSV', cargado: '2024-01-01' },
+      { id: 'b', formato: 'CSV', cargado: '2025-06-30' },
+      { id: 'c', formato: 'XLSX', cargado: '2025-01-15' }
+    ];
+    assert.equal(elegirArchivo(recursos).id, 'b');
+  });
+
+  it('a igual fecha, el primero; sin fecha, el más viejo', () => {
+    assert.equal(elegirArchivo(datasetDe(106).recursos).id, 'rec-106-geojson');
+    assert.equal(elegirArchivo([{ id: 'a', formato: 'CSV', cargado: null }, { id: 'b', formato: 'CSV', cargado: '2020-01-01' }]).id, 'b');
+  });
+
+  it('el pedido, si es del dataset y legible, aunque sea más viejo', () => {
+    assert.equal(elegirArchivo(datasetDe(101).recursos, 'rec-101-csv').id, 'rec-101-csv');
+    assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-104-2025').id, 'rec-104-2025');
+  });
+
+  it('un pedido que no es legible, o que no está, da el legible más nuevo', () => {
+    assert.equal(elegirArchivo(datasetDe(101).recursos, 'rec-101-kml').id, 'rec-101-geojson');
+    assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-104-pdf').id, 'rec-104-2026');
+    assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-101-csv').id, 'rec-104-2026');
+  });
+
+  it('un dataset sin legibles, sin recursos o con una lista rara da null', () => {
+    assert.equal(elegirArchivo(datasetDe(111).recursos), null);
+    assert.equal(elegirArchivo(datasetDe(111).recursos, 'rec-111-pdf'), null);
+    assert.equal(elegirArchivo([]), null);
+    assert.equal(elegirArchivo(undefined), null);
+    assert.equal(elegirArchivo([null, 7, { formato: 'CSV' }]).formato, 'CSV');
+  });
+});
+
+describe('buscarFilas', () => {
+  const TABLA = {
+    columnas: ['direccion_general', 'nombre', 'designacion', 'observaciones'],
+    filas: [
+      ['Dirección General de Parques y Paseos', 'Persona Inventada Uno', '2026-01-02', ''],
+      ['Dirección General de Tránsito', 'Persona Inventada Dos', '2026-01-02', 'Subr.'],
+      ['Dirección General de Parques Industriales', 'Persona Inventada Tres', '2025-12-01', ''],
+      ['Dirección General de Paseos Costeros', 'Persona Inventada Cuatro', '2025-12-01', 'Jub.']
+    ]
+  };
+
+  it('primero las filas que tienen todos los textos y después las que tienen alguno, en el orden del archivo', () => {
+    const resultado = buscarFilas(TABLA, ['parques', 'paseos']);
+    assert.deepEqual(resultado.map((r) => r.indice), [0, 2, 3]);
+    assert.equal(resultado[0].fila, TABLA.filas[0]);
+  });
+
+  it('sin tildes ni mayúsculas, en los textos y en las celdas', () => {
+    assert.deepEqual(buscarFilas(TABLA, ['TRANSITO']).map((r) => r.indice), [1]);
+    assert.deepEqual(buscarFilas(TABLA, ['tránsito']).map((r) => r.indice), [1]);
+    assert.deepEqual(buscarFilas(TABLA, ['dirección general de  parques y paseos ']).map((r) => r.indice), [0]);
+    assert.deepEqual(buscarFilas(TABLA, ['jub.']).map((r) => r.indice), [3]);
+    const conEspacios = { columnas: ['a'], filas: [['Parques y\tPaseos'], ['  PARQUES   Y PASEOS  '], ['Ñandú']] };
+    assert.deepEqual(buscarFilas(conEspacios, ['parques y paseos']).map((r) => r.indice), [0, 1]);
+    assert.deepEqual(buscarFilas(conEspacios, ['nandu']).map((r) => r.indice), [2]);
+  });
+
+  it('cada texto se busca dentro de una celda, no entre dos', () => {
+    assert.deepEqual(buscarFilas(TABLA, ['paseos persona']), []);
+  });
+
+  it('hasta 20 filas (o el tope que se pida); las de «todas» ocupan el tope antes que las de «alguna»', () => {
+    const muchas = { columnas: ['a', 'b'], filas: Array.from({ length: 30 }, (_, i) => [`fila ${i}`, i < 25 ? 'otra' : 'nada']) };
+    const veinte = buscarFilas(muchas, ['fila']);
+    assert.equal(veinte.length, 20);
+    assert.deepEqual(veinte.map((r) => r.indice), Array.from({ length: 20 }, (_, i) => i));
+    assert.equal(buscarFilas(muchas, ['fila'], 3).length, 3);
+
+    const mezcladas = { columnas: ['a', 'b'], filas: Array.from({ length: 30 }, (_, i) => ['fila', i >= 10 ? 'otra' : '']) };
+    assert.deepEqual(buscarFilas(mezcladas, ['fila', 'otra'], 5).map((r) => r.indice), [10, 11, 12, 13, 14]);
+    assert.deepEqual(buscarFilas(mezcladas, ['fila', 'otra']).map((r) => r.indice),
+      [...Array.from({ length: 20 }, (_, i) => i + 10)]);
+  });
+
+  it('sin textos útiles no busca; las celdas que no son textos se leen como texto', () => {
+    assert.deepEqual(buscarFilas(TABLA, []), []);
+    assert.deepEqual(buscarFilas(TABLA, ['', '   ', 7, null]), [], 'un texto vacío no trae todas las filas');
+    assert.deepEqual(buscarFilas(TABLA, null), []);
+    assert.deepEqual(buscarFilas({ columnas: ['n'], filas: [[1234, null], [5]] }, ['1234']).map((r) => r.indice), [0]);
+    assert.deepEqual(buscarFilas({ columnas: [], filas: null }, ['x']), []);
+    assert.deepEqual(buscarFilas(undefined, ['x']), []);
+  });
+});
+
+// Las palabras de JSON Schema que la salida de forma fija de la API no acepta (skill claude-api, «JSON Schema Limitations»):
+// los topes van en la descripción y los controla el servidor
+const NO_ACEPTADAS = ['minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
+  'minItems', 'maxItems', 'uniqueItems', 'pattern', 'patternProperties', 'minProperties', 'maxProperties'];
+
+// Recorre un esquema y devuelve los problemas: un objeto abierto, un campo no requerido o una palabra no aceptada
+const problemasDelEsquema = (esquema, ruta = '') => {
+  const problemas = [];
+  for (const palabra of NO_ACEPTADAS) if (Object.hasOwn(esquema, palabra)) problemas.push(`${ruta}: ${palabra}`);
+  if (esquema.type === 'object') {
+    if (esquema.additionalProperties !== false) problemas.push(`${ruta}: additionalProperties`);
+    const claves = Object.keys(esquema.properties ?? {}).sort();
+    if (JSON.stringify([...(esquema.required ?? [])].sort()) !== JSON.stringify(claves)) problemas.push(`${ruta}: required`);
+    for (const [clave, sub] of Object.entries(esquema.properties ?? {})) problemas.push(...problemasDelEsquema(sub, `${ruta}.${clave}`));
+  }
+  if (esquema.items) problemas.push(...problemasDelEsquema(esquema.items, `${ruta}[]`));
+  for (const sub of esquema.anyOf ?? []) problemas.push(...problemasDelEsquema(sub, `${ruta}|`));
+  return problemas;
+};
+
+describe('los esquemas de las salidas del modelo', () => {
+  it('los tipos y los topes', () => {
+    assert.deepEqual(TIPOS_DE_ELECCION, ['filas', 'dataset', 'no_esta', 'fuera_de_tema', 'cuenta', 'sin_contexto']);
+    assert.deepEqual(TOPES_DE_LAS_SALIDAS, { buscar: 5, largoDeBuscar: 60, texto: 700, filas: 10 });
+  });
+
+  it('elegir: { tipo, dataset_id, recurso_id, buscar, usa_memoria }, cerrado y sin palabras que la API no acepta', () => {
+    assert.equal(ESQUEMA_ELEGIR.type, 'object');
+    assert.deepEqual(Object.keys(ESQUEMA_ELEGIR.properties), ['tipo', 'dataset_id', 'recurso_id', 'buscar', 'usa_memoria']);
+    assert.deepEqual(ESQUEMA_ELEGIR.properties.tipo.enum, TIPOS_DE_ELECCION);
+    assert.deepEqual(ESQUEMA_ELEGIR.properties.dataset_id.anyOf.map((s) => s.type), ['integer', 'null']);
+    assert.deepEqual(ESQUEMA_ELEGIR.properties.recurso_id.anyOf.map((s) => s.type), ['string', 'null']);
+    assert.equal(ESQUEMA_ELEGIR.properties.buscar.items.type, 'string');
+    assert.equal(ESQUEMA_ELEGIR.properties.usa_memoria.type, 'boolean');
+    assert.deepEqual(problemasDelEsquema(ESQUEMA_ELEGIR), []);
+  });
+
+  it('redactar: { texto, filas }, cerrado y sin palabras que la API no acepta', () => {
+    assert.deepEqual(Object.keys(ESQUEMA_REDACTAR.properties), ['texto', 'filas']);
+    assert.equal(ESQUEMA_REDACTAR.properties.texto.type, 'string');
+    assert.equal(ESQUEMA_REDACTAR.properties.filas.items.type, 'integer');
+    assert.deepEqual(problemasDelEsquema(ESQUEMA_REDACTAR), []);
+  });
+
+  it('los topes están en las descripciones y los esquemas no se pueden cambiar', () => {
+    assert.match(ESQUEMA_ELEGIR.properties.buscar.description, /5/);
+    assert.match(ESQUEMA_ELEGIR.properties.buscar.description, /60/);
+    assert.match(ESQUEMA_REDACTAR.properties.texto.description, /700/);
+    assert.match(ESQUEMA_REDACTAR.properties.filas.description, /10/);
+    assert.ok(Object.isFrozen(ESQUEMA_ELEGIR) && Object.isFrozen(ESQUEMA_ELEGIR.properties.tipo.enum));
+    assert.ok(Object.isFrozen(ESQUEMA_REDACTAR.properties.filas.items));
+  });
+
+  it('el detector de los tests encuentra lo que la API no acepta', () => {
+    assert.deepEqual(problemasDelEsquema({
+      type: 'object', properties: { a: { type: 'string', maxLength: 3 }, b: { type: 'array', items: { type: 'object', properties: {} }, maxItems: 2 } },
+      required: ['a']
+    }), [': additionalProperties', ': required', '.a: maxLength', '.b: maxItems', '.b[]: additionalProperties']);
+  });
+});
+
+describe('validarEleccion', () => {
+  const contexto = { candidatos: [101, 104], catalogo: CATALOGO };
+  const salida = (cambios = {}) => ({
+    tipo: 'filas', dataset_id: 104, recurso_id: 'rec-104-2025', buscar: [' Parques y Paseos '], usa_memoria: false, ...cambios
+  });
+
+  it('una salida buena, en camelCase, con los textos de buscar recortados', () => {
+    assert.deepEqual(validarEleccion(salida(), contexto), {
+      ok: true, eleccion: { tipo: 'filas', datasetId: 104, recursoId: 'rec-104-2025', buscar: ['Parques y Paseos'], usaMemoria: false }
+    });
+    assert.deepEqual(validarEleccion(salida({ recurso_id: null, usa_memoria: true, buscar: [] }), contexto).eleccion,
+      { tipo: 'filas', datasetId: 104, recursoId: null, buscar: [], usaMemoria: true });
+  });
+
+  it('acepta el JSON como texto; un JSON roto o incompleto no', () => {
+    assert.equal(validarEleccion(JSON.stringify(salida()), contexto).ok, true);
+    assert.deepEqual(validarEleccion('{"tipo":"filas","dataset_id":104', contexto), { ok: false });
+    const { usa_memoria: _, ...incompleta } = salida();
+    assert.deepEqual(validarEleccion(incompleta, contexto), { ok: false });
+    assert.deepEqual(validarEleccion({ ...salida(), extra: 1 }, contexto), { ok: false }, 'el esquema es cerrado');
+    for (const rara of [null, undefined, 7, [], 'null', '[]']) assert.deepEqual(validarEleccion(rara, contexto), { ok: false });
+  });
+
+  it('un id fuera de los candidatos, aunque esté en el catálogo, no se usa', () => {
+    assert.deepEqual(validarEleccion(salida({ dataset_id: 105, recurso_id: null }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ dataset_id: '104' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ dataset_id: 104.5 }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida(), { candidatos: null, catalogo: CATALOGO }), { ok: false });
+  });
+
+  it('un recurso de otro dataset, o que no existe, no se usa', () => {
+    assert.deepEqual(validarEleccion(salida({ recurso_id: 'rec-101-csv' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ recurso_id: 'rec-999' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ recurso_id: 7 }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ tipo: 'no_esta', dataset_id: null, recurso_id: 'rec-104-2025' }), contexto), { ok: false });
+  });
+
+  it('un recurso del dataset que no es legible pasa: elegirArchivo toma el legible más nuevo', () => {
+    assert.equal(validarEleccion(salida({ recurso_id: 'rec-104-pdf' }), contexto).eleccion.recursoId, 'rec-104-pdf');
+  });
+
+  // Ruling 19: el modelo puede mandar "" en lugar de null; también sin dataset (no_esta y los otros)
+  it('un recurso_id vacío ("") cuenta como null: el archivo más nuevo', () => {
+    assert.deepEqual(validarEleccion(salida({ recurso_id: '' }), contexto).eleccion,
+      { tipo: 'filas', datasetId: 104, recursoId: null, buscar: ['Parques y Paseos'], usaMemoria: false });
+    assert.equal(validarEleccion(salida({ tipo: 'no_esta', dataset_id: null, recurso_id: '' }), contexto).ok, true);
+    assert.deepEqual(validarEleccion(salida({ recurso_id: '   ' }), contexto), { ok: false }, 'solo el vacío exacto');
+  });
+
+  it('sin contexto, o con null, no tira: nada es candidato', () => {
+    assert.deepEqual(validarEleccion(salida(), null), { ok: false });
+    assert.deepEqual(validarEleccion(salida()), { ok: false });
+    assert.equal(validarEleccion(salida({ tipo: 'fuera_de_tema', dataset_id: null, recurso_id: null }), null).ok, true);
+  });
+
+  it('cada rechazo es un objeto nuevo: cambiar uno no cambia el siguiente', () => {
+    const uno = validarEleccion(null, contexto);
+    uno.ok = true;
+    assert.deepEqual(validarEleccion(null, contexto), { ok: false });
+    const otro = validarRedaccion(null, 1);
+    otro.ok = true;
+    assert.deepEqual(validarRedaccion(null, 1), { ok: false });
+  });
+
+  it('un tipo desconocido no se usa', () => {
+    assert.deepEqual(validarEleccion(salida({ tipo: 'cifra' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ tipo: 'FILAS' }), contexto), { ok: false });
+  });
+
+  it('buscar: hasta 5 textos de hasta 60 caracteres (contados con Array.from); los vacíos se sacan', () => {
+    assert.deepEqual(validarEleccion(salida({ buscar: ['a', 'b', 'c', 'd', 'e', 'f'] }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ buscar: ['x'.repeat(61)] }), contexto), { ok: false });
+    assert.equal(validarEleccion(salida({ buscar: ['x'.repeat(60)] }), contexto).ok, true);
+    assert.equal(validarEleccion(salida({ buscar: ['🌳'.repeat(60)] }), contexto).ok, true, 'un emoji es un carácter');
+    assert.deepEqual(validarEleccion(salida({ buscar: ['ok', 7] }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ buscar: 'parques' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ buscar: ['', '  a  '] }), contexto).eleccion.buscar, ['a']);
+  });
+
+  it('usa_memoria es un booleano', () => {
+    assert.deepEqual(validarEleccion(salida({ usa_memoria: 'true' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ usa_memoria: null }), contexto), { ok: false });
+  });
+
+  it('filas, dataset y cuenta necesitan un dataset; buscar solo queda en filas y en cuenta', () => {
+    for (const tipo of ['filas', 'dataset', 'cuenta']) {
+      assert.deepEqual(validarEleccion(salida({ tipo, dataset_id: null, recurso_id: null }), contexto), { ok: false }, tipo);
+    }
+    assert.deepEqual(validarEleccion(salida({ tipo: 'cuenta' }), contexto).eleccion.buscar, ['Parques y Paseos']);
+    assert.deepEqual(validarEleccion(salida({ tipo: 'dataset' }), contexto).eleccion,
+      { tipo: 'dataset', datasetId: 104, recursoId: 'rec-104-2025', buscar: [], usaMemoria: false });
+  });
+
+  it('no_esta, fuera_de_tema y sin_contexto salen sin dataset, sin archivo y sin textos', () => {
+    for (const tipo of ['no_esta', 'fuera_de_tema', 'sin_contexto']) {
+      assert.deepEqual(validarEleccion(salida({ tipo, dataset_id: null, recurso_id: null }), contexto).eleccion,
+        { tipo, datasetId: null, recursoId: null, buscar: [], usaMemoria: false }, tipo);
+      assert.deepEqual(validarEleccion(salida({ tipo }), contexto).eleccion,
+        { tipo, datasetId: null, recursoId: null, buscar: [], usaMemoria: false }, `${tipo} con un candidato`);
+    }
+  });
+});
+
+describe('validarRedaccion', () => {
+  const salida = (cambios = {}) => ({ texto: ' Figura en el archivo de 2026. ', filas: [0, 2], ...cambios });
+
+  it('una salida buena: el texto recortado y los índices', () => {
+    assert.deepEqual(validarRedaccion(salida(), 3), { ok: true, texto: 'Figura en el archivo de 2026.', filas: [0, 2] });
+    assert.deepEqual(validarRedaccion(salida({ filas: [] }), 0), { ok: true, texto: 'Figura en el archivo de 2026.', filas: [] });
+    assert.deepEqual(validarRedaccion(JSON.stringify(salida()), 3).filas, [0, 2]);
+  });
+
+  it('un texto de más de 700 caracteres, o vacío, no se usa', () => {
+    assert.deepEqual(validarRedaccion(salida({ texto: 'a'.repeat(701) }), 3), { ok: false });
+    assert.equal(validarRedaccion(salida({ texto: 'á'.repeat(700) }), 3).ok, true);
+    assert.equal(validarRedaccion(salida({ texto: '🌳'.repeat(700) }), 3).ok, true);
+    assert.deepEqual(validarRedaccion(salida({ texto: '   ' }), 3), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ texto: 7 }), 3), { ok: false });
+  });
+
+  it('un índice de fila que no existe, o que no es un entero, no se usa', () => {
+    assert.deepEqual(validarRedaccion(salida({ filas: [3] }), 3), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ filas: [-1] }), 3), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ filas: [0.5] }), 3), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ filas: ['0'] }), 3), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ filas: [0] }), 0), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ filas: [0] }), undefined), { ok: false });
+  });
+
+  it('hasta 10 índices; los repetidos cuentan una vez', () => {
+    assert.deepEqual(validarRedaccion(salida({ filas: Array.from({ length: 11 }, (_, i) => i) }), 20), { ok: false });
+    assert.equal(validarRedaccion(salida({ filas: Array.from({ length: 10 }, (_, i) => i) }), 20).ok, true);
+    assert.deepEqual(validarRedaccion(salida({ filas: [2, 0, 2] }), 3).filas, [2, 0]);
+  });
+
+  it('un JSON roto, incompleto o con claves de más no se usa', () => {
+    assert.deepEqual(validarRedaccion('{"texto":', 3), { ok: false });
+    assert.deepEqual(validarRedaccion({ texto: 'Hola.' }, 3), { ok: false });
+    assert.deepEqual(validarRedaccion({ ...salida(), extra: true }, 3), { ok: false });
+    assert.deepEqual(validarRedaccion(salida({ filas: null }), 3), { ok: false });
+    for (const rara of [null, undefined, 7, []]) assert.deepEqual(validarRedaccion(rara, 3), { ok: false });
+  });
+});

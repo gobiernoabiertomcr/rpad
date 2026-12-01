@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Configuración - RPAD</title>
-    <meta name="description" content="Usuarios, licencias, áreas responsables y feriados del RPAD">
+    <meta name="description" content="Usuarios, licencias, áreas responsables, feriados y Datito del RPAD">
     <link rel="icon" type="image/png" href="img/icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -233,7 +233,59 @@
         .fe-pasa-al { margin: 12px 0 0 28px; }
         .fe-pie-izquierda { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 
+        /* ===== Datito (spec 2026-11-30-datito-en-datasets, 7): se ve como Áreas y Feriados (las tarjetas, las tablas, los botones y las
+           opciones del estado son los .ar-*); acá solo lo propio, con los mismos tokens ===== */
+        /* Dos columnas (el estado y el mes, lado a lado); las otras dos tarjetas, a todo el ancho. Angosta, una sola */
+        .dc-grilla { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+        .dc-grilla > .dc-ancha { grid-column: 1 / -1; }
+        .dc-bajada { margin: -4px 0 12px; color: var(--suave); font-size: 0.9rem; max-width: 72ch; }
+        .dc-grupo { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
+        .dc-grupo > legend { padding: 0; }
+        .dc-form .form-label { font-weight: 600; color: var(--texto); }
+        .dc-form .form-hint { color: var(--suave); margin: 6px 0 0; }
+        .dc-form .form-error { color: var(--ar-rojo); font-weight: 600; font-size: 0.82rem; margin: 4px 0 0; }
+        .dc-form .form-input { height: 44px; border-color: var(--borde-control); border-radius: 10px; font: inherit; font-weight: 600; color: var(--texto); font-variant-numeric: tabular-nums; text-align: right; }
+        .dc-form .form-input[aria-invalid="true"] { border-color: var(--ar-rojo); box-shadow: 0 0 0 3px var(--ar-rojo-fondo); }
+        /* Los tres estados, uno al lado del otro mientras entran */
+        .dc-estados { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+        .dc-estados .ar-ambito { align-items: center; }
+        .dc-estados .ar-ambito input { margin: 0; }
+        /* La clave: si está (celeste, con el tilde) o si falta (ámbar, con la advertencia); el texto lo dice igual */
+        .dc-clave { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 16px; padding: 10px 14px; border-radius: 12px; font-weight: 600; font-size: 0.9rem; }
+        .dc-clave svg { flex: none; margin-top: 1px; }
+        .dc-clave-cargada { background: var(--cielo); color: var(--tinta); }
+        .dc-clave-falta { background: var(--sol); color: var(--ar-ambar); }
+        /* Cada límite en una fila: el rótulo y su rango a la izquierda, el número a la derecha, el error debajo */
+        .dc-limite { display: grid; grid-template-columns: minmax(0, 1fr) 112px; grid-template-areas: "rotulo campo" "ayuda campo" "error error"; column-gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--linea); }
+        .dc-limite .form-label { grid-area: rotulo; margin: 0; }
+        .dc-limite .form-input { grid-area: campo; }
+        .dc-limite .form-hint { grid-area: ayuda; margin: 0; }
+        .dc-limite .form-error { grid-area: error; }
+        .dc-pie { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; border-top: 1px solid var(--linea); padding-top: 14px; }
+        .dc-cambio { margin: 0; color: var(--suave); font-size: 0.85rem; }
+        .dc-pie .ar-btn { margin-left: auto; }
+        /* El mes: el rótulo de cada fila en el texto de la tabla, y el gasto estimado al final, en negrita */
+        .dc-mes tbody th { font-size: 0.92rem; font-weight: 500; color: var(--texto); white-space: normal; padding: 9px 10px; }
+        .dc-mes td { padding: 9px 10px; }
+        .dc-mes .dc-gasto th, .dc-mes .dc-gasto td { font-weight: 700; color: var(--tinta); border-bottom: 0; }
+        .dc-nota { margin: 10px 0 0; color: var(--suave); font-size: 0.85rem; }
+        /* Los más consultados: el número cerca del título, aunque la tarjeta vaya a todo el ancho */
+        .dc-consultados { max-width: 720px; }
+        .dc-fallidas .dc-fecha { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--texto); }
+        /* El motivo no se aprieta: en un teléfono la tabla se desplaza de costado dentro de su marco, como la de Áreas */
+        .dc-fallidas .dc-motivo { min-width: 200px; }
+        /* El foco visible, como en Áreas y Feriados */
+        #vista-datito :focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 5px var(--sol-fuerte); }
+        @media (max-width: 960px) {
+            .dc-grilla { grid-template-columns: minmax(0, 1fr); }
+        }
+
         @media (max-width: 768px) {
+            /* Las cinco pestañas entran en un teléfono de 390 px; en uno más angosto, la barra se desplaza sola y la página no se
+               ensancha (el anillo del foco, hacia adentro: la barra recorta lo de afuera) */
+            .pagina-pestanas { gap: 2px; overflow-x: auto; overflow-y: hidden; }
+            .pagina-pestanas .usuario-pestana { flex: none; padding: 10px 7px; }
+            .pagina-pestanas .usuario-pestana:focus-visible { outline-offset: -3px; }
             .form-row { grid-template-columns: 1fr; }
             .grupo-encabezado { padding: 14px 16px; }
             .fila-usuario { padding: 12px 16px; align-items: flex-start; }
@@ -338,6 +390,7 @@
                 <button type="button" class="usuario-pestana" data-vista="licencias" role="tab" aria-selected="false">Licencias</button>
                 <button type="button" class="usuario-pestana" data-vista="areas" role="tab" aria-selected="false">Áreas</button>
                 <button type="button" class="usuario-pestana" data-vista="feriados" role="tab" aria-selected="false">Feriados</button>
+                <button type="button" class="usuario-pestana" data-vista="datito" role="tab" aria-selected="false">Datito</button>
             </div>
 
             <div id="vista-usuarios">
@@ -436,6 +489,34 @@
                     <p class="ar-vacio" id="feriados-vacio" hidden></p>
                 </section>
                 <p class="sr-only" id="feriados-anuncio" role="status"></p>
+            </div>
+
+            <!-- Datito (spec 2026-11-30-datito-en-datasets, 7): datito-config.js arma el estado y los límites, el mes, los más consultados
+                 y lo que falló. #datito-anuncio es la única región viva: lo que se vuelve a dibujar no lleva aria-live ni role="status" -->
+            <div id="vista-datito" hidden>
+                <p class="ar-bajada">Datito responde con inteligencia artificial en Datasets y en el detalle de cada dataset. Acá se prende y se apaga, se fijan sus límites y se ve cuánto se usa y qué no pudo resolver.</p>
+                <div id="datito-aviso"><div class="loading"><div class="spinner"></div></div></div>
+                <div class="dc-grilla" id="datito-tarjetas" hidden>
+                    <section class="ar-tarjeta" aria-labelledby="titulo-datito-estado">
+                        <div class="ar-cabeza"><h2 id="titulo-datito-estado">Estado y límites</h2></div>
+                        <div id="datito-estado"></div>
+                    </section>
+                    <section class="ar-tarjeta" aria-labelledby="titulo-datito-mes">
+                        <div class="ar-cabeza"><h2 id="titulo-datito-mes">El mes</h2></div>
+                        <div id="datito-mes"></div>
+                    </section>
+                    <section class="ar-tarjeta dc-ancha" aria-labelledby="titulo-datito-consultados">
+                        <div class="ar-cabeza"><h2 id="titulo-datito-consultados">Los más consultados</h2></div>
+                        <p class="dc-bajada">Los datasets que Datito mostró en los últimos 30 días.</p>
+                        <div id="datito-consultados"></div>
+                    </section>
+                    <section class="ar-tarjeta dc-ancha" aria-labelledby="titulo-datito-fallidas">
+                        <div class="ar-cabeza"><h2 id="titulo-datito-fallidas" tabindex="-1">Lo que falló</h2><span id="datito-fallidas-cuenta"></span></div>
+                        <p class="dc-bajada">Las preguntas de los últimos 90 días que Datito no pudo resolver o que alguien marcó que no le sirvieron, con los correos y los números largos tapados (los nombres y las direcciones, no). Se borran solas a los 90 días.</p>
+                        <div id="datito-fallidas"></div>
+                    </section>
+                </div>
+                <p class="sr-only" id="datito-anuncio" role="status"></p>
             </div>
 
             <!-- Footer -->
@@ -823,8 +904,9 @@
     <script src="js/auth.js?v=20261204"></script>
     <script src="js/main.js?v=20261204"></script>
     <script src="js/api.js?v=20261204"></script>
-    <script src="js/usuarios.js?v=20261228"></script>
+    <script src="js/usuarios.js?v=20261241"></script>
     <script src="js/areas.js?v=20261205"></script>
     <script src="js/feriados.js?v=20261216"></script>
+    <script src="js/datito-config.js?v=20261241"></script>
 </body>
 </html>

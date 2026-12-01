@@ -139,7 +139,14 @@ const RUTAS_SOLO_ADMIN = [
   ['GET', '/feriados/afectadas?fecha=2026-02-16'],
   // El correo del dato de la quincena (spec 2026-11-12-dato-quincena-correo, 12): la configuración, la lista, el estado por persona,
   // reenviar y la prueba, solo administración. Las ediciones las leen todos los roles (LECTURAS_DEL_DATO_QUINCENA)
-  ...RUTAS_DEL_CORREO_DEL_DATO
+  ...RUTAS_DEL_CORREO_DEL_DATO,
+  // Configuración → Datito (spec 2026-11-30-datito-en-datasets, 7): solo administración. Acá no llegan nunca al controlador (este
+  // archivo usa la base del .env y cada controlador de Datito hace la limpieza a demanda, que escribe). Las rutas públicas
+  // (/datito/estado, /datito/preguntar y /datito/sirvio) y lo que administración ve se prueban en tests/datito-api.test.js, con su
+  // base propia (Ruling 39)
+  ['GET', '/datito/config'],
+  ['PUT', '/datito/config'],
+  ['DELETE', '/datito/fallidas/1']
 ];
 
 const pedir = (metodo, ruta, token) => {

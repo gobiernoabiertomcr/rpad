@@ -158,10 +158,11 @@ const puertoLibre = () => new Promise((resolve, reject) => {
 // ya estaba tomado); si en ESPERA_DEL_ARRANQUE no escuchó, lo termina y rechaza.
 const arrancarEn = (puerto, env) => new Promise((resolve, reject) => {
   const salida = [];
-  // EMAIL_SOLO_A vacío: los tests verifican los destinatarios reales en Mailpit
+  // EMAIL_SOLO_A vacío: los tests verifican los destinatarios reales en Mailpit. Sin la clave de Anthropic ni la URL de su doble
+  // (Ruling 68): vacías, que dotenv no pisa, así un servidor de prueba nunca usa la clave real del .env; los de Datito pasan las suyas
   const proceso = spawn(process.execPath, ['app.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(puerto), EMAIL_SOLO_A: '', ...env },
+    env: { ...process.env, PORT: String(puerto), EMAIL_SOLO_A: '', ANTHROPIC_API_KEY: '', DATITO_ANTHROPIC_BASE_URL: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let escucha = false;

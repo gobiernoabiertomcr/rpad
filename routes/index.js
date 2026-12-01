@@ -3,7 +3,8 @@ import {
   authMiddleware, sesionOpcional, adminOnly, cargaNotasDgmit, usaGeneradorDeNotas, cronAuth, tokenDelDatoQuincena
 } from '../middleware/auth.js';
 import {
-  limiteLoginPorIp, limiteLoginPorUsuario, limiteRecuperarPorIp, limiteRecuperarPorIdentificador, limiteLinkDeAcceso, limiteDatoQuincena
+  limiteLoginPorIp, limiteLoginPorUsuario, limiteRecuperarPorIp, limiteRecuperarPorIdentificador, limiteLinkDeAcceso, limiteDatoQuincena,
+  limiteDatito
 } from '../middleware/rateLimit.js';
 
 // Controladores
@@ -150,6 +151,9 @@ import {
   verCorreo, cambiarEnvio, cambiarDestinatarios, verCorreoDeLaEdicion, reenviarEdicion, mandarPruebaDeLaEdicion
 } from '../controllers/datoQuincenaCorreoController.js';
 import { votar } from '../controllers/datoQuincenaVotacionController.js';
+import {
+  estadoDeDatito, preguntarADatito, votarRespuesta, leerConfigDeDatito, cambiarConfigDeDatito, borrarFallidaDeDatito
+} from '../controllers/datitoController.js';
 
 const router = Router();
 
@@ -407,6 +411,18 @@ router.put('/dato-quincena/ediciones/:id/principal-equipo', authMiddleware, admi
 // La votación de la principal del equipo (spec 2026-11-23-dato-quincena-principal-votacion, 3): cualquier rol con sesión, porque el
 // permiso es estar en la foto de la edición y no el rol
 router.put('/dato-quincena/ediciones/:id/voto', authMiddleware, votar);
+
+// =====================================================
+// Datito en Datasets (spec 2026-11-30-datito-en-datasets, 2, 6 y 7): el estado y las preguntas, públicos con sesionOpcional (en
+// piloto, solo administración); «¿Te sirvió?», público. Las dos que escriben pasan antes por la barrera en memoria. La
+// configuración (Configuración → Datito), solo administración
+// =====================================================
+router.get('/datito/estado', sesionOpcional, estadoDeDatito);
+router.post('/datito/preguntar', limiteDatito, sesionOpcional, preguntarADatito);
+router.post('/datito/sirvio', limiteDatito, votarRespuesta);
+router.get('/datito/config', authMiddleware, adminOnly, leerConfigDeDatito);
+router.put('/datito/config', authMiddleware, adminOnly, cambiarConfigDeDatito);
+router.delete('/datito/fallidas/:id', authMiddleware, adminOnly, borrarFallidaDeDatito);
 
 // =====================================================
 // Cron (protegido por clave secreta)

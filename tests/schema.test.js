@@ -108,6 +108,12 @@ const esDeLaPrincipalDelEquipo = (c) => TABLAS_DATO_QUINCENA_PRINCIPAL_EQUIPO.so
 const TABLAS_DATO_QUINCENA_VOTACION = ['dato_quincena_votantes', 'dato_quincena_votaciones', 'dato_quincena_votacion_personas', 'dato_quincena_votos'];
 const esDeLaVotacion = (c) => TABLAS_DATO_QUINCENA_VOTACION.some(tabla => c.startsWith(`${tabla}.`));
 
+// Las siete tablas de Datito en Datasets (spec 2026-11-30-datito-en-datasets, 8), en el orden de su migración: la configuración, los
+// cupos, el uso de cada día, lo que falló, los datasets mostrados y la caché del catálogo y de los archivos. Ninguna apunta a otra de
+// las siete: apuntan a usuarios y a datasets
+const TABLAS_DATITO = ['datito_config', 'datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_catalogo', 'datito_archivos'];
+const esDeDatito = (c) => TABLAS_DATITO.some(tabla => c.startsWith(`${tabla}.`));
+
 // El campo de un adjunto del dato de la quincena: desde el correo, con 'infografia_svg' al final (cuatro valores); antes, tres
 const CAMPO_DEL_ADJUNTO_ANTES = "dato_quincena_adjuntos.campo enum('infografia_png','correo_texto','calculos') null=NO default=null key=";
 const CAMPO_DEL_ADJUNTO = "dato_quincena_adjuntos.campo enum('infografia_png','correo_texto','calculos','infografia_svg') null=NO default=null key=";
@@ -127,9 +133,9 @@ const sinLosDiasRestituidos = (lista) => lista
   .map(c => (c === TIPO_DE_LICENCIA ? TIPO_DE_LICENCIA_ANTES : c));
 
 // Las tablas que crea schema.sql: 41 hasta la agenda de Mi espacio, 42 con la planilla de contrato, 43 con el evento Personal
-// (Público), 45 con los días restituidos, 47 con el aviso diario de la agenda, 50 con el dato de la quincena, 54 con su correo y
-// 55 con la principal del equipo y 59 con su votación
-const TOTAL_DE_TABLAS = 59;
+// (Público), 45 con los días restituidos, 47 con el aviso diario de la agenda, 50 con el dato de la quincena, 54 con su correo,
+// 55 con la principal del equipo, 59 con su votación y 66 con Datito en Datasets
+const TOTAL_DE_TABLAS = 66;
 
 // Las columnas generadas de unas tablas, con cómo se guardan y su expresión: `columnas` no lee EXTRA
 const generadasDe = async (conexion, base, tablas) => {
@@ -1012,7 +1018,7 @@ describe('database/schema.sql', () => {
     assert.deepEqual({ ...fk }, { tabla: 'cambios_pendientes', columna: 'id', borrado: 'SET NULL' });
   });
 
-  for (const tabla of ['usuarios', 'areas', 'datasets', 'cambios_pendientes', 'notificaciones_log', 'historial_actualizaciones', 'proyectos', 'metricas_manuales', 'notas_digitales', 'notas_digitales_datasets', 'usuarios_tokens', 'usuarios_auditoria', 'usuarios_licencias', 'usuarios_firmas', 'notas_digitales_cambios', 'metricas_fotos', 'actualizaciones_recibido', 'feriados', 'feriados_no_rige', ...TABLAS_MI_ESPACIO, ...TABLAS_MI_ESPACIO_AGENDA, ...TABLAS_MI_ESPACIO_HORAS, ...TABLAS_MI_ESPACIO_RESTITUCIONES, ...TABLAS_DATO_QUINCENA, ...TABLAS_DATO_QUINCENA_CORREO.filter(tabla => tabla !== 'dato_quincena_correo_config'), ...TABLAS_DATO_QUINCENA_PRINCIPAL_EQUIPO]) {
+  for (const tabla of ['usuarios', 'areas', 'datasets', 'cambios_pendientes', 'notificaciones_log', 'historial_actualizaciones', 'proyectos', 'metricas_manuales', 'notas_digitales', 'notas_digitales_datasets', 'usuarios_tokens', 'usuarios_auditoria', 'usuarios_licencias', 'usuarios_firmas', 'notas_digitales_cambios', 'metricas_fotos', 'actualizaciones_recibido', 'feriados', 'feriados_no_rige', ...TABLAS_MI_ESPACIO, ...TABLAS_MI_ESPACIO_AGENDA, ...TABLAS_MI_ESPACIO_HORAS, ...TABLAS_MI_ESPACIO_RESTITUCIONES, ...TABLAS_DATO_QUINCENA, ...TABLAS_DATO_QUINCENA_CORREO.filter(tabla => tabla !== 'dato_quincena_correo_config'), ...TABLAS_DATO_QUINCENA_PRINCIPAL_EQUIPO, ...TABLAS_DATITO.filter(tabla => tabla !== 'datito_config')]) {
     it(`no trae datos en ${tabla}`, async () => {
       assert.equal(await contar(tabla), 0);
     });
@@ -4855,5 +4861,434 @@ describe('migracion-mi-espacio-evento-aviso-por-mail.sql', () => {
     await root.query(sql(MIGRACION));
     await comoSchema();
     assert.deepEqual(await avisos(), [[apagado, 1], [apagadoBorrado, 1], [prendido, 1]]);
+  });
+});
+
+// Datito en Datasets (spec 2026-11-30-datito-en-datasets, 8): siete tablas nuevas, sin CHECK (valida la API), que no se apuntan entre
+// sí. La estructura de schema.sql, tabla por tabla; la fila de la configuración, apagada; y la migración y su vuelta atrás, sobre una
+// base descartable creada con schema.sql
+describe('las tablas de Datito', () => {
+  const BASE_DATITO = 'rpad_schema_datito_test';
+  const MIGRACION = 'migracion-datito.sql';
+  const ROLLBACK = 'rollback-datito.sql';
+  // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
+  const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
+  // Sin los comentarios: lo que de verdad se ejecuta
+  const codigo = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('--')).join('\n');
+  const cabecera = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.startsWith('--')).join('\n');
+  const sentencias = (archivo) => codigo(archivo).split(';').map(s => s.trim()).filter(Boolean);
+  const enLaBase = (tabla) => `\`${BASE_DATITO}\`.\`${tabla}\``;
+  // Los cupos de prueba: hashes inventados, de 64 caracteres como los de verdad
+  const HASH_A = 'a'.repeat(64);
+  const HASH_B = 'b'.repeat(64);
+  const HASH_C = 'c'.repeat(64);
+
+  // Una tabla de schema.sql, entera: sus columnas en orden, las colaciones de sus textos, sus FK, sus índices, el motor y que no tiene
+  // columnas generadas
+  const comprobarTabla = async (tabla, { lista, colaciones, claves, indices }) => {
+    assert.deepEqual((await columnas(root, BASE_TEMPORAL)).filter(c => c.startsWith(`${tabla}.`)), lista);
+    assert.deepEqual(await collationsDe(root, BASE_TEMPORAL, [tabla]), colaciones);
+    assert.deepEqual(await clavesAjenasDe(root, BASE_TEMPORAL, [tabla]), claves);
+    assert.deepEqual(await indicesDe(root, BASE_TEMPORAL, [tabla]), indices);
+    assert.deepEqual(await motoresDe(root, BASE_TEMPORAL, [tabla]), [`${tabla} InnoDB utf8mb4_unicode_ci`]);
+    assert.deepEqual(await generadasDe(root, BASE_TEMPORAL, [tabla]), []);
+  };
+
+  // information_schema ordena los índices sin distinguir mayúsculas: fk_ e idx_ van antes que PRIMARY
+  it('datito_config: una sola fila, con el estado, los tres límites, la limpieza, el catálogo y quién la cambió', async () => {
+    await comprobarTabla('datito_config', {
+      lista: [
+        'datito_config.id tinyint(4) null=NO default=null key=PRI',
+        // Apagado al crearla: Datito nace apagado
+        "datito_config.estado enum('apagado','piloto','publico') null=NO default='apagado' key=",
+        // Por persona (1 a 100) y por conexión (1 a 1.000), por hora; en el sitio (1 a 10.000), por día: lo valida la API
+        'datito_config.limite_persona_hora smallint(6) null=NO default=10 key=',
+        'datito_config.limite_conexion_hora smallint(6) null=NO default=60 key=',
+        'datito_config.limite_sitio_dia int(11) null=NO default=500 key=',
+        // La última limpieza (a lo sumo una por hora) y la última lectura del catálogo del portal
+        'datito_config.limpieza_at datetime null=YES default=NULL key=',
+        'datito_config.catalogo_at datetime null=YES default=NULL key=',
+        // Quién y cuándo cambió la configuración: NULL si la cuenta se borró
+        'datito_config.cambiado_por int(11) null=YES default=NULL key=MUL',
+        'datito_config.cambiado_at datetime null=YES default=NULL key='
+      ],
+      colaciones: ['datito_config.estado utf8mb4 utf8mb4_unicode_ci'],
+      claves: ['datito_config.cambiado_por -> usuarios.id (fk_datito_config_usuario) borrado=SET NULL'],
+      indices: [
+        'datito_config.fk_datito_config_usuario (cambiado_por) repetible=1',
+        'datito_config.PRIMARY (id) repetible=0'
+      ]
+    });
+  });
+
+  it('datito_cupos: un contador por tipo, clave y ventana, con cuándo se creó para borrarlo a los 2 días', async () => {
+    await comprobarTabla('datito_cupos', {
+      lista: [
+        "datito_cupos.tipo enum('persona','conexion','sitio','voto') null=NO default=null key=PRI",
+        // Un hash (HMAC): ni la IP ni el identificador del navegador
+        'datito_cupos.clave char(64) null=NO default=null key=PRI',
+        // La hora (AAAA-MM-DD HH, 13 caracteres) o el día (AAAA-MM-DD)
+        'datito_cupos.ventana varchar(13) null=NO default=null key=PRI',
+        'datito_cupos.cantidad int(11) null=NO default=0 key=',
+        'datito_cupos.creado_at datetime null=NO default=null key=MUL'
+      ],
+      colaciones: [
+        'datito_cupos.tipo utf8mb4 utf8mb4_unicode_ci',
+        'datito_cupos.clave utf8mb4 utf8mb4_unicode_ci',
+        'datito_cupos.ventana utf8mb4 utf8mb4_unicode_ci'
+      ],
+      claves: [],
+      indices: [
+        'datito_cupos.idx_datito_cupos_creado (creado_at) repetible=1',
+        'datito_cupos.PRIMARY (tipo,clave,ventana) repetible=0'
+      ]
+    });
+  });
+
+  it('datito_uso: una fila por día, con los contadores en 0 y los tokens en BIGINT', async () => {
+    await comprobarTabla('datito_uso', {
+      lista: [
+        'datito_uso.fecha date null=NO default=null key=PRI',
+        ...['preguntas', 'llamadas', 'redactadas', 'errores', 'archivos_no_leidos', 'votos_si']
+          .map(columna => `datito_uso.${columna} int(11) null=NO default=0 key=`),
+        ...['tokens_entrada', 'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura']
+          .map(columna => `datito_uso.${columna} bigint(20) null=NO default=0 key=`)
+      ],
+      colaciones: [],
+      claves: [],
+      indices: ['datito_uso.PRIMARY (fecha) repetible=0']
+    });
+  });
+
+  it('datito_fallidas: lo que falló, con la pregunta tapada, el motivo y el dataset si hay (borrarlo lo deja en NULL)', async () => {
+    await comprobarTabla('datito_fallidas', {
+      lista: [
+        'datito_fallidas.id int(11) null=NO default=null key=PRI',
+        // Con índice: se borra a los 90 días
+        'datito_fallidas.creada_at datetime null=NO default=null key=MUL',
+        // La pregunta tapada puede pasar los 300 caracteres de la API
+        'datito_fallidas.pregunta varchar(600) null=NO default=null key=',
+        "datito_fallidas.motivo enum('no_esta','sin_filas','cuenta','no_sirvio') null=NO default=null key=",
+        'datito_fallidas.dataset_id int(11) null=YES default=NULL key=MUL'
+      ],
+      colaciones: [
+        'datito_fallidas.pregunta utf8mb4 utf8mb4_unicode_ci',
+        'datito_fallidas.motivo utf8mb4 utf8mb4_unicode_ci'
+      ],
+      claves: ['datito_fallidas.dataset_id -> datasets.id (fk_datito_fallidas_dataset) borrado=SET NULL'],
+      indices: [
+        'datito_fallidas.fk_datito_fallidas_dataset (dataset_id) repetible=1',
+        'datito_fallidas.idx_datito_fallidas_creada (creada_at) repetible=1',
+        'datito_fallidas.PRIMARY (id) repetible=0'
+      ]
+    });
+  });
+
+  it('datito_mostrados: una fila por día y dataset, con las veces (borrar el dataset borra sus filas)', async () => {
+    await comprobarTabla('datito_mostrados', {
+      lista: [
+        'datito_mostrados.fecha date null=NO default=null key=PRI',
+        'datito_mostrados.dataset_id int(11) null=NO default=null key=PRI',
+        'datito_mostrados.veces int(11) null=NO default=0 key='
+      ],
+      colaciones: [],
+      claves: ['datito_mostrados.dataset_id -> datasets.id (fk_datito_mostrados_dataset) borrado=CASCADE'],
+      // El dataset es el segundo campo de la clave: la FK lleva su propio índice
+      indices: [
+        'datito_mostrados.fk_datito_mostrados_dataset (dataset_id) repetible=1',
+        'datito_mostrados.PRIMARY (fecha,dataset_id) repetible=0'
+      ]
+    });
+  });
+
+  it('datito_catalogo: un dataset del portal por fila, con su slug, el JSON y la hora de lectura', async () => {
+    await comprobarTabla('datito_catalogo', {
+      lista: [
+        'datito_catalogo.slug varchar(120) null=NO default=null key=PRI',
+        'datito_catalogo.datos mediumtext null=NO default=null key=',
+        'datito_catalogo.leido_at datetime null=NO default=null key='
+      ],
+      colaciones: [
+        'datito_catalogo.slug utf8mb4 utf8mb4_unicode_ci',
+        'datito_catalogo.datos utf8mb4 utf8mb4_unicode_ci'
+      ],
+      claves: [],
+      indices: ['datito_catalogo.PRIMARY (slug) repetible=0']
+    });
+  });
+
+  it('datito_archivos: un archivo leído por recurso, con la URL, las columnas, las filas comprimidas, el tamaño y la hora', async () => {
+    await comprobarTabla('datito_archivos', {
+      lista: [
+        'datito_archivos.recurso_id varchar(64) null=NO default=null key=PRI',
+        'datito_archivos.url varchar(1000) null=NO default=null key=',
+        // JSON
+        'datito_archivos.columnas text null=NO default=null key=',
+        // JSON comprimido con gzip: bytes, sin colación
+        'datito_archivos.filas mediumblob null=NO default=null key=',
+        'datito_archivos.bytes int(11) null=NO default=null key=',
+        'datito_archivos.leido_at datetime null=NO default=null key='
+      ],
+      colaciones: [
+        'datito_archivos.recurso_id utf8mb4 utf8mb4_unicode_ci',
+        'datito_archivos.url utf8mb4 utf8mb4_unicode_ci',
+        'datito_archivos.columnas utf8mb4 utf8mb4_unicode_ci'
+      ],
+      claves: [],
+      indices: ['datito_archivos.PRIMARY (recurso_id) repetible=0']
+    });
+  });
+
+  // Las otras seis arrancan vacías (lo comprueba el for de «no trae datos en», arriba)
+  it('schema.sql trae la fila 1 de datito_config: apagado, con los límites 10, 60 y 500, sin limpieza, catálogo ni cambios', async () => {
+    const [filas] = await root.query(`SELECT * FROM \`${BASE_TEMPORAL}\`.datito_config`);
+    assert.deepEqual(filas.map(fila => ({ ...fila })), [{
+      id: 1, estado: 'apagado', limite_persona_hora: 10, limite_conexion_hora: 60, limite_sitio_dia: 500,
+      limpieza_at: null, catalogo_at: null, cambiado_por: null, cambiado_at: null
+    }]);
+  });
+
+  describe('migracion-datito.sql y rollback-datito.sql', () => {
+    // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main): sin las siete tablas
+    const crearBase = async ({ conLoNuevo }) => {
+      await root.query(`DROP DATABASE IF EXISTS \`${BASE_DATITO}\``);
+      await root.query(`CREATE DATABASE \`${BASE_DATITO}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+      await root.query(`USE \`${BASE_DATITO}\``);
+      await root.query(fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8'));
+      if (!conLoNuevo) await root.query([...TABLAS_DATITO].reverse().map(tabla => `DROP TABLE ${tabla};`).join('\n'));
+    };
+    const persona = async (nombre) => {
+      const [{ insertId }] = await root.query(
+        `INSERT INTO ${enLaBase('usuarios')} (username, password_hash, nombre_completo, email, rol) VALUES (?, 'x', 'Persona Inventada', ?, 'admin')`,
+        [nombre, `${nombre}@rpad.test`]);
+      return insertId;
+    };
+    // Cada dataset con su propia área: el nombre del área es único (nombre_unique)
+    const dataset = async (titulo) => {
+      const [{ insertId: area }] = await root.query(`INSERT INTO ${enLaBase('areas')} (nombre) VALUES (?)`, [`Área de ${titulo}`]);
+      const [{ insertId }] = await root.query(
+        `INSERT INTO ${enLaBase('datasets')} (titulo, area_id, frecuencia_id, tema_principal_id, tipo_gestion) VALUES (?, ?, 6, 1, 'interna')`,
+        [titulo, area]);
+      return insertId;
+    };
+    // Una administradora (inventada) que cambia la configuración, dos datasets inventados y una fila en cada tabla de Datito (en los
+    // cupos, una por tipo), con preguntas inventadas
+    const cargarDatos = async () => {
+      const admin = await persona('t_admin_datito');
+      const uno = await dataset('Dataset inventado uno');
+      const otro = await dataset('Dataset inventado dos');
+      await root.query(
+        `UPDATE ${enLaBase('datito_config')} SET estado = 'publico', limite_persona_hora = 20, limite_conexion_hora = 120, limite_sitio_dia = 900,
+         limpieza_at = '2026-12-01 10:00:00', catalogo_at = '2026-12-01 09:00:00', cambiado_por = ?, cambiado_at = '2026-12-01 08:00:00' WHERE id = 1`,
+        [admin]);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_cupos')} (tipo, clave, ventana, cantidad, creado_at) VALUES
+         ('persona', ?, '2026-12-01 10', 3, '2026-12-01 10:05:00'), ('conexion', ?, '2026-12-01 10', 3, '2026-12-01 10:05:00'),
+         ('sitio', 'sitio', '2026-12-01', 3, '2026-12-01 10:05:00'), ('voto', ?, '2026-12-01', 1, '2026-12-01 10:06:00')`,
+        [HASH_A, HASH_B, HASH_C]);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_uso')} (fecha, preguntas, llamadas, redactadas, tokens_entrada) VALUES ('2026-12-01', 3, 5, 2, 12000)`);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_fallidas')} (creada_at, pregunta, motivo, dataset_id) VALUES
+         ('2026-12-01 10:05:00', '¿Cuántas plazas inventadas hay?', 'no_esta', ?), ('2026-12-01 10:06:00', '¿Cuántos colectivos inventados pasan?', 'cuenta', NULL)`,
+        [uno]);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_mostrados')} (fecha, dataset_id, veces) VALUES ('2026-12-01', ?, 2), ('2026-12-01', ?, 1)`, [uno, otro]);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_catalogo')} (slug, datos, leido_at) VALUES ('dataset-inventado-uno', '{}', '2026-12-01 09:00:00')`);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_archivos')} (recurso_id, url, columnas, filas, bytes, leido_at)
+         VALUES ('recurso-inventado', 'https://portal.test/inventado.csv', '[]', ?, 4, '2026-12-01 10:05:00')`,
+        [Buffer.from([0x1f, 0x8b, 0x08, 0x00])]);
+      return { admin, uno, otro };
+    };
+    const contarEn = async (tabla) => {
+      const [[{ total }]] = await root.query(`SELECT COUNT(*) AS total FROM ${enLaBase(tabla)}`);
+      return Number(total);
+    };
+    const contarTodas = () => Promise.all(TABLAS_DATITO.map(contarEn));
+    const configDe = async () => {
+      const [filas] = await root.query(
+        `SELECT id, estado, limite_persona_hora, limite_conexion_hora, limite_sitio_dia, cambiado_por FROM ${enLaBase('datito_config')}`);
+      return filas.map(fila => ({ ...fila }));
+    };
+    const APAGADA = { id: 1, estado: 'apagado', limite_persona_hora: 10, limite_conexion_hora: 60, limite_sitio_dia: 500, cambiado_por: null };
+    // La misma estructura que schema.sql: las columnas y también las claves foráneas, los índices, el motor y las colaciones, que las
+    // columnas no muestran
+    const comoSchema = async () => {
+      assert.deepEqual(await columnas(root, BASE_DATITO), await columnas(root, BASE_TEMPORAL));
+      assert.deepEqual(await clavesAjenasDe(root, BASE_DATITO, TABLAS_DATITO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_DATITO));
+      assert.deepEqual(await indicesDe(root, BASE_DATITO, TABLAS_DATITO), await indicesDe(root, BASE_TEMPORAL, TABLAS_DATITO));
+      assert.deepEqual(await motoresDe(root, BASE_DATITO, TABLAS_DATITO), await motoresDe(root, BASE_TEMPORAL, TABLAS_DATITO));
+      assert.deepEqual(await collationsDe(root, BASE_DATITO, TABLAS_DATITO), await collationsDe(root, BASE_TEMPORAL, TABLAS_DATITO));
+      assert.deepEqual(await generadasDe(root, BASE_DATITO, TABLAS_DATITO), await generadasDe(root, BASE_TEMPORAL, TABLAS_DATITO));
+    };
+    const deMain = async () => (await columnas(root, BASE_TEMPORAL)).filter(c => !esDeDatito(c));
+
+    after(async () => {
+      await root?.query(`DROP DATABASE IF EXISTS \`${BASE_DATITO}\``);
+    });
+
+    it('se pega tal cual en phpMyAdmin: sin DELIMITER, USE, DROP, RENAME ni CHECK; las siete tablas en su orden y la fila 1', () => {
+      assert.doesNotMatch(codigo(MIGRACION), /\b(DELIMITER|USE|DROP|RENAME|CHECK)\b/i);
+      assert.doesNotMatch(codigo(ROLLBACK), /\b(DELIMITER|USE|DELETE|UPDATE|TRUNCATE|INSERT|ALTER|RENAME)\b/i);
+      // Los acentos de los comentarios llegan bien desde phpMyAdmin
+      assert.match(codigo(MIGRACION), /^SET NAMES utf8mb4;/);
+      assert.match(codigo(ROLLBACK), /^SET NAMES utf8mb4;/);
+      // Lo único que se ejecuta, además de SET NAMES: las siete tablas, si todavía no están, y la fila de la configuración, sin
+      // pisarla si ya está
+      const lista = sentencias(MIGRACION);
+      assert.equal(lista.length, 9, lista.join('\n---\n'));
+      assert.deepEqual(lista.slice(1, 8).map(s => s.match(/^CREATE TABLE IF NOT EXISTS `(\w+)`/)?.[1]), TABLAS_DATITO);
+      assert.equal(lista[8], 'INSERT IGNORE INTO `datito_config` (`id`) VALUES (1)');
+    });
+
+    it('las cabeceras dicen la spec, qué crea, el orden, que es obligatoria, que se puede repetir y cómo se deshace; el rollback, qué se pierde', () => {
+      assert.match(cabecera(MIGRACION), /docs\/superpowers\/specs\/2026-11-30-datito-en-datasets-design\.md/);
+      assert.match(cabecera(MIGRACION), /Solo agrega/);
+      for (const tabla of TABLAS_DATITO) assert.match(cabecera(MIGRACION), new RegExp(`${tabla}:`), tabla);
+      // Los cupos guardan hashes, nunca la IP ni el identificador del navegador
+      assert.match(cabecera(MIGRACION), /no se guardan la IP ni el identificador del navegador/);
+      assert.match(cabecera(MIGRACION), /El código anterior no las lee/);
+      assert.match(cabecera(MIGRACION), /ORDEN: correr ANTES de subir el código nuevo, después de migracion-mi-espacio-evento-aviso-por-mail\.sql/);
+      assert.match(cabecera(MIGRACION), /Es obligatoria/);
+      assert.match(cabecera(MIGRACION), /Se puede volver a correr/);
+      assert.match(cabecera(MIGRACION), /INSERT IGNORE/);
+      assert.match(cabecera(MIGRACION), /Para deshacer: rollback-datito\.sql/);
+      // Termina con la verificación, comentada: la migración se sigue pegando tal cual
+      assert.match(sql(MIGRACION),
+        /\n-- Para verificar, en la misma pestaña SQL: tiene que dar 7 filas[^\n]*\n--   SHOW TABLES LIKE 'datito%';\n-- [^\n]*\n--   SELECT id, estado, limite_persona_hora, limite_conexion_hora, limite_sitio_dia FROM datito_config;\s*$/);
+      assert.match(cabecera(ROLLBACK), /migracion-datito\.sql/);
+      assert.match(cabecera(ROLLBACK), /ORDEN: primero volver a subir los archivos anteriores y hacer Restart; después correr esto/);
+      // Lo que se pierde, dicho con su nombre, y cómo conservarlo
+      assert.match(cabecera(ROLLBACK), /se pierde lo guardado/);
+      assert.match(cabecera(ROLLBACK), /exportar las siete tablas antes/);
+      assert.match(cabecera(ROLLBACK), /Los usuarios y los datasets no se tocan/);
+      // Si también se deshace la entrega anterior, esto va antes: de la más nueva a la más vieja
+      assert.match(cabecera(ROLLBACK), /antes que rollback-mi-espacio-evento-aviso-por-mail\.sql/);
+      assert.match(cabecera(ROLLBACK), /Se puede volver a correr/);
+    });
+
+    it('el rollback solo borra las siete tablas, en el orden inverso: no toca los usuarios ni los datasets', () => {
+      assert.deepEqual(sentencias(ROLLBACK), [
+        'SET NAMES utf8mb4',
+        ...[...TABLAS_DATITO].reverse().map(tabla => `DROP TABLE IF EXISTS \`${tabla}\``)
+      ]);
+    });
+
+    it('desde la estructura de main deja la de schema.sql, con Datito apagado, y se puede repetir sin pisar el estado ni lo guardado', async () => {
+      await crearBase({ conLoNuevo: false });
+      assert.deepEqual(await columnas(root, BASE_DATITO), await deMain(), 'la base de partida no es la de main');
+      await root.query(sql(MIGRACION));
+      await comoSchema();
+      assert.deepEqual(await configDe(), [APAGADA]);
+      assert.deepEqual(await contarTodas(), [1, 0, 0, 0, 0, 0, 0]);
+      // Con el estado y los límites cambiados y algo guardado en cada tabla, entre una corrida y la otra: la segunda no los toca
+      const { admin } = await cargarDatos();
+      await root.query(sql(MIGRACION));
+      await comoSchema();
+      assert.deepEqual(await configDe(), [{
+        id: 1, estado: 'publico', limite_persona_hora: 20, limite_conexion_hora: 120, limite_sitio_dia: 900, cambiado_por: admin
+      }]);
+      assert.deepEqual(await contarTodas(), [1, 4, 1, 2, 2, 1, 1]);
+    });
+
+    it('el rollback se puede repetir: deja la estructura de main con los usuarios y los datasets; la migración la recupera, apagada y vacía', async () => {
+      await crearBase({ conLoNuevo: true });
+      await cargarDatos();
+      await root.query(sql(ROLLBACK));
+      await root.query(sql(ROLLBACK));
+      assert.deepEqual(await columnas(root, BASE_DATITO), await deMain());
+      assert.equal(await contarEn('usuarios'), 1);
+      assert.equal(await contarEn('datasets'), 2);
+      // La migración vuelve a dejar exactamente la estructura de schema.sql, con la configuración apagada y nada guardado
+      await root.query(sql(MIGRACION));
+      await comoSchema();
+      assert.deepEqual(await configDe(), [APAGADA]);
+      assert.deepEqual(await contarTodas(), [1, 0, 0, 0, 0, 0, 0]);
+    });
+
+    // Un cupo por tipo, clave y ventana, que se suma con ON DUPLICATE KEY UPDATE; una fila de uso por día; un mostrado por día y
+    // dataset; un slug y un recurso, una vez. Los tamaños: una pregunta tapada de 600 caracteres de cuatro bytes, y un catálogo y unas
+    // filas de más de 64 KB. Borrar a quien cambió la configuración la deja sin autor; borrar un dataset deja sus fallidas sin dataset y
+    // borra sus mostrados. Con la estructura de schema.sql y con la de la migración
+    for (const origen of ['schema.sql', 'la migración']) {
+      it(`las claves, los tamaños y los borrados de las FK (${origen})`, async () => {
+        await crearBase({ conLoNuevo: origen === 'schema.sql' });
+        if (origen === 'la migración') await root.query(sql(MIGRACION));
+        const { admin, uno, otro } = await cargarDatos();
+
+        await assert.rejects(
+          root.query(`INSERT INTO ${enLaBase('datito_cupos')} (tipo, clave, ventana, creado_at) VALUES ('persona', ?, '2026-12-01 10', '2026-12-01 10:10:00')`, [HASH_A]),
+          { code: 'ER_DUP_ENTRY' });
+        await root.query(
+          `INSERT INTO ${enLaBase('datito_cupos')} (tipo, clave, ventana, cantidad, creado_at) VALUES ('persona', ?, '2026-12-01 10', 1, '2026-12-01 10:10:00')
+           ON DUPLICATE KEY UPDATE cantidad = cantidad + 1`, [HASH_A]);
+        // La misma clave en otra ventana o con otro tipo es otro cupo
+        await root.query(
+          `INSERT INTO ${enLaBase('datito_cupos')} (tipo, clave, ventana, cantidad, creado_at) VALUES
+           ('persona', ?, '2026-12-01 11', 1, '2026-12-01 11:00:00'), ('conexion', ?, '2026-12-01 10', 1, '2026-12-01 10:10:00')`,
+          [HASH_A, HASH_A]);
+        const [cupos] = await root.query(
+          `SELECT CAST(tipo AS CHAR) AS tipo, ventana, cantidad FROM ${enLaBase('datito_cupos')} WHERE clave = ? ORDER BY CAST(tipo AS CHAR), ventana`, [HASH_A]);
+        assert.deepEqual(cupos.map(f => ({ ...f })), [
+          { tipo: 'conexion', ventana: '2026-12-01 10', cantidad: 1 },
+          { tipo: 'persona', ventana: '2026-12-01 10', cantidad: 4 },
+          { tipo: 'persona', ventana: '2026-12-01 11', cantidad: 1 }
+        ]);
+        await assert.rejects(root.query(`INSERT INTO ${enLaBase('datito_uso')} (fecha) VALUES ('2026-12-01')`), { code: 'ER_DUP_ENTRY' });
+        await assert.rejects(root.query(`INSERT INTO ${enLaBase('datito_mostrados')} (fecha, dataset_id) VALUES ('2026-12-01', ?)`, [uno]),
+          { code: 'ER_DUP_ENTRY' });
+        await assert.rejects(root.query(`INSERT INTO ${enLaBase('datito_catalogo')} (slug, datos, leido_at) VALUES ('dataset-inventado-uno', '{}', '2026-12-02 09:00:00')`),
+          { code: 'ER_DUP_ENTRY' });
+        await assert.rejects(
+          root.query(`INSERT INTO ${enLaBase('datito_archivos')} (recurso_id, url, columnas, filas, bytes, leido_at)
+                      VALUES ('recurso-inventado', 'https://portal.test/otro.csv', '[]', ?, 1, '2026-12-02 09:00:00')`, [Buffer.from([0])]),
+          { code: 'ER_DUP_ENTRY' });
+        // Un dataset que no existe no entra
+        await assert.rejects(root.query(`INSERT INTO ${enLaBase('datito_mostrados')} (fecha, dataset_id) VALUES ('2026-12-02', ?)`, [otro + 1000]),
+          { code: 'ER_NO_REFERENCED_ROW_2' });
+        await assert.rejects(
+          root.query(`INSERT INTO ${enLaBase('datito_fallidas')} (creada_at, pregunta, motivo, dataset_id) VALUES ('2026-12-01 10:07:00', 'x', 'no_esta', ?)`, [otro + 1000]),
+          { code: 'ER_NO_REFERENCED_ROW_2' });
+
+        // Los tamaños: si un tipo fuera más chico, el dato no entraría o quedaría cortado
+        await root.query(
+          `INSERT INTO ${enLaBase('datito_fallidas')} (creada_at, pregunta, motivo, dataset_id) VALUES ('2026-12-01 10:08:00', ?, 'no_sirvio', ?)`,
+          ['😀'.repeat(600), otro]);
+        await root.query(`INSERT INTO ${enLaBase('datito_catalogo')} (slug, datos, leido_at) VALUES (?, ?, '2026-12-01 09:00:00')`,
+          ['s'.repeat(120), 'x'.repeat(70000)]);
+        await root.query(
+          `INSERT INTO ${enLaBase('datito_archivos')} (recurso_id, url, columnas, filas, bytes, leido_at) VALUES (?, ?, '[]', ?, 100000, '2026-12-01 10:05:00')`,
+          ['r'.repeat(64), `https://portal.test/${'u'.repeat(980)}`, Buffer.alloc(100000, 7)]);
+        await root.query(`UPDATE ${enLaBase('datito_uso')} SET tokens_entrada = 5000000000 WHERE fecha = '2026-12-01'`);
+        const [[medidas]] = await root.query(
+          `SELECT (SELECT CHAR_LENGTH(pregunta) FROM ${enLaBase('datito_fallidas')} WHERE motivo = 'no_sirvio') AS pregunta,
+                  (SELECT LENGTH(datos) FROM ${enLaBase('datito_catalogo')} WHERE slug = ?) AS catalogo,
+                  (SELECT CHAR_LENGTH(url) FROM ${enLaBase('datito_archivos')} WHERE recurso_id = ?) AS url,
+                  (SELECT LENGTH(filas) FROM ${enLaBase('datito_archivos')} WHERE recurso_id = ?) AS filas,
+                  (SELECT tokens_entrada FROM ${enLaBase('datito_uso')} WHERE fecha = '2026-12-01') AS tokens`,
+          ['s'.repeat(120), 'r'.repeat(64), 'r'.repeat(64)]);
+        assert.deepEqual(Object.fromEntries(Object.entries(medidas).map(([clave, valor]) => [clave, Number(valor)])),
+          { pregunta: 600, catalogo: 70000, url: 1000, filas: 100000, tokens: 5000000000 });
+
+        // Los borrados de las FK
+        await root.query(`DELETE FROM ${enLaBase('usuarios')} WHERE id = ?`, [admin]);
+        assert.deepEqual(await configDe(), [{
+          id: 1, estado: 'publico', limite_persona_hora: 20, limite_conexion_hora: 120, limite_sitio_dia: 900, cambiado_por: null
+        }]);
+        await root.query(`DELETE FROM ${enLaBase('datasets')} WHERE id = ?`, [uno]);
+        const [fallidas] = await root.query(`SELECT motivo, dataset_id FROM ${enLaBase('datito_fallidas')} ORDER BY id`);
+        assert.deepEqual(fallidas.map(f => ({ ...f })), [
+          { motivo: 'no_esta', dataset_id: null },
+          { motivo: 'cuenta', dataset_id: null },
+          { motivo: 'no_sirvio', dataset_id: otro }
+        ]);
+        const [mostrados] = await root.query(`SELECT dataset_id, veces FROM ${enLaBase('datito_mostrados')}`);
+        assert.deepEqual(mostrados.map(f => ({ ...f })), [{ dataset_id: otro, veces: 1 }]);
+        // Lo demás no depende de los usuarios ni de los datasets
+        assert.deepEqual(await Promise.all(['datito_cupos', 'datito_uso', 'datito_catalogo', 'datito_archivos'].map(contarEn)), [6, 1, 2, 2]);
+      });
+    }
   });
 });

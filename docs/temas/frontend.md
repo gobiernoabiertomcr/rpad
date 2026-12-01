@@ -15,7 +15,7 @@ contactoController: el formulario de contacto público.
 ## Carga de las páginas y versiones
 
 - Cada página con carcasa carga: config.js → auth.js → main.js → api.js → página.js (admin, además, `admin-fechas.js` entre `api.js` y `admin.js`;
-  Configuración, `usuarios.js`, después `areas.js` y después `feriados.js`;
+  Configuración, `usuarios.js`, después `areas.js`, `feriados.js` y `datito-config.js`;
   Contacto, sin `api.js`).
   `login.html`: config → auth → api;
   `establecer-contrasena.html`: config → la suya.
@@ -28,6 +28,8 @@ contactoController: el formulario de contacto público.
   - `VERSION_PANTALLAS`: `usuarios.js`, en `configuracion.html`.
   - `VERSION_AREAS`: `areas.js`, en `configuracion.html`.
   - `VERSION_FERIADOS`: `feriados.js`, en `configuracion.html`.
+  - `VERSION_DATITO_CONFIG`: `datito-config.js`, en `configuracion.html` (el último script de la página).
+  - `VERSION_DATITO`: `js/datito.js` y, con `VERSION_DATITO_CSS`, `css/datito.css` (hoja propia: así no se sube `VERSION_CSS`), en `datasets.html` y `dataset.html`; el panel está en `docs/temas/datito.md`.
   - `VERSION_CORREOS`: `correos.js`, en `correos.html`.
   - `VERSION_PERFIL`: `perfil.js`, en `perfil.html`.
   - `VERSION_ADMIN`: `admin-fechas.js` y `admin.js`, en `admin.html`.

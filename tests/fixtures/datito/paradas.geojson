@@ -1,0 +1,59 @@
+{
+  "type": "FeatureCollection",
+  "name": "paradas_inventadas",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "nombre": "Parada Ñandú",
+        "linea": "A",
+        "numero": 101,
+        "techada": true,
+        "nota": null
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.1,
+          -40.1
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "nombre": "Parada Pingüino",
+        "linea": "B",
+        "numero": 102.5,
+        "techada": false,
+        "nota": "Frente a la plaza"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.2,
+          -40.2
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "nombre": "Parada Ébano",
+        "linea": "A",
+        "numero": 103,
+        "techada": false,
+        "nota": {
+          "tipo": "obra"
+        }
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.3,
+          -40.3
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,1213 @@
+/* =====================================================
+   DATITO EN DATASETS Y EN EL DETALLE (spec 2026-11-30-datito-en-datasets, 1): el panel lateral, el botón flotante y los
+   llamados, como la forma A de la maqueta. Solo la cargan datasets.html y dataset.html, después de main.css y publico.css, y
+   usa sus tokens (--tinta, --cielo, --sol, --f-titulo, --borde-control…). Todo lleva el prefijo dt-: ningún nombre empieza
+   con ad- (los bloqueadores de anuncios los ocultan).
+   4,5:1 o más en todo texto, el foco visible y, con prefers-reduced-motion, nada se mueve. A 390 px, sin scroll horizontal.
+   ===================================================== */
+:root {
+    --dt-panel: 440px;
+    --dt-sombra: 0 1px 2px rgba(26, 54, 93, 0.06), 0 10px 28px -10px rgba(26, 54, 93, 0.22);
+    --dt-sombra-alta: 0 2px 6px rgba(26, 54, 93, 0.08), 0 24px 48px -16px rgba(26, 54, 93, 0.32);
+    /* El borde celeste y amarillo de lo que es de Datito */
+    --dt-borde-vivo: linear-gradient(135deg, var(--cielo-medio), #BFE3EE 45%, var(--sol-fuerte));
+}
+
+.dt-raiz,
+.dt-raiz input,
+.dt-raiz button {
+    font-family: var(--f-texto);
+}
+
+/* El panel va fuera de .publico-contenedor: el foco de las públicas, acá también */
+.dt-raiz :focus-visible,
+.dt-raiz:focus-visible {
+    outline: 3px solid var(--tinta);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px var(--sol-fuerte);
+}
+
+.dt-raiz [tabindex="-1"]:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+/* El atributo hidden gana siempre (las piezas de abajo ponen su display) */
+.dt-raiz[hidden],
+.dt-raiz [hidden] {
+    display: none !important;
+}
+
+/* El isotipo: el globo con el gráfico. Su tamaño, según dónde va */
+.dt-isotipo {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    overflow: visible;
+}
+
+/* Sobre un botón en tinta, lo azul del isotipo va en blanco */
+.btn-tinta .dt-isotipo .dt-tinta {
+    fill: #fff;
+}
+
+/* =====================================================
+   PIEZAS COMUNES
+   ===================================================== */
+.dt-mini {
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--suave);
+}
+
+.dt-boton-suave {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid var(--borde-control);
+    border-radius: 999px;
+    background: var(--papel);
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--tinta);
+    cursor: pointer;
+}
+
+.dt-boton-suave:hover {
+    border-color: var(--tinta);
+    background: var(--bruma);
+}
+
+.dt-icono-btn {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--tinta);
+    cursor: pointer;
+}
+
+.dt-icono-btn:hover {
+    background: rgba(26, 54, 93, 0.1);
+}
+
+.dt-icono-chico {
+    width: 32px;
+    height: 32px;
+}
+
+.dt-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+    font-weight: 600;
+    color: var(--tinta);
+    text-decoration: underline;
+    text-decoration-color: var(--cielo-medio);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.dt-link:hover {
+    text-decoration-color: var(--tinta);
+}
+
+.dt-enlace {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--tinta);
+    text-decoration: underline;
+    text-decoration-color: var(--cielo-medio);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+}
+
+.dt-enlace:hover {
+    text-decoration-color: var(--tinta);
+}
+
+.dt-enlace svg {
+    flex-shrink: 0;
+}
+
+/* =====================================================
+   LA TARJETA DE UNA RESPUESTA
+   ===================================================== */
+.dt-tarjeta {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    color: var(--texto);
+}
+
+.dt-tarjeta > * {
+    min-width: 0;
+}
+
+.dt-tarjeta-cabeza {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+
+.dt-firma {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-right: 2px;
+    font-family: var(--f-titulo);
+    font-size: 1rem;
+    color: var(--tinta);
+}
+
+.dt-firma .dt-isotipo {
+    width: 26px;
+    height: 26px;
+}
+
+.dt-ia,
+.dt-sigue {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--tinta);
+}
+
+.dt-ia svg,
+.dt-sigue svg {
+    flex-shrink: 0;
+}
+
+.dt-ia {
+    background: var(--cielo);
+}
+
+.dt-sigue {
+    background: var(--sol);
+    box-shadow: inset 0 0 0 1px #E3C55A;
+    overflow-wrap: anywhere;
+}
+
+/* La frase: como la escribió el servidor, con sus saltos de línea */
+.dt-texto {
+    font-size: 0.96rem;
+    line-height: 1.5;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+/* Las filas: un recuadro punteado que se despliega */
+.dt-filas {
+    border: 1px dashed var(--borde-control);
+    border-radius: 12px;
+    background: var(--bruma);
+    font-size: 0.86rem;
+}
+
+.dt-filas summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    font-weight: 700;
+    color: var(--tinta);
+    list-style: none;
+    cursor: pointer;
+}
+
+.dt-filas summary::-webkit-details-marker {
+    display: none;
+}
+
+.dt-filas summary span {
+    flex: 1;
+}
+
+.dt-filas summary svg {
+    flex-shrink: 0;
+}
+
+.dt-filas summary svg:last-child {
+    transition: transform 0.2s ease;
+}
+
+.dt-filas[open] summary svg:last-child {
+    transform: rotate(180deg);
+}
+
+/* La tabla se desplaza dentro de su marco (el panel no) */
+.dt-tabla-marco {
+    margin: 0 10px 10px;
+    border: 1px solid var(--linea);
+    border-radius: 10px;
+    background: var(--papel);
+    overflow-x: auto;
+}
+
+.dt-tabla {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+
+.dt-tabla th,
+.dt-tabla td {
+    min-width: 7em;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--linea);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.dt-tabla th {
+    background: var(--bruma);
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--tinta);
+}
+
+.dt-tabla tr:last-child td {
+    border-bottom: 0;
+}
+
+/* El archivo y el dataset */
+.dt-archivo,
+.dt-fuente,
+.dt-parecidos {
+    display: grid;
+    gap: 6px;
+}
+
+.dt-archivo-nombre {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    font-size: 0.9rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.dt-archivo-nombre svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+    color: var(--tinta);
+}
+
+.dt-archivo-nombre strong {
+    color: var(--tinta);
+}
+
+.dt-origen {
+    font-weight: 500;
+}
+
+.dt-archivo .dt-enlace {
+    width: fit-content;
+    font-size: 0.86rem;
+}
+
+.dt-lista-datasets {
+    display: grid;
+    gap: 8px;
+}
+
+.dt-dataset {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 10px 12px;
+    border: 1px solid var(--linea);
+    border-radius: 12px;
+    background: var(--papel);
+    color: var(--tinta);
+    text-decoration: none;
+}
+
+.dt-dataset-enlace {
+    align-items: center;
+    transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dt-dataset-enlace:hover {
+    border-color: var(--tinta);
+    box-shadow: var(--dt-sombra);
+    transform: translateY(-1px);
+}
+
+.dt-dataset-icono {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--cielo);
+}
+
+.dt-dataset-texto {
+    display: grid;
+    flex: 1;
+    gap: 2px;
+    min-width: 0;
+    line-height: 1.3;
+}
+
+.dt-dataset-titulo {
+    font-size: 0.92rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.dt-dataset-area {
+    font-size: 0.78rem;
+    color: var(--suave);
+    overflow-wrap: anywhere;
+}
+
+.dt-dataset > svg {
+    flex-shrink: 0;
+    color: var(--suave);
+}
+
+.dt-dataset-datos {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin-top: 4px;
+    font-size: 0.78rem;
+    color: var(--suave);
+}
+
+.dt-dataset-datos .badge {
+    white-space: normal;
+}
+
+.dt-dataset-enlaces {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin-top: 4px;
+    font-size: 0.84rem;
+}
+
+/* «¿Querés que se publique?» */
+.dt-publicar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--sol);
+    color: var(--tinta);
+}
+
+.dt-publicar > svg {
+    flex-shrink: 0;
+}
+
+.dt-publicar > p {
+    flex: 1 1 180px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.dt-publicar .btn-tinta {
+    white-space: normal;
+}
+
+.dt-soltar {
+    justify-self: start;
+    white-space: normal;
+}
+
+/* «¿Te sirvió?» */
+.dt-sirvio {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding-top: 10px;
+    border-top: 1px solid var(--linea);
+    font-size: 0.84rem;
+    color: var(--suave);
+}
+
+.dt-voto {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 4px 12px;
+    border: 1px solid var(--borde-control);
+    border-radius: 999px;
+    background: var(--papel);
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--tinta);
+    cursor: pointer;
+}
+
+.dt-voto:hover {
+    border-color: var(--tinta);
+    background: var(--cielo);
+}
+
+.dt-voto:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
+
+.dt-gracias {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--texto-actualizado);
+}
+
+.dt-tarjeta-aviso > .btn-borde {
+    justify-self: start;
+}
+
+/* La espera: «Datito está buscando…» con un esqueleto */
+.dt-esqueleto {
+    display: grid;
+    gap: 10px;
+}
+
+.dt-escribiendo {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--suave);
+}
+
+.dt-puntos {
+    display: inline-flex;
+    gap: 4px;
+}
+
+.dt-puntos i {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--tinta);
+    animation: dt-salta 1s ease-in-out infinite;
+}
+
+.dt-puntos i:nth-child(2) {
+    background: var(--cielo-medio);
+    animation-delay: 0.14s;
+}
+
+.dt-puntos i:nth-child(3) {
+    background: var(--sol-fuerte);
+    animation-delay: 0.28s;
+}
+
+@keyframes dt-salta {
+    0%, 60%, 100% { transform: translateY(0); }
+    30% { transform: translateY(-5px); }
+}
+
+.dt-hueso {
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--linea) 25%, #EEF3F8 50%, var(--linea) 75%) 0 0 / 200% 100%;
+    animation: dt-brilla 1.2s linear infinite;
+}
+
+.dt-hueso-1 { width: 62%; }
+.dt-hueso-2 { width: 92%; }
+.dt-hueso-3 { width: 78%; }
+
+.dt-hueso-caja {
+    height: 64px;
+    border-radius: 12px;
+}
+
+@keyframes dt-brilla {
+    to { background-position: -200% 0; }
+}
+
+/* =====================================================
+   EL PANEL: a la derecha y sin modal desde 768 px; más angosto, a pantalla completa
+   ===================================================== */
+.dt-panel {
+    position: fixed;
+    inset: var(--header-height) 0 0 auto;
+    z-index: 95;
+    width: min(var(--dt-panel), 100vw);
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--linea);
+    background: var(--bruma);
+    box-shadow: var(--dt-sombra-alta);
+    color: var(--texto);
+    line-height: 1.5;
+    overflow: hidden;
+}
+
+.dt-panel[open] {
+    display: flex;
+    flex-direction: column;
+    animation: dt-desliza 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes dt-desliza {
+    from { transform: translateX(28px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+}
+
+.dt-panel::backdrop {
+    background: rgba(20, 43, 74, 0.45);
+}
+
+.dt-panel-cabeza {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 10px 12px 16px;
+    border-bottom: 1px solid var(--linea);
+    background: linear-gradient(120deg, var(--cielo), #EAF5F9 60%, #FFF6D6);
+}
+
+.dt-panel-nombre {
+    flex: 1;
+    min-width: 0;
+}
+
+.dt-panel-nombre h2 {
+    margin: 0;
+    line-height: 1;
+}
+
+.dt-logo-cabeza {
+    display: block;
+    width: auto;
+    height: 34px;
+}
+
+.dt-panel-nombre p {
+    margin-top: 2px;
+    font-size: 0.74rem;
+    line-height: 1.25;
+    color: var(--texto);
+}
+
+/* «Preguntando sobre: <título>» */
+.dt-alcance {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 16px;
+    border-bottom: 1px solid #E3C55A;
+    background: var(--sol);
+    font-size: 0.84rem;
+    line-height: 1.3;
+    color: var(--tinta);
+}
+
+.dt-alcance-texto {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.dt-alcance-texto svg {
+    flex-shrink: 0;
+}
+
+/* position: relative: el offsetTop de cada turno se mide desde acá (datitoAlVer lo deja a la vista desde la pregunta) */
+.dt-cuerpo {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    padding: 16px 14px 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* La bienvenida */
+.dt-bienvenida {
+    display: grid;
+    gap: 10px;
+}
+
+.dt-hola {
+    display: grid;
+    gap: 6px;
+    padding: 10px 8px 6px;
+    text-align: center;
+}
+
+.dt-logo-hola {
+    display: flex;
+    justify-content: center;
+    margin: 4px 0 8px;
+}
+
+.dt-logo-hola .dt-isotipo {
+    width: 88px;
+    height: 88px;
+}
+
+/* Los rayos laten apenas */
+.dt-logo-hola .dt-rayo {
+    transform-box: view-box;
+    transform-origin: 400px 120px;
+    animation: dt-rayos 3.4s ease-in-out infinite;
+}
+
+@keyframes dt-rayos {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+
+.dt-hola h3 {
+    font-family: var(--f-titulo);
+    font-size: 1.45rem;
+    font-weight: 750;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--tinta);
+}
+
+.dt-hola p {
+    max-width: 34ch;
+    margin: 0 auto;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    color: var(--texto);
+}
+
+.dt-puedo {
+    margin-top: 4px;
+    padding-left: 4px;
+}
+
+/* Lo que puede decir: renglones, no botones */
+.dt-puede {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0 4px;
+    list-style: none;
+}
+
+.dt-puede li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 0.92rem;
+    line-height: 1.35;
+    color: var(--suave);
+}
+
+.dt-puede li svg {
+    flex: none;
+    margin-top: 2px;
+    color: var(--tinta);
+}
+
+/* El hilo: cada pregunta y su tarjeta */
+.dt-hilo {
+    display: grid;
+    gap: 16px;
+}
+
+.dt-hilo:empty {
+    display: none;
+}
+
+.dt-turno {
+    display: grid;
+    gap: 10px;
+}
+
+/* «De acá para arriba ya no me acuerdo» */
+.dt-corte {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--suave);
+}
+
+.dt-corte::before,
+.dt-corte::after {
+    content: "";
+    flex: 1;
+    border-top: 1px dashed var(--borde-control);
+}
+
+.dt-yo {
+    justify-self: end;
+    max-width: 86%;
+    padding: 9px 14px;
+    border-radius: 18px 18px 4px 18px;
+    background: var(--tinta);
+    font-size: 0.95rem;
+    line-height: 1.4;
+    color: white;
+    overflow-wrap: anywhere;
+    animation: dt-entra 0.22s ease both;
+}
+
+.dt-turno > .dt-tarjeta {
+    padding: 14px;
+    border: 1.5px solid transparent;
+    border-radius: 4px 18px 18px 18px;
+    background: linear-gradient(var(--papel), var(--papel)) padding-box, var(--dt-borde-vivo) border-box;
+    box-shadow: var(--dt-sombra);
+    animation: dt-entra 0.32s ease both;
+}
+
+@keyframes dt-entra {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* El pie: la memoria, el cupo, el campo y los avisos fijos */
+.dt-panel-pie {
+    display: grid;
+    gap: 8px;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--linea);
+    background: var(--papel);
+    box-shadow: 0 -8px 20px -14px rgba(26, 54, 93, 0.3);
+}
+
+.dt-memoria {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.78rem;
+    line-height: 1.3;
+    color: var(--suave);
+}
+
+.dt-memoria-puntos {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 3px;
+}
+
+.dt-memoria-puntos i {
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid var(--borde-control);
+    border-radius: 3px;
+}
+
+.dt-memoria-puntos i.dt-lleno {
+    border-color: var(--tinta);
+    background: var(--tinta);
+}
+
+.dt-cupo {
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--tinta);
+}
+
+.dt-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 5px 5px 14px;
+    border: 1.5px solid var(--borde-control);
+    border-radius: 999px;
+    background: var(--papel);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dt-form:focus-within {
+    border-color: var(--tinta);
+    box-shadow: 0 0 0 4px var(--sol);
+}
+
+/* El anillo del foco lo pone el formulario entero */
+.dt-raiz .dt-entrada {
+    flex: 1;
+    min-width: 0;
+    height: 42px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: 1rem;
+    color: var(--texto);
+}
+
+.dt-raiz .dt-entrada:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.dt-entrada::placeholder {
+    color: var(--suave);
+    opacity: 1;
+}
+
+.dt-enviar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: var(--tinta);
+    color: white;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.dt-enviar:hover {
+    background: var(--tinta-honda);
+}
+
+.dt-enviar:disabled {
+    opacity: 0.45;
+    cursor: wait;
+}
+
+.dt-largo {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--texto-atrasado);
+}
+
+.dt-avisos {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+    font-size: 0.76rem;
+    line-height: 1.35;
+    color: var(--suave);
+}
+
+.dt-avisos > p {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.dt-avisos svg {
+    flex-shrink: 0;
+}
+
+.dt-privacidad {
+    flex-basis: 100%;
+    margin-top: 4px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--bruma);
+    color: var(--texto);
+}
+
+/* =====================================================
+   LOS LLAMADOS: el botón flotante, «¿No lo encontrás?», la búsqueda vacía y el botón del detalle
+   ===================================================== */
+.dt-flotante {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 94;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 54px;
+    padding: 8px 20px 8px 12px;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: linear-gradient(var(--papel), var(--papel)) padding-box, var(--dt-borde-vivo) border-box;
+    box-shadow: var(--dt-sombra-alta);
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--tinta);
+    cursor: pointer;
+    transition: transform 0.18s ease;
+}
+
+.dt-flotante:hover {
+    transform: translateY(-3px);
+}
+
+.dt-flotante .dt-isotipo {
+    width: 30px;
+    height: 30px;
+}
+
+.dt-panel-abierto .dt-flotante {
+    display: none;
+}
+
+/* Debajo de las herramientas de Datasets */
+.dt-llamado {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    margin-top: 14px;
+    padding: 10px 12px 10px 14px;
+    border: 1.5px solid transparent;
+    border-radius: var(--radio-tarjeta);
+    background: linear-gradient(var(--papel), var(--papel)) padding-box, var(--dt-borde-vivo) border-box;
+}
+
+.dt-llamado .dt-isotipo {
+    width: 34px;
+    height: 34px;
+}
+
+.dt-llamado p {
+    flex: 1 1 260px;
+    font-size: 0.93rem;
+    line-height: 1.4;
+    color: var(--texto);
+}
+
+.dt-llamado p strong {
+    color: var(--tinta);
+}
+
+/* La búsqueda vacía: a todo el ancho del aviso de siempre */
+#datito-vacio {
+    align-self: stretch;
+}
+
+.dt-vacio {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 18px 26px;
+    max-width: 760px;
+    margin-top: 10px;
+    padding: 24px 26px;
+    border: 2px solid transparent;
+    border-radius: var(--radio-panel);
+    background: linear-gradient(var(--papel), var(--papel)) padding-box, var(--dt-borde-vivo) border-box;
+    box-shadow: var(--dt-sombra);
+    color: var(--texto);
+}
+
+.dt-vacio .dt-logo-hola {
+    margin: 0;
+}
+
+.dt-vacio .dt-logo-hola .dt-isotipo {
+    width: 60px;
+    height: 60px;
+}
+
+.dt-vacio-texto {
+    display: grid;
+    flex: 1 1 260px;
+    gap: 8px;
+    justify-items: start;
+}
+
+.publico-contenedor .dt-vacio h2 {
+    font-size: 1.35rem;
+}
+
+.dt-vacio p {
+    font-size: 0.95rem;
+}
+
+.dt-vacio .btn-tinta {
+    margin-top: 6px;
+    white-space: normal;
+}
+
+.dt-vacio .btn-tinta .dt-isotipo {
+    width: 22px;
+    height: 22px;
+}
+
+/* En la cabeza del detalle, debajo de los temas */
+.dt-llamado-detalle {
+    margin-top: 18px;
+    background: rgba(255, 255, 255, 0.7);
+    white-space: normal;
+    text-align: left;
+}
+
+.dt-llamado-detalle .dt-isotipo {
+    width: 24px;
+    height: 24px;
+}
+
+/* Con el panel abierto en una pantalla ancha, la página se corre y queda entera al lado */
+.main-content {
+    transition: margin-right 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (min-width: 1180px) {
+    body.dt-panel-abierto .main-content {
+        margin-right: var(--dt-panel);
+    }
+
+    body.dt-panel-abierto .grilla,
+    body.dt-panel-abierto .herramientas {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    body.dt-panel-abierto .buscar {
+        grid-column: 1 / -1;
+    }
+
+    body.dt-panel-abierto .detalle-grilla {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Más angosto que 768 px: el panel a pantalla completa (es modal), y cada fila de la tabla como una lista */
+@media (max-width: 767.98px) {
+    .dt-panel {
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: 100vw;
+        max-height: 100dvh;
+        border-left: 0;
+    }
+
+    /* «Empezar de nuevo», solo con el ícono: el texto queda para los lectores de pantalla (es el nombre del botón) */
+    .dt-panel .dt-boton-suave span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+
+    .dt-panel .dt-boton-suave {
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+    }
+
+    .dt-tabla thead {
+        display: none;
+    }
+
+    .dt-tabla,
+    .dt-tabla tbody,
+    .dt-tabla tr,
+    .dt-tabla td {
+        display: block;
+    }
+
+    .dt-tabla tr {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--linea);
+    }
+
+    .dt-tabla tr:last-child {
+        border-bottom: 0;
+    }
+
+    .dt-tabla td {
+        min-width: 0;
+        padding: 2px 0;
+        border: 0;
+    }
+
+    .dt-tabla td::before {
+        content: attr(data-rotulo);
+        display: block;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--suave);
+    }
+
+    .dt-flotante {
+        right: 12px;
+        bottom: 12px;
+        min-height: 50px;
+        padding-right: 16px;
+    }
+
+    .dt-llamado .btn-tinta,
+    .dt-llamado-detalle {
+        width: 100%;
+        justify-content: center;
+    }
+
+    .dt-vacio {
+        padding: 20px 18px;
+    }
+}
+
+/* =====================================================
+   ALTO CONTRASTE Y SIN MOVIMIENTO
+   ===================================================== */
+/* Los bordes celestes y amarillos son un fondo: en alto contraste, un borde de verdad */
+@media (forced-colors: active) {
+    .dt-flotante,
+    .dt-llamado,
+    .dt-vacio,
+    .dt-turno > .dt-tarjeta {
+        border-color: CanvasText;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dt-raiz,
+    .dt-raiz *,
+    .dt-raiz *::before,
+    .dt-raiz *::after,
+    .main-content {
+        animation: none !important;
+        transition: none !important;
+    }
+}

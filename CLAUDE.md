@@ -61,6 +61,7 @@ public/                   # Frontend: una página HTML por pantalla
   js/main.js              # Carcasa: encabezado, menú lateral, año del footer
   css/main.css            # Carcasa, fuentes, tokens y estilos de administración (las 15 páginas con carcasa)
   css/publico.css         # Solo las 5 páginas públicas (index, datasets, dataset, calendario, contacto)
+  css/datito.css          # Solo datasets.html y dataset.html: el panel de Datito (js/datito.js; la pestaña de Configuración, js/datito-config.js)
   css/styles.css, layout.css, perfil.css  # Sin uso: no los carga ninguna página
 ```
 
@@ -101,6 +102,7 @@ Si tocás esto, leé este documento de `docs/temas/`:
 | Mi espacio: el mes de la agenda, nombre corto | `mi-espacio-agenda-mes.md` |
 | Mi espacio: evento Personal (Público) | `mi-espacio-evento-publico.md` |
 | Mi espacio: nota de licencia en Word | `mi-espacio-nota-word.md` |
+| Datito en Datasets: el panel público con IA, sus límites, los archivos que lee y la pestaña Configuración → Datito | `datito.md` |
 
 `miEspacioReglas.js`, `miEspacioResumen.js` y `mi-espacio.js` tienen todos los subtemas adentro: elegí por lo que vas a cambiar, no por el archivo.
 
@@ -277,6 +279,7 @@ APP_URL (links de los emails; por defecto la URL de producción)
 EMAIL_SOLO_A, RPAD_TESTS_DB_LOCAL, DB_ROOT_PASSWORD, MAILPIT_URL (solo desarrollo local)
 UPLOADS_DIR (opcional, absoluta: la carpeta de las subidas de Proyectos; sin ella, uploads/ junto a la app; los tests la apuntan a una temporal)
 DATO_QUINCENA_TOKEN_SHA256 (opcional: el SHA-256 del token de Datito, nunca el token; sin ella, la recepción del dato de la quincena está apagada)
+ANTHROPIC_API_KEY (la carga el usuario en Setup Node.js App, nunca va al repo; sin ella, Datito en Datasets no hace nada), DATITO_MODELO y DATITO_PORTAL_URL (opcionales)
 ```
 
 ## Despliegue (producción)

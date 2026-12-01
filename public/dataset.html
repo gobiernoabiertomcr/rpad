@@ -24,6 +24,8 @@
     <!-- CSS Global y de las páginas públicas -->
     <link rel="stylesheet" href="css/main.css?v=20261109">
     <link rel="stylesheet" href="css/publico.css?v=20261109">
+    <!-- Datito (el panel y sus llamados): solo en Datasets y en el detalle -->
+    <link rel="stylesheet" href="css/datito.css?v=20261240">
 </head>
 <body>
     <div class="app-container">
@@ -115,6 +117,8 @@
                             <p class="detalle-area" id="dataset-area"><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></svg><span id="dataset-area-text">Sin área asignada</span></p>
                         </div>
                         <div class="detalle-temas" id="dataset-temas"></div>
+                        <!-- «Preguntale a Datito sobre este dataset»: lo arma datito.js si Datito está disponible para quien mira -->
+                        <div id="datito-detalle" class="hidden"></div>
                     </div>
                     <!-- Solo con una url_dataset http/https (Utils.esUrlSegura) -->
                     <div class="detalle-portal hidden" id="url-card">
@@ -246,5 +250,6 @@
     <script src="js/main.js?v=20261204"></script>
     <script src="js/api.js?v=20261204"></script>
     <script src="js/dataset-detail.js?v=20261109"></script>
+    <script src="js/datito.js?v=20261240"></script>
 </body>
 </html>

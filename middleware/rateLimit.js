@@ -1,5 +1,6 @@
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { responderAntesDeLeer } from '../config/upload.js';
+import { MENSAJE_DE_LA_BARRERA } from '../services/datitoReglas.js';
 
 // Límites contra fuerza bruta en el login. Solo cuentan los intentos fallidos
 // (skipSuccessfulRequests), así un error de tipeo no bloquea a toda una oficina
@@ -86,5 +87,17 @@ export const limiteDatoQuincena = rateLimit({
   handler: (req, res) => {
     console.warn('Dato de la quincena: 429 (límite de pedidos)');
     responderAntesDeLeer(req, res, 429, { success: false, error: 'Demasiados pedidos. Probá de nuevo más tarde.' });
+  }
+});
+
+// Datito (spec 2026-11-30-datito-en-datasets, 4): una primera barrera en memoria, barata, antes de los cupos de la base: 30 pedidos
+// por minuto por IP, entre /api/datito/preguntar y /api/datito/sirvio
+export const limiteDatito = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ success: false, error: MENSAJE_DE_LA_BARRERA });
   }
 });

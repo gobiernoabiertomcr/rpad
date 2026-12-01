@@ -1,0 +1,236 @@
+[
+  {
+    "id": 101,
+    "slug": "lineas-de-transporte-publico",
+    "titulo": "Líneas de transporte público",
+    "descripcion": "Recorridos y frecuencias de las líneas de transporte público urbano.",
+    "area": "Dirección de Transporte",
+    "area_superior": "Secretaría de Movilidad",
+    "estado": "actualizado",
+    "temas": ["Transporte y Movilidad"],
+    "ultima_actualizacion": "2026-03-10",
+    "datos_al": "2026-02-28",
+    "proxima_actualizacion": "2026-12-31",
+    "url_portal": "https://portal.example/dataset/lineas-de-transporte-publico",
+    "etiquetas": ["transporte", "recorridos", "movilidad"],
+    "grupos": ["Transporte y Movilidad"],
+    "recursos": [
+      { "id": "rec-101-geojson", "nombre": "Recorridos de las líneas 2026", "formato": "GEOJSON", "url": "https://portal.example/dataset/lineas-de-transporte-publico/recorridos-2026.geojson", "cargado": "2026-03-10", "columnas": ["linea", "recorrido", "empresa"] },
+      { "id": "rec-101-csv", "nombre": "Listado de líneas 2021", "formato": "CSV", "url": "https://portal.example/dataset/lineas-de-transporte-publico/listado-2021.csv", "cargado": "2021-05-04", "columnas": [] },
+      { "id": "rec-101-kml", "nombre": "Mapa de recorridos", "formato": "KML", "url": "https://portal.example/dataset/lineas-de-transporte-publico/mapa.kml", "cargado": "2026-04-01", "columnas": [] }
+    ]
+  },
+  {
+    "id": 102,
+    "slug": "paradas-de-transporte-publico",
+    "titulo": "Paradas de transporte público",
+    "descripcion": "Ubicación de las paradas y refugios del transporte público urbano.",
+    "area": "Dirección de Transporte",
+    "area_superior": "Secretaría de Movilidad",
+    "estado": "proximo",
+    "temas": ["Transporte y Movilidad"],
+    "ultima_actualizacion": "2025-08-20",
+    "datos_al": "2025-07-31",
+    "proxima_actualizacion": "2026-12-15",
+    "url_portal": "https://portal.example/dataset/paradas-de-transporte-publico",
+    "etiquetas": ["transporte", "paradas", "refugios"],
+    "grupos": ["Transporte y Movilidad"],
+    "recursos": [
+      { "id": "rec-102-csv", "nombre": "Paradas 2025", "formato": "CSV", "url": "https://portal.example/dataset/paradas-de-transporte-publico/paradas-2025.csv", "cargado": "2025-08-20", "columnas": ["parada", "calle", "barrio", "lineas"] }
+    ]
+  },
+  {
+    "id": 103,
+    "slug": "hoteleria",
+    "titulo": "Hotelería",
+    "descripcion": "Establecimientos hoteleros habilitados, con su categoría y la cantidad de habitaciones.",
+    "area": "Dirección de Turismo",
+    "area_superior": "Secretaría de Desarrollo Económico",
+    "estado": "actualizado",
+    "temas": ["Turismo"],
+    "ultima_actualizacion": "2025-11-15",
+    "datos_al": "2025-10-31",
+    "proxima_actualizacion": "2026-11-30",
+    "url_portal": "https://portal.example/dataset/hoteleria",
+    "etiquetas": ["turismo", "alojamiento", "hotelería"],
+    "grupos": ["Turismo"],
+    "recursos": [
+      { "id": "rec-103-xlsx", "nombre": "Establecimientos hoteleros 2025", "formato": "XLSX", "url": "https://portal.example/dataset/hoteleria/establecimientos-2025.xlsx", "cargado": "2025-11-15", "columnas": [] }
+    ]
+  },
+  {
+    "id": 104,
+    "slug": "directores-generales",
+    "titulo": "Directores generales",
+    "descripcion": "Nómina de directoras y directores generales del Ejecutivo, con la dirección a cargo y la fecha de designación.",
+    "area": "Dirección de Recursos Humanos",
+    "area_superior": "Secretaría de Gobierno",
+    "estado": "actualizado",
+    "temas": ["Gobierno"],
+    "ultima_actualizacion": "2026-02-01",
+    "datos_al": "2026-01-31",
+    "proxima_actualizacion": "2027-01-31",
+    "url_portal": "https://portal.example/dataset/directores-generales",
+    "etiquetas": ["funcionarios", "nómina", "gabinete"],
+    "grupos": ["Gobierno"],
+    "recursos": [
+      { "id": "rec-104-2026", "nombre": "Directores generales 2026", "formato": "CSV", "url": "https://portal.example/dataset/directores-generales/directores-2026.csv", "cargado": "2026-02-01", "columnas": ["direccion_general", "nombre", "designacion", "observaciones"] },
+      { "id": "rec-104-2025", "nombre": "Directores generales 2025", "formato": "CSV", "url": "https://portal.example/dataset/directores-generales/directores-2025.csv", "cargado": "2025-02-03", "columnas": ["direccion_general", "nombre", "designacion", "observaciones"] },
+      { "id": "rec-104-pdf", "nombre": "Organigrama", "formato": "PDF", "url": "https://portal.example/dataset/directores-generales/organigrama.pdf", "cargado": "2026-02-01", "columnas": [] }
+    ]
+  },
+  {
+    "id": 105,
+    "slug": "escala-salarial",
+    "titulo": "Escala salarial",
+    "descripcion": "Montos de la escala salarial del personal por categoría y antigüedad.",
+    "area": "Dirección de Recursos Humanos",
+    "area_superior": "Secretaría de Gobierno",
+    "estado": "atrasado",
+    "temas": ["Economía y Finanzas"],
+    "ultima_actualizacion": "2026-01-20",
+    "datos_al": "2025-12-31",
+    "proxima_actualizacion": "2026-10-31",
+    "url_portal": "https://portal.example/dataset/escala-salarial",
+    "etiquetas": ["sueldos", "salarios", "personal"],
+    "grupos": ["Economía y Finanzas"],
+    "recursos": [
+      { "id": "rec-105-xlsx", "nombre": "Escala salarial 2026", "formato": "xlsx", "url": "https://portal.example/dataset/escala-salarial/escala-2026.xlsx", "cargado": "2026-01-20", "columnas": [] }
+    ]
+  },
+  {
+    "id": 106,
+    "slug": "centros-de-salud",
+    "titulo": "Centros de salud",
+    "descripcion": "Ubicación, horarios de atención y especialidades de los centros de atención primaria de la salud.",
+    "area": "Dirección de Atención Primaria",
+    "area_superior": "Secretaría de Salud",
+    "estado": "actualizado",
+    "temas": ["Salud"],
+    "ultima_actualizacion": "2025-06-30",
+    "datos_al": "2025-06-30",
+    "proxima_actualizacion": "2026-12-31",
+    "url_portal": "https://portal.example/dataset/centros-de-salud",
+    "etiquetas": ["salud", "atención primaria"],
+    "grupos": ["Salud"],
+    "recursos": [
+      { "id": "rec-106-geojson", "nombre": "Centros de salud", "formato": "GeoJSON", "url": "https://portal.example/dataset/centros-de-salud/centros.geojson", "cargado": "2025-06-30", "columnas": [] },
+      { "id": "rec-106-csv", "nombre": "Centros de salud", "formato": "CSV", "url": "https://portal.example/dataset/centros-de-salud/centros.csv", "cargado": "2025-06-30", "columnas": [] }
+    ]
+  },
+  {
+    "id": 107,
+    "slug": "espacios-verdes",
+    "titulo": "Espacios verdes",
+    "descripcion": "Plazas, parques y paseos públicos, con su superficie y su barrio.",
+    "area": "Dirección de Parques y Paseos",
+    "area_superior": "Secretaría de Ambiente",
+    "estado": "sin-fecha",
+    "temas": ["Ambiente"],
+    "ultima_actualizacion": "2024-09-01",
+    "datos_al": null,
+    "proxima_actualizacion": null,
+    "url_portal": "https://portal.example/dataset/espacios-verdes",
+    "etiquetas": ["espacios verdes", "parques", "ambiente"],
+    "grupos": ["Ambiente"],
+    "recursos": [
+      { "id": "rec-107-geojson", "nombre": "Espacios verdes", "formato": "GEOJSON", "url": "https://portal.example/dataset/espacios-verdes/espacios.zip", "cargado": "2024-09-01", "columnas": [] }
+    ]
+  },
+  {
+    "id": 108,
+    "slug": "siniestros-viales",
+    "titulo": "Siniestros viales",
+    "descripcion": "Siniestros de tránsito registrados por mes y por barrio.",
+    "area": "Dirección de Seguridad Vial",
+    "area_superior": "Secretaría de Seguridad",
+    "estado": "actualizado",
+    "temas": ["Seguridad"],
+    "ultima_actualizacion": "2026-01-15",
+    "datos_al": "2025-12-31",
+    "proxima_actualizacion": "2027-01-15",
+    "url_portal": "https://portal.example/dataset/siniestros-viales",
+    "etiquetas": ["tránsito", "seguridad vial"],
+    "grupos": ["Seguridad"],
+    "recursos": [
+      { "id": "rec-108-csv", "nombre": "Siniestros viales 2025", "formato": "CSV", "url": "https://portal.example/dataset/siniestros-viales/siniestros-2025.csv", "cargado": "2026-01-15", "columnas": [] }
+    ]
+  },
+  {
+    "id": 109,
+    "slug": "infracciones-de-transito",
+    "titulo": "Infracciones de tránsito",
+    "descripcion": "Actas de infracción labradas por tipo de falta y por mes.",
+    "area": "Dirección de Seguridad Vial",
+    "area_superior": "Secretaría de Seguridad",
+    "estado": "actualizado",
+    "temas": ["Seguridad"],
+    "ultima_actualizacion": "2026-01-15",
+    "datos_al": "2025-12-31",
+    "proxima_actualizacion": "2027-01-15",
+    "url_portal": "https://portal.example/dataset/infracciones-de-transito",
+    "etiquetas": ["tránsito", "actas"],
+    "grupos": ["Seguridad"],
+    "recursos": [
+      { "id": "rec-109-csv", "nombre": "Infracciones 2025", "formato": "CSV", "url": "https://portal.example/dataset/infracciones-de-transito/infracciones-2025.csv", "cargado": "2026-01-15", "columnas": [] }
+    ]
+  },
+  {
+    "id": 110,
+    "slug": "presupuesto-municipal",
+    "titulo": "Presupuesto municipal",
+    "descripcion": "Presupuesto aprobado y gasto ejecutado por finalidad y función.",
+    "area": "Dirección de Presupuesto",
+    "area_superior": "Secretaría de Hacienda",
+    "estado": "actualizado",
+    "temas": ["Economía y Finanzas"],
+    "ultima_actualizacion": "2026-01-05",
+    "datos_al": "2025-12-31",
+    "proxima_actualizacion": "2027-01-05",
+    "url_portal": "https://portal.example/dataset/presupuesto-municipal",
+    "etiquetas": ["presupuesto", "gasto", "finanzas"],
+    "grupos": ["Economía y Finanzas"],
+    "recursos": [
+      { "id": "rec-110-xlsx", "nombre": "Presupuesto 2026", "formato": "XLSX", "url": "https://portal.example/dataset/presupuesto-municipal/presupuesto-2026.xlsx", "cargado": "2026-01-05", "columnas": [] },
+      { "id": "rec-110-pdf", "nombre": "Ordenanza de presupuesto", "formato": "PDF", "url": "https://portal.example/dataset/presupuesto-municipal/ordenanza.pdf", "cargado": "2026-01-06", "columnas": [] }
+    ]
+  },
+  {
+    "id": 111,
+    "slug": "castraciones",
+    "titulo": "Castraciones",
+    "descripcion": "Castraciones de perros y gatos realizadas en los quirófanos móviles.",
+    "area": "Dirección de Zoonosis",
+    "area_superior": "Secretaría de Salud",
+    "estado": "sin-respuesta",
+    "temas": ["Salud"],
+    "ultima_actualizacion": "2026-01-10",
+    "datos_al": "2025-12-31",
+    "proxima_actualizacion": "2026-07-10",
+    "url_portal": "https://portal.example/dataset/castraciones",
+    "etiquetas": ["animales", "zoonosis", "mascotas"],
+    "grupos": ["Salud"],
+    "recursos": [
+      { "id": "rec-111-pdf", "nombre": "Informe de castraciones 2025", "formato": "PDF", "url": "https://portal.example/dataset/castraciones/informe-2025.pdf", "cargado": "2026-01-10", "columnas": [] }
+    ]
+  },
+  {
+    "id": 112,
+    "slug": "resultados-de-elecciones",
+    "titulo": "Resultados de elecciones",
+    "descripcion": "Resultados de las elecciones por mesa, por circuito y por cargo.",
+    "area": "Dirección de Asuntos Electorales",
+    "area_superior": "Secretaría de Gobierno",
+    "estado": "eventual",
+    "temas": ["Gobierno"],
+    "ultima_actualizacion": "2023-11-01",
+    "datos_al": "2023-10-22",
+    "proxima_actualizacion": null,
+    "url_portal": "https://portal.example/dataset/resultados-de-elecciones",
+    "etiquetas": ["elecciones", "votos"],
+    "grupos": ["Gobierno"],
+    "recursos": [
+      { "id": "rec-112-csv", "nombre": "Resultados 2023", "formato": "CSV", "url": "https://portal.example/dataset/resultados-de-elecciones/resultados-2023.csv", "cargado": "2023-11-01", "columnas": [] }
+    ]
+  }
+]
