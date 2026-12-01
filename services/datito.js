@@ -85,11 +85,11 @@ const masNuevoPrimero = (a, b) => {
 };
 
 // Un candidato para elegir (spec 2.3, paso 5; Ruling 34): solo lo que dice la spec, con los archivos legibles (los más nuevos
-// primero; a igual fecha, en el orden del portal)
+// primero; a igual fecha, en el orden del portal). Sin el área que lo publica, como el buscador: el modelo la tomaba por el tema
+// del dataset (docs/temas/datito.md, «El recorrido de una pregunta», paso 5). Redactar sí la recibe (paraRedactar)
 const paraElegir = (dataset) => ({
   id: dataset.id,
   titulo: dataset.titulo,
-  area: dataset.area,
   descripcion: cortar(dataset.descripcion, TOPE_DE_LA_DESCRIPCION),
   etiquetas: dataset.etiquetas,
   archivos: dataset.recursos.filter(esLegible).sort(masNuevoPrimero).slice(0, ARCHIVOS_POR_CANDIDATO).map((recurso) => ({

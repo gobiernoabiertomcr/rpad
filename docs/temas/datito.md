@@ -61,6 +61,11 @@ La memoria la manda el navegador y el servidor no la guarda: una memoria falsead
    Con alcance, el candidato es solo ese.
 5. Llamada 1, elegir: Haiku recibe las reglas, los candidatos, la memoria y la pregunta, y responde con forma fija `{ tipo, dataset_id, recurso_id, buscar, usa_memoria }`.
    De cada candidato van sus 8 archivos legibles más nuevos, con sus columnas, y los nombres de archivo y de columna cortados en 120 caracteres: sin eso, la llamada crece con lo que tenga el portal.
+   Cada candidato va sin el área que lo publica, como en el buscador del servidor: con el área, el modelo la tomaba por el tema del dataset.
+   «¿Quién es la directora de Recursos Humanos?» elegía Funcionarios Públicos, que publica Recursos Humanos, y no Directores Generales de Planta Permanente, que venía primero y tenía la fila; una regla que lo aclaraba no alcanzó (probado con Haiku real).
+   El costo: «¿Qué datos publica tal oficina?» no se resuelve por el área; en la prueba, Haiku devolvió `dataset` sin id, que el servidor responde con el respaldo (los 3 primeros del buscador) y suma 1 a «Errores», sin guardar nada en «Lo que falló».
+   El buscador de Datasets sí busca por área.
+   Redactar sí recibe el área: ahí el dataset ya está elegido.
    La memoria va de la más vieja a la más nueva, y cada turno lleva el título de su dataset (`dataset_titulo`), que el servidor toma del catálogo por `dataset_id`; si no existe, no va.
    Una respuesta de texto fijo («Todavía no hago cuentas…») no dice de qué se habló: el título sí.
    `tipo` es `filas`, `dataset`, `no_esta`, `fuera_de_tema`, `cuenta` o `sin_contexto`.

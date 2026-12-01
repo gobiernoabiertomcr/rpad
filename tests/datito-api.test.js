@@ -321,22 +321,22 @@ describe('una pregunta con filas', () => {
     });
     assert.match(res.body.data.respuesta_id, MARCA);
 
-    // Las dos llamadas. A elegir, los candidatos recortados a lo de la spec 2.3, paso 5 (Ruling 34): solo los archivos legibles,
-    // con las columnas cuando se conocen
+    // Las dos llamadas. A elegir, los candidatos recortados a lo de la spec 2.3, paso 5 (Ruling 34), sin el área: solo los
+    // archivos legibles, con las columnas cuando se conocen
     assert.equal(doble.pedidos.length, 2);
     const [elegir, redactar] = doble.pedidos;
     assert.equal(datoDe(elegir, 'pregunta'), PREGUNTA_DIRECTORA);
     const candidatos = renglonesDe(elegir, 'candidatos');
     assert.deepEqual(candidatos[0], {
-      id: D.directores, titulo: FIJOS.directores.titulo, area: AREAS.pruebas.nombre, descripcion: FIJOS.directores.descripcion,
-      etiquetas: ['funcionarios'],
+      id: D.directores, titulo: FIJOS.directores.titulo, descripcion: FIJOS.directores.descripcion, etiquetas: ['funcionarios'],
       archivos: [
         { id: 'rec-dir-2026', nombre: 'Directores 2026', formato: 'CSV', cargado: '2026-03-01', columnas: COLUMNAS_DIRECTORES },
         { id: 'rec-dir-2025', nombre: 'Directores 2025', formato: 'CSV', cargado: '2025-03-01' }
       ]
     });
+    // Sin el área que lo publica: el modelo la tomaba por el tema del dataset (docs/temas/datito.md)
     for (const candidato of candidatos) {
-      assert.deepEqual(Object.keys(candidato).sort(), ['archivos', 'area', 'descripcion', 'etiquetas', 'id', 'titulo']);
+      assert.deepEqual(Object.keys(candidato).sort(), ['archivos', 'descripcion', 'etiquetas', 'id', 'titulo']);
     }
     // A redactar, el dataset con su descripción y el estado en texto (Ruling 37), el archivo leído y las filas encontradas
     assert.deepEqual(datoDe(redactar, 'dataset'), {
