@@ -47,7 +47,10 @@ const TEXTOS_DEL_PANEL = Object.freeze({
   puedo_dataset: 'En qué dataset está un dato',
   puedo_dataset_detalle: 'Qué dice este dataset y qué archivos tiene',
   puedo_filas: 'Lo que figura en las filas de sus archivos: nombres, lugares, fechas',
+  // Sin las cuentas disponibles para quien mira, el renglón de hoy; con ellas (GET /estado, `cuentas: true`), el otro
   puedo_cuentas: 'Las cuentas (sumar, promediar y contar) llegan pronto',
+  puedo_cuentas_revisadas: 'Cuentas con los archivos revisados: sumar, promediar, contar y comparar',
+  como_lo_calcule: 'Cómo lo calculé',
   campo: 'Escribí tu pregunta',
   enviar: 'Preguntar',
   no_datos_personales: 'No escribas datos personales.',
@@ -55,9 +58,10 @@ const TEXTOS_DEL_PANEL = Object.freeze({
   como_usamos: 'Cómo usamos tus preguntas',
   privacidad: 'Datito responde con Claude, un modelo de inteligencia artificial de la empresa Anthropic. No te pedimos tu nombre y no '
     + 'guardamos tu dirección de conexión: para el límite de preguntas usamos un contador anónimo que se borra a los dos días. Si Datito '
-    + 'no encuentra lo que buscás, o si marcás que no te sirvió, guardamos tu pregunta durante 90 días para saber qué datos faltan en el '
-    + 'portal. Antes de guardarla le tapamos los correos y los números largos, como documentos y teléfonos, pero no los nombres ni las '
-    + 'direcciones: no los escribas. Anthropic borra las preguntas a los 30 días y no las usa para entrenar sus modelos.',
+    + 'no encuentra lo que buscás o no puede hacer la cuenta que pedís, o si marcás que no te sirvió, guardamos tu pregunta durante 90 '
+    + 'días para saber qué datos faltan en el portal. Antes de guardarla le tapamos los correos y los números largos, como documentos y '
+    + 'teléfonos, pero no los nombres ni las direcciones: no los escribas. Anthropic borra las preguntas a los 30 días y no las usa para '
+    + 'entrenar sus modelos.',
   memoria: 'Me acuerdo de lo último que hablamos mientras esto esté abierto',
   ya_no_me_acuerdo: 'De acá para arriba ya no me acuerdo',
   preguntaste: 'Preguntaste: ',
@@ -108,6 +112,7 @@ const ICONOS_DE_DATITO = Object.freeze({
   megafono: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
   persona: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   reloj: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  calculadora: '<rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/>',
   si: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
   no: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>'
 });
@@ -245,6 +250,56 @@ function datitoParecidos(parecidos, titulo) {
     + `<div class="dt-lista-datasets">${items}</div></div>`;
 }
 
+// Una cuenta es un objeto que manda el servidor (null en todo lo que no es una cuenta que salió)
+const datitoEsObjeto = (valor) => valor !== null && typeof valor === 'object' && !Array.isArray(valor);
+
+/**
+ * Por categoría (hasta 10 grupos, de mayor a menor): una tabla de dos columnas a la vista y, debajo, el renglón del resto que arma
+ * el servidor (`resto.texto`). En el teléfono, una línea por grupo («Centro … 75»). Los rótulos y los valores, tal cual, escapados.
+ */
+function htmlDeLosGrupos(grupos, resto) {
+  const filas = datitoEsObjeto(grupos) && Array.isArray(grupos.filas) ? grupos.filas.filter(datitoEsObjeto) : [];
+  const textoDelResto = datitoEsObjeto(resto) && typeof resto.texto === 'string' && resto.texto
+    ? `<p class="dt-grupos-resto">${datitoEsc(resto.texto)}</p>` : '';
+  if (filas.length === 0) return textoDelResto;
+  const columna = datitoEsc(grupos.columna);
+  const valor = datitoEsc(grupos.valor);
+  const cuerpo = filas.map(fila => `<tr><td data-rotulo="${columna}">${datitoEsc(fila.nombre)}</td>`
+    + `<td class="dt-num" data-rotulo="${valor}">${datitoEsc(fila.valor)}</td></tr>`).join('');
+  return `<div class="dt-grupos"><div class="dt-tabla-marco" tabindex="0" role="region" aria-label="${columna} y ${valor}">`
+    + `<table class="dt-tabla dt-tabla-grupos"><thead><tr><th scope="col">${columna}</th><th scope="col" class="dt-num">${valor}</th></tr></thead>`
+    + `<tbody>${cuerpo}</tbody></table></div>${textoDelResto}</div>`;
+}
+
+/**
+ * La cuenta de una respuesta con `cuenta` (spec 2026-12-01, 1 y 5; variante 3 de la maqueta, «Destacado y plegado»): el aviso de
+ * un filtro que coincide a medias (`aviso`, A5), debajo de la frase; el recuadro con la cifra grande, su unidad al lado y el
+ * detalle debajo (sin `destacado`, sin recuadro), separados por un espacio para el lector de pantalla y el copiado (el flex no
+ * lo dibuja); en una cuenta por categoría, el total y, adentro del recuadro, la tabla de los grupos a la vista con el renglón
+ * del resto; y «Cómo lo calculé», un <details> cerrado (abierto solo con `abierto === true`) con los renglones de rótulo y
+ * texto. El navegador no calcula ni formatea: imprime.
+ */
+function htmlDeLaCuenta(cuenta) {
+  if (!datitoEsObjeto(cuenta)) return '';
+  const T = TEXTOS_DEL_PANEL;
+  const aviso = typeof cuenta.aviso === 'string' && cuenta.aviso ? `<p class="dt-cuenta-aviso">${datitoEsc(cuenta.aviso)}</p>` : '';
+  const grupos = htmlDeLosGrupos(cuenta.grupos, cuenta.resto);
+  const renglones = (Array.isArray(cuenta.como) ? cuenta.como : []).filter(datitoEsObjeto)
+    .map(r => `<div class="dt-calculo-renglon"><dt>${datitoEsc(r.rotulo)}</dt><dd>${datitoEsc(r.texto)}</dd></div>`).join('');
+  const plegado = renglones
+    ? `<details class="dt-filas dt-calculo"${cuenta.abierto === true ? ' open' : ''}><summary>${datitoSvg(ICONOS_DE_DATITO.calculadora, 16)}`
+      + `<span>${T.como_lo_calcule}</span>${datitoSvg(ICONOS_DE_DATITO.abajo, 16)}</summary><dl class="dt-calculo-lista">${renglones}</dl></details>`
+    : '';
+  const d = datitoEsObjeto(cuenta.destacado) && datitoEsc(cuenta.destacado.cifra) !== '' ? cuenta.destacado : null;
+  if (!d) return aviso + grupos + plegado;
+  const unidad = datitoEsc(d.unidad);
+  const detalle = datitoEsc(d.detalle);
+  return `${aviso}<div class="dt-calculo-vista dt-calculo-destacado">`
+    + `<p class="dt-resultado"><span class="dt-resultado-cifra">${datitoEsc(d.cifra)}</span>`
+    + (unidad ? ` <span class="dt-resultado-unidad">${unidad}</span>` : '')
+    + (detalle ? ` <span class="dt-resultado-detalle">${detalle}</span>` : '') + `</p>${grupos}</div>${plegado}`;
+}
+
 // «¿Te sirvió? Sí / No»: los botones; la marca y la pregunta las guarda el panel, no el HTML
 function datitoSirvio() {
   const T = TEXTOS_DEL_PANEL;
@@ -265,8 +320,9 @@ function htmlDeRespuesta(respuesta) {
   return [
     datitoCabeza({ ia: r.redactado_por_ia === true, sigueCon: r.sigue_con }),
     `<p class="dt-texto">${datitoEsc(r.texto)}</p>`,
+    htmlDeLaCuenta(r.cuenta),
     htmlDeFilas(r.filas),
-    r.archivo && typeof r.archivo === 'object' ? datitoArchivo(r.archivo, { leido: r.tipo === 'filas' }) : '',
+    r.archivo && typeof r.archivo === 'object' ? datitoArchivo(r.archivo, { leido: r.tipo === 'filas' || datitoEsObjeto(r.cuenta) }) : '',
     r.dataset && typeof r.dataset === 'object' ? datitoDataset(r.dataset) : '',
     Array.isArray(r.parecidos) ? datitoParecidos(r.parecidos, textos.parecidos) : '',
     typeof textos.publicar === 'string' && textos.publicar
@@ -289,7 +345,7 @@ function htmlDelAviso(texto, { buscador = false } = {}) {
  * La bienvenida, sin preguntas armadas (decisión del usuario): «Hola, soy Datito» (en el detalle, «Preguntame sobre este
  * dataset»), qué hace y tres renglones de lo que puede decir, que no son botones.
  */
-function htmlDeBienvenida({ alcance = null } = {}) {
+function htmlDeBienvenida({ alcance = null, cuentas = false } = {}) {
   const T = TEXTOS_DEL_PANEL;
   const conAlcance = Boolean(alcance);
   return `<div class="dt-hola"><div class="dt-logo-hola" aria-hidden="true">${ISOTIPO}</div>`
@@ -297,7 +353,9 @@ function htmlDeBienvenida({ alcance = null } = {}) {
     + `<p class="dt-mini dt-puedo">${T.puedo_decirte}</p><ul class="dt-puede">`
     + `<li>${datitoSvg(ICONOS_DE_DATITO.lupa, 15)}<span>${conAlcance ? T.puedo_dataset_detalle : T.puedo_dataset}</span></li>`
     + `<li>${datitoSvg(ICONOS_DE_DATITO.persona, 15)}<span>${T.puedo_filas}</span></li>`
-    + `<li>${datitoSvg(ICONOS_DE_DATITO.reloj, 15)}<span>${T.puedo_cuentas}</span></li></ul>`;
+    + (cuentas === true
+      ? `<li>${datitoSvg(ICONOS_DE_DATITO.calculadora, 15)}<span>${T.puedo_cuentas_revisadas}</span></li></ul>`
+      : `<li>${datitoSvg(ICONOS_DE_DATITO.reloj, 15)}<span>${T.puedo_cuentas}</span></li></ul>`);
 }
 
 // El aviso del cupo que manda el servidor (Rulings 41 y 46: «Te quedan N…» y, con la última, «Llegaste a…»), escapado, o null.
@@ -443,7 +501,8 @@ const datitoUi = {
 // La charla: los turnos que respondió (la memoria sale de los últimos 3), el alcance del detalle, si hay un pedido en curso y si el
 // límite trabó el campo. `vuelta` sube al cerrar o al empezar de nuevo: la respuesta de un pedido de antes ya no se dibuja
 const datitoCharla = {
-  enDatasets: false, detalle: null, alcance: null, turnos: [], vuelta: 0, ocupado: false, trabado: false, persona: null, quienAbrio: null
+  enDatasets: false, detalle: null, alcance: null, turnos: [], vuelta: 0, ocupado: false, trabado: false, persona: null, quienAbrio: null,
+  cuentas: false
 };
 
 // El JWT en el encabezado, si hay sesión (en el piloto, Datito existe solo para administración), nunca en la URL
@@ -495,10 +554,13 @@ function datitoPersona() {
   return persona;
 }
 
+// Con el true literal de `cuentas` (GET /estado), la bienvenida dice lo que hacen las cuentas
 async function datitoEstaDisponible() {
   try {
     const { ok, json } = await datitoPedir('GET', '/datito/estado');
-    return ok && json?.success === true && json?.data?.disponible === true;
+    const disponible = ok && json?.success === true && json?.data?.disponible === true;
+    datitoCharla.cuentas = disponible && json.data.cuentas === true;
+    return disponible;
   } catch {
     return false;
   }
@@ -646,7 +708,7 @@ function datitoDibujarAlcance() {
 }
 
 function datitoDibujarBienvenida() {
-  datitoUi.bienvenida.innerHTML = htmlDeBienvenida({ alcance: datitoCharla.alcance });
+  datitoUi.bienvenida.innerHTML = htmlDeBienvenida({ alcance: datitoCharla.alcance, cuentas: datitoCharla.cuentas });
 }
 
 // Los puntitos y «De acá para arriba ya no me acuerdo», arriba del turno más viejo que Datito recuerda

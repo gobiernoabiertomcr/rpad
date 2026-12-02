@@ -146,7 +146,12 @@ const RUTAS_SOLO_ADMIN = [
   // base propia (Ruling 39)
   ['GET', '/datito/config'],
   ['PUT', '/datito/config'],
-  ['DELETE', '/datito/fallidas/1']
+  ['DELETE', '/datito/fallidas/1'],
+  // Las fichas de Datito (spec 2026-12-01-datito-fichas-y-cuentas, 4.3): solo administración, y por lo mismo nunca llegan al
+  // controlador desde acá (abrir escribe el borrador). Lo que administración ve, en tests/datito-fichas-api.test.js
+  ['GET', '/datito/fichas'],
+  ['POST', '/datito/fichas/rec-inventado/abrir'],
+  ['PUT', '/datito/fichas/rec-inventado']
 ];
 
 const pedir = (metodo, ruta, token) => {

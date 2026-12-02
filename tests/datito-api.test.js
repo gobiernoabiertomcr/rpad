@@ -1,4 +1,5 @@
-// Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 2, 3, 4, 6, 7 y 10): la API de Datito de punta a
+// Datito en Datasets (specs 2026-11-30-datito-en-datasets, secciones 2, 3, 4, 6, 7 y 10, y 2026-12-01-datito-fichas-y-cuentas,
+// secciones 3.1, 3.2 y 5: el recorrido de una cuenta, al final): la API de Datito de punta a
 // punta (controllers/datitoController.js, services/datito.js y services/datitoCatalogo.js), contra una base de prueba propia
 // (rpad_test_datito_api), la app real, el doble de la API de Anthropic (tests/dobles/anthropic.js) y un portal falso
 // (tests/dobles/portal.js).
@@ -17,6 +18,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
+import ExcelJS from 'exceljs';
 import { crearBaseDePrueba, iniciarServidor, crearCliente, crearUsuariosPrueba, cerrarDb, query, db } from './helpers.js';
 import { iniciarDobleDeAnthropic, CLAVE_DE_PRUEBA, mensaje, errorHttp, despuesDe } from './dobles/anthropic.js';
 import { iniciarPortalFalso } from './dobles/portal.js';
@@ -25,14 +27,16 @@ import {
 } from '../services/datitoReglas.js';
 import { ahoraArgentina, hoyArgentina, sumarDias } from '../services/notasDigitalesCalendario.js';
 import { crearModelo } from '../services/datitoModelo.js';
+import { validarFicha, armarBorrador, formaDe, columnaFijaDe, fichaParaPlantear } from '../services/datitoFichas.js';
+import { validarPlan, calcularCuenta, armarCuenta } from '../services/datitoCuentas.js';
 import { ArchivoNoLegible } from '../services/datitoArchivos.js';
 
 const NO_DISPONIBLE = Object.freeze({ success: false, codigo: 'no_disponible', error: textoDe('no_disponible') });
 const NO_EXISTE_EL_DATASET = Object.freeze({ success: false, error: 'No existe ese dataset.' });
 const NO_EXISTE_LA_PREGUNTA = Object.freeze({ success: false, error: 'No existe esa pregunta.' });
 const VOTO_RECHAZADO = Object.freeze({ success: false, error: 'Esa respuesta ya no se puede votar.' });
-const COLUMNAS_DE_USO = ['preguntas', 'llamadas', 'redactadas', 'errores', 'archivos_no_leidos', 'votos_si', 'tokens_entrada',
-  'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura'];
+const COLUMNAS_DE_USO = ['preguntas', 'llamadas', 'redactadas', 'errores', 'archivos_no_leidos', 'votos_si', 'cuentas',
+  'cuentas_sin_ficha', 'tokens_entrada', 'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura'];
 const USO_CERO = Object.freeze(Object.fromEntries(COLUMNAS_DE_USO.map((columna) => [columna, 0])));
 const usoCon = (cambios) => ({ ...USO_CERO, ...cambios });
 // Lo que cuesta cada llamada en el doble: 1200 de entrada y 80 de salida, con la caché en null (Ruling 31)
@@ -217,12 +221,13 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  for (const tabla of ['datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_archivos', 'datito_catalogo']) {
+  for (const tabla of ['datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_archivos', 'datito_catalogo',
+    'datito_fichas']) {
     await query(`DELETE FROM ${tabla}`);
   }
   // Publico, con los límites por defecto, sin catálogo leído y con la limpieza recién hecha (no corre en el medio de un test)
   await query(
-    `UPDATE datito_config SET estado = 'publico', limite_persona_hora = 10, limite_conexion_hora = 60, limite_sitio_dia = 500,
+    `UPDATE datito_config SET estado = 'publico', cuentas = 'apagadas', limite_persona_hora = 10, limite_conexion_hora = 60, limite_sitio_dia = 500,
        catalogo_at = NULL, cambiado_por = NULL, cambiado_at = NULL, limpieza_at = ? WHERE id = 1`,
     [ahoraArgentina()]
   );
@@ -246,11 +251,17 @@ const preguntar = (cuerpo, { cliente = api, token, ip = otraIp() } = {}) => clie
 );
 const votar = (cuerpo) => api.post('/datito/sirvio', cuerpo, { headers: { 'X-Forwarded-For': otraIp() } });
 
-// El doble contesta según la llamada: la de elegir lleva el esquema con `tipo`. Cada respuesta es una salida (se manda como
-// mensaje), una respuesta ya armada ({ estado, cuerpo }) o una función del pedido que devuelve una de las dos
-const esElegir = (pedido) => Boolean(pedido.output_config?.format?.schema?.required?.includes('tipo'));
-const responder = ({ elegir, redactar = SALIDA_REDACTAR }) => doble.responder((pedido) => {
-  const preparada = esElegir(pedido) ? elegir : redactar;
+// El doble contesta según la llamada: la de elegir lleva el esquema con `tipo` y la de plantear (la llamada 2 de una cuenta), con
+// `operacion`. Cada respuesta es una salida (se manda como mensaje), una respuesta ya armada ({ estado, cuerpo }) o una función
+// del pedido que devuelve una de las dos. Sin `plantear`, una cuenta que llegue a la llamada 2 recibe un 500 del doble
+const pideEnElEsquema = (pedido, clave) => Boolean(pedido.output_config?.format?.schema?.required?.includes(clave));
+const esElegir = (pedido) => pideEnElEsquema(pedido, 'tipo');
+const esPlantear = (pedido) => pideEnElEsquema(pedido, 'operacion');
+const SIN_PLANTEAR = () => errorHttp(500, 'api_error', 'Este test no preparó un plan.');
+const responder = ({ elegir, redactar = SALIDA_REDACTAR, plantear = SIN_PLANTEAR }) => doble.responder((pedido) => {
+  let preparada = redactar;
+  if (esElegir(pedido)) preparada = elegir;
+  else if (esPlantear(pedido)) preparada = plantear;
   const valor = typeof preparada === 'function' ? preparada(pedido) : preparada;
   return valor !== null && typeof valor === 'object' && Object.hasOwn(valor, 'estado') ? valor : mensaje(valor);
 });
@@ -270,6 +281,7 @@ const usoDeHoy = async () => {
   return fila === undefined ? null : Object.fromEntries(COLUMNAS_DE_USO.map((columna) => [columna, Number(fila[columna])]));
 };
 const fallidas = () => query('SELECT pregunta, motivo, dataset_id FROM datito_fallidas ORDER BY id');
+const fallidasConArchivo = () => query('SELECT pregunta, motivo, dataset_id, recurso_id FROM datito_fallidas ORDER BY id');
 const mostrados = async () => (await query('SELECT dataset_id, veces FROM datito_mostrados ORDER BY dataset_id'))
   .map(({ dataset_id, veces }) => ({ dataset_id: Number(dataset_id), veces: Number(veces) }));
 const contarCupos = async () => Number((await query("SELECT COUNT(*) AS n FROM datito_cupos WHERE tipo <> 'voto'"))[0].n);
@@ -316,7 +328,7 @@ describe('una pregunta con filas', () => {
     assert.deepEqual(sinReloj(res.body.data, posibles), {
       tipo: 'filas', texto: SALIDA_REDACTAR.texto, redactado_por_ia: true, sigue_con: null,
       dataset: datasetDe('directores'), archivo: ARCHIVO_DIRECTORES(),
-      filas: { columnas: COLUMNAS_DIRECTORES, filas: [FILA_FULANA] }, parecidos: [], textos: SIN_TEXTOS,
+      filas: { columnas: COLUMNAS_DIRECTORES, filas: [FILA_FULANA] }, cuenta: null, parecidos: [], textos: SIN_TEXTOS,
       cupo: { quedan: 9, limite: 10, aviso: null }
     });
     assert.match(res.body.data.respuesta_id, MARCA);
@@ -531,7 +543,7 @@ describe('los otros tipos', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(sinReloj(res.body.data, posibles), {
       tipo: 'no_esta', texto: 'No encontré ese dato en este dataset.', redactado_por_ia: false, sigue_con: null, dataset: null,
-      archivo: null, filas: null, parecidos: [parecidoDe('paradas')],
+      archivo: null, filas: null, cuenta: null, parecidos: [parecidoDe('paradas')],
       textos: { publicar: null, parecidos: 'Lo más parecido en el portal', soltar: 'Preguntar de cualquier cosa' },
       cupo: { quedan: 9, limite: 10, aviso: null }
     });
@@ -578,7 +590,7 @@ describe('los otros tipos', () => {
     assert.deepEqual(sinReloj(res.body.data, posibles), {
       tipo: 'dataset', texto: 'Las paradas están en el dataset Paradas de colectivo inventadas.', redactado_por_ia: true,
       sigue_con: null, dataset: datasetDe('paradas'), archivo: archivoDe('Paradas 2026', 'GeoJSON', '2026-05-01', '/archivos/paradas.geojson'),
-      filas: null, parecidos: [], textos: SIN_TEXTOS, cupo: { quedan: 9, limite: 10, aviso: null }
+      filas: null, cuenta: null, parecidos: [], textos: SIN_TEXTOS, cupo: { quedan: 9, limite: 10, aviso: null }
     });
     assert.equal(datoDe(doble.pedidos[1], 'archivo'), null);
     assert.ok(!portal.pedidos.some((ruta) => ruta.startsWith('/archivos/')), 'no se bajó nada');
@@ -600,7 +612,7 @@ describe('los otros tipos', () => {
     assert.equal(doble.pedidos.length, 1);
   });
 
-  it('cuenta: lee el archivo para mostrarlo, el texto fijo y se guarda como cuenta', async () => {
+  it('cuenta, con las cuentas apagadas: lee el archivo para mostrarlo, el texto fijo y se guarda como cuenta, con su archivo', async () => {
     responder({ elegir: eleccion({ tipo: 'cuenta', buscar: ['directora'] }) });
     const res = await preguntar({ pregunta: '¿Cuántas directoras generales hay?', dataset_id: D.directores });
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -611,9 +623,12 @@ describe('los otros tipos', () => {
     assert.deepEqual(data.dataset, datasetDe('directores'));
     assert.deepEqual(data.archivo, ARCHIVO_DIRECTORES());
     assert.equal(data.filas, null);
+    assert.equal(data.cuenta, null);
     assert.ok(portal.pedidos.includes('/archivos/directores-2026.csv'));
     assert.equal(doble.pedidos.length, 1);
-    assert.deepEqual(await fallidas(), [{ pregunta: '¿Cuántas directoras generales hay?', motivo: 'cuenta', dataset_id: D.directores }]);
+    assert.deepEqual(await fallidasConArchivo(), [
+      { pregunta: '¿Cuántas directoras generales hay?', motivo: 'cuenta', dataset_id: D.directores, recurso_id: 'rec-dir-2026' }
+    ]);
   });
 
   it('sin_contexto: el texto fijo, sin guardar', async () => {
@@ -736,7 +751,7 @@ describe('un despliegue a medias: el código nuevo sin «Run NPM Install» (Ruli
 });
 
 describe('cuándo está disponible', () => {
-  const ESTADO_PUBLICO = { disponible: true, limites: { persona_hora: 10, conexion_hora: 60, sitio_dia: 500 } };
+  const ESTADO_PUBLICO = { disponible: true, limites: { persona_hora: 10, conexion_hora: 60, sitio_dia: 500 }, cuentas: false };
   const estado = async (cliente, token) => {
     const res = await cliente.get('/datito/estado', { token });
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -773,7 +788,7 @@ describe('cuándo está disponible', () => {
 
   it('publico: para todos, con los límites vigentes en /estado', async () => {
     await query('UPDATE datito_config SET limite_persona_hora = 7 WHERE id = 1');
-    assert.deepEqual(await estado(api), { disponible: true, limites: { persona_hora: 7, conexion_hora: 60, sitio_dia: 500 } });
+    assert.deepEqual(await estado(api), { disponible: true, limites: { persona_hora: 7, conexion_hora: 60, sitio_dia: 500 }, cuentas: false });
   });
 
   it('sin la clave de la API: no está para nadie, aunque esté en publico', async () => {
@@ -961,7 +976,7 @@ describe('¿Te sirvió?', () => {
 
 describe('la configuración', () => {
   const COMPLETA = (cambios = {}) => ({
-    estado: 'publico', limites: { persona_hora: 10, conexion_hora: 60, sitio_dia: 500 }, hay_clave: true, cambiado_por: null,
+    estado: 'publico', cuentas: 'apagadas', limites: { persona_hora: 10, conexion_hora: 60, sitio_dia: 500 }, hay_clave: true, cambiado_por: null,
     cambiado_at: null, ...cambios
   });
   const leerConfig = (token = usuarios.admin.token, cliente = api) => cliente.get('/datito/config', { token });
@@ -972,8 +987,8 @@ describe('la configuración', () => {
 
   it('GET: el estado, los límites, si hay clave (nunca la clave) y el resumen con el gasto estimado', async () => {
     const hoy = hoyArgentina();
-    const mes = usoCon({ preguntas: 5, llamadas: 8, redactadas: 3, errores: 1, archivos_no_leidos: 1, votos_si: 2,
-      tokens_entrada: 10000, tokens_salida: 2000, tokens_cache_escritura: 100, tokens_cache_lectura: 50 });
+    const mes = usoCon({ preguntas: 5, llamadas: 8, redactadas: 3, errores: 1, archivos_no_leidos: 1, votos_si: 2, cuentas: 4,
+      cuentas_sin_ficha: 6, tokens_entrada: 10000, tokens_salida: 2000, tokens_cache_escritura: 100, tokens_cache_lectura: 50 });
     const anterior = usoCon({ preguntas: 2, llamadas: 3, tokens_entrada: 3000, tokens_salida: 500 });
     for (const [fecha, uso] of [[hoy, mes], [primeroDelMesAnterior(hoy), anterior]]) {
       await query(`INSERT INTO datito_uso (fecha, ${COLUMNAS_DE_USO.join(', ')}) VALUES (?, ${COLUMNAS_DE_USO.map(() => '?').join(', ')})`,
@@ -985,6 +1000,10 @@ describe('la configuración', () => {
       [ahora])).insertId;
     const conDataset = (await query("INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id) VALUES (?, '¿Quién es Nadie?', 'sin_filas', ?)",
       [ahora, D.directores])).insertId;
+    const cuenta = (await query(
+      "INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id, recurso_id) VALUES (?, '¿Cuántos directores hay?', 'cuenta', ?, 'rec-dir-2026')",
+      [ahora, D.directores]
+    )).insertId;
 
     const res = await leerConfig();
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -998,11 +1017,16 @@ describe('la configuración', () => {
             { dataset_id: D.directores, titulo: FIJOS.directores.titulo, veces: 3 },
             { dataset_id: D.paradas, titulo: FIJOS.paradas.titulo, veces: 1 }
           ],
+          // El nombre del archivo sale del catálogo guardado (Ruling 2 de la entrega 2): acá no hay ninguno, y no se pide al portal
           fallidas: [
-            { id: conDataset, creada: ahora, pregunta: '¿Quién es Nadie?', motivo: 'sin_filas', dataset_id: D.directores, titulo: FIJOS.directores.titulo },
-            { id: sinDataset, creada: ahora, pregunta: '¿Dónde hay ferias inventadas?', motivo: 'no_esta', dataset_id: null, titulo: null }
+            { id: cuenta, creada: ahora, pregunta: '¿Cuántos directores hay?', motivo: 'cuenta', dataset_id: D.directores,
+              recurso_id: 'rec-dir-2026', titulo: FIJOS.directores.titulo, archivo: null },
+            { id: conDataset, creada: ahora, pregunta: '¿Quién es Nadie?', motivo: 'sin_filas', dataset_id: D.directores, recurso_id: null,
+              titulo: FIJOS.directores.titulo, archivo: null },
+            { id: sinDataset, creada: ahora, pregunta: '¿Dónde hay ferias inventadas?', motivo: 'no_esta', dataset_id: null, recurso_id: null,
+              titulo: null, archivo: null }
           ],
-          fallidas_total: 2
+          fallidas_total: 3
         }
       })
     });
@@ -1020,7 +1044,8 @@ describe('la configuración', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const { resumen, cambiado_at: cambiadoAt, ...resto } = res.body.data;
     assert.deepEqual(resto, {
-      estado: 'piloto', limites: { persona_hora: 20, conexion_hora: 60, sitio_dia: 500 }, hay_clave: true, cambiado_por: 'Test admin'
+      estado: 'piloto', cuentas: 'apagadas', limites: { persona_hora: 20, conexion_hora: 60, sitio_dia: 500 }, hay_clave: true,
+      cambiado_por: 'Test admin'
     });
     assert.match(cambiadoAt, /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/);
     assert.ok(resumen && typeof resumen === 'object');
@@ -1033,9 +1058,33 @@ describe('la configuración', () => {
     assert.deepEqual(delEditor.body.data.limites, { persona_hora: 20, conexion_hora: 60, sitio_dia: 1000 });
   });
 
+  it('PUT con las cuentas (spec 2026-12-01, 4.2): las cambia y anota quién y cuándo; una pestaña vieja, sin ellas, no las toca', async () => {
+    const res = await api.put('/datito/config', { cuentas: 'piloto' }, { token: usuarios.admin.token });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.cuentas, 'piloto');
+    assert.equal(res.body.data.estado, 'publico');
+    assert.equal(res.body.data.cambiado_por, 'Test admin');
+    const [fila] = await query('SELECT estado, cuentas, cambiado_por FROM datito_config WHERE id = 1');
+    assert.deepEqual([fila.estado, fila.cuentas, Number(fila.cambiado_por)], ['publico', 'piloto', usuarios.admin.id]);
+    // El GET las devuelve
+    assert.equal((await leerConfig()).body.data.cuentas, 'piloto');
+
+    // La pestaña de la entrega 1 manda el estado y los límites, sin las cuentas
+    const vieja = await api.put('/datito/config', { estado: 'piloto', limites: { persona_hora: 12 } }, { token: usuarios.editor.token });
+    assert.equal(vieja.status, 200, JSON.stringify(vieja.body));
+    assert.deepEqual([vieja.body.data.estado, vieja.body.data.cuentas, vieja.body.data.limites.persona_hora], ['piloto', 'piloto', 12]);
+
+    const publicas = await api.put('/datito/config', { cuentas: 'publicas' }, { token: usuarios.superadmin.token });
+    assert.equal(publicas.status, 200);
+    assert.equal(publicas.body.data.cuentas, 'publicas');
+  });
+
   it('PUT con un valor mal: 400 con su mensaje y su campo, sin escribir', async () => {
     const casos = [
       [{ estado: 'prendido' }, 'estado'],
+      [{ cuentas: 'prendidas' }, 'cuentas'],
+      [{ cuentas: null }, 'cuentas'],
+      [{ estado: 'piloto', cuentas: 'publico' }, 'cuentas'],
       [{ limites: { sitio_dia: 0 } }, 'sitio_dia'],
       [{ limites: { persona_hora: 101 } }, 'persona_hora'],
       [{ limites: [] }, 'limites']
@@ -1045,8 +1094,8 @@ describe('la configuración', () => {
       assert.equal(res.status, 400, JSON.stringify(cuerpo));
       assert.deepEqual(res.body, { success: false, error: MENSAJES_DE_LA_CONFIG[campo], campo });
     }
-    const [fila] = await query('SELECT estado, cambiado_por, cambiado_at FROM datito_config WHERE id = 1');
-    assert.deepEqual([fila.estado, fila.cambiado_por, fila.cambiado_at], ['publico', null, null]);
+    const [fila] = await query('SELECT estado, cuentas, cambiado_por, cambiado_at FROM datito_config WHERE id = 1');
+    assert.deepEqual([fila.estado, fila.cuentas, fila.cambiado_por, fila.cambiado_at], ['publico', 'apagadas', null, null]);
   });
 
   it('PUT vacío: 200 con la configuración vigente, sin anotar quién ni cuándo (Ruling 12)', async () => {
@@ -1287,6 +1336,34 @@ describe('lo que va al modelo para elegir (Ruling 65)', () => {
     assert.deepEqual(candidato.archivos[1].columnas, [cortado('C'), 'corta']);
     assert.equal(candidato.archivos[2].nombre, 'Archivo 7');
   });
+
+  it('a igual día de carga, primero el año más nuevo del nombre; con el mismo, el orden del portal (spec 2026-12-01, 7)', async () => {
+    responder({ elegir: eleccion({ tipo: 'fuera_de_tema', dataset_id: null }) });
+    // Un Consulados inventado: el listado más viejo, primero en el portal; y los gemelos XLSX y CSV del mismo día
+    const recurso = (id, nombre, formato, cargado) => ({
+      id, nombre, formato, cargado, url: `${portal.url}/archivos/${id}`, columnas: []
+    });
+    const dataset = {
+      id: 9002, titulo: 'Consulados inventados', area: AREAS.pruebas.nombre, area_superior: null, descripcion: 'Inventado.',
+      estado: 'actualizado', etiquetas: [], grupos: [], temas: [], ultima_actualizacion: null, datos_al: null, proxima_actualizacion: null,
+      url_portal: null,
+      recursos: [
+        recurso('rec-2021', 'Consulados 2021 - Listado', 'XLSX', '2025-03-10'),
+        recurso('rec-2025', 'Consulados 2025 - Listado', 'XLSX', '2025-03-10'),
+        recurso('rec-2025-csv', 'Consulados 2025 - Listado', 'CSV', '2025-03-10'),
+        recurso('rec-sin-anio', 'Consulados', 'CSV', '2025-03-10'),
+        recurso('rec-viejo', 'Consulados 2026', 'CSV', '2024-01-01')
+      ]
+    };
+    const deps = depsDePrueba({ catalogo: { cargar: async () => ({ catalogo: [dataset], indice: armarIndice([dataset]) }), existe: async () => true } });
+    const memoria = [{ pregunta: '¿Qué consulados hay?', respuesta: 'Varios.', dataset_id: 9002 }];
+    const { status } = await servicio.responderPregunta({
+      pedido: pedidoDe({ pregunta: '¿Y el otro?', memoria }), esAdmin: false, ip: '192.0.2.61', ahora: AHORA
+    }, deps);
+    assert.equal(status, 200);
+    const [candidato] = renglonesDe(doble.pedidos[0], 'candidatos');
+    assert.deepEqual(candidato.archivos.map((archivo) => archivo.id), ['rec-2025', 'rec-2025-csv', 'rec-2021', 'rec-sin-anio', 'rec-viejo']);
+  });
 });
 
 describe('registrarVoto, con un ahora fijo', () => {
@@ -1374,7 +1451,8 @@ describe('los archivos en la memoria del proceso (Rulings 60 y 64)', () => {
     const cuenta = conBajadasContadas(deps);
     // Celdas iguales: chica comprimida, grande en JSON
     deps.archivos.leer = async () => ({
-      columnas: ['Dato'], filas: Array.from({ length: Math.ceil(datos.TOPE_DE_LA_TABLA / 200) }, () => ['x'.repeat(200)]), cortado: false
+      columnas: ['Dato'], filas: Array.from({ length: Math.ceil(datos.TOPE_DE_LA_TABLA / 200) }, () => ['x'.repeat(200)]),
+      cortado: false, cortado_filas: false, cortado_columnas: false, fuentes: [{ nombre: null, columnas: ['Dato'] }]
     });
     for (const ahora of [AHORA, '2026-11-30 10:14:59']) {
       const { status, cuerpo } = await preguntarConDeps(deps, { ahora });
@@ -1541,5 +1619,1079 @@ describe('el catálogo', () => {
       redirige.closeAllConnections();
       await new Promise((listo) => redirige.close(listo));
     }
+  });
+});
+
+// =====================================================
+// Las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, secciones 3.1, 3.2 y 5)
+// =====================================================
+// Las subidas de pasajeros por parada, inventadas: 6 registros de 3 paradas. A mano: en 2025 subieron 1200 + 800 + 1500 + 700 +
+// 300 = 4500; el promedio de los 6 es 5500 / 6 = 916,67; el mayor, 1500 (Parada Inventada 1) y el menor, 300 (Parada Inventada
+// 3); con refugio, 3 de los 5 que tienen dato (60 %); por zona, Norte 3700 y Sur 1800
+const COLUMNAS_SUBIDAS = ['periodo', 'parada', 'zona', 'pasajeros', 'con_refugio'];
+const FILAS_SUBIDAS = [
+  ['2025-01', 'Parada Inventada 1', 'Norte', 1200, 'Si'], ['2025-01', 'Parada Inventada 2', 'Sur', 800, 'No'],
+  ['2025-02', 'Parada Inventada 1', 'Norte', 1500, 'Si'], ['2025-02', 'Parada Inventada 2', 'Sur', 700, 'No'],
+  ['2025-02', 'Parada Inventada 3', 'Sur', 300, '-'], ['2026-01', 'Parada Inventada 1', 'Norte', 1000, 'Si']
+];
+const csvDe = (columnas, filas) => `${[columnas, ...filas].map((fila) => fila.join(',')).join('\n')}\n`;
+const CSV_SUBIDAS = csvDe(COLUMNAS_SUBIDAS, FILAS_SUBIDAS);
+// La forma de un CSV (una fuente sin nombre) y la de un XLSX de una hoja: la misma, porque los nombres de las hojas no se comparan
+const FORMA_CSV = Object.freeze({ hojas: [{ nombre: null, columnas: COLUMNAS_SUBIDAS }] });
+const FORMA_XLSX = Object.freeze({ hojas: [{ nombre: 'subidas', columnas: COLUMNAS_SUBIDAS }] });
+const xlsxDeSubidas = async () => {
+  const libro = new ExcelJS.Workbook();
+  const hoja = libro.addWorksheet('subidas');
+  hoja.addRow(COLUMNAS_SUBIDAS);
+  for (const fila of FILAS_SUBIDAS) hoja.addRow(fila);
+  return Buffer.from(await libro.xlsx.writeBuffer());
+};
+
+// La ficha de las subidas, como la deja la pestaña: validada contra la forma. `columnas` cambia lo de una columna por su nombre
+const columnaDeFicha = (nombre, tipo, cambios = {}) => ({
+  nombre, tipo, se_suma: null, unidad: null, unidad_origen: null, formato: null, se_filtra_siempre: false, que_es: null,
+  que_es_origen: null, ...cambios
+});
+const fichaDeSubidas = ({ forma = FORMA_CSV, columnas = {} } = {}) => {
+  const delArchivo = new Set(forma.hojas[0].columnas);
+  const validada = validarFicha({
+    version: 1,
+    entran: [0],
+    tablas: [{
+      hojas: [0],
+      cada_fila: { una: 'un registro', varias: 'registros', origen: null },
+      se_cuenta: { tipo: 'distintos', columna: 'parada', una: 'una parada', varias: 'paradas', origen: null },
+      columna_nombre: 'parada',
+      fecha: { tipo: 'columna', columna: 'periodo' },
+      reglas: [],
+      columnas: [
+        columnaDeFicha('periodo', 'fecha'), columnaDeFicha('parada', 'categoria'), columnaDeFicha('zona', 'categoria', columnas.zona),
+        columnaDeFicha('pasajeros', 'numero', { se_suma: 'si', unidad: 'pasajeros', formato: 'punto', ...columnas.pasajeros }),
+        columnaDeFicha('con_refugio', 'categoria')
+      ].filter((columna) => delArchivo.has(columna.nombre)),
+      aclaracion: 'Datos inventados para las pruebas.'
+    }]
+  }, forma);
+  assert.ok(validada.ok, JSON.stringify(validada.errores));
+  return validada.ficha;
+};
+
+// Los archivos del dataset de las paradas, para cada caso: el portal falso los sirve y el catálogo los trae (cargados el 02/05)
+const SUBIDAS_CSV = Object.freeze({ id: 'rec-sub-csv', name: 'Subidas por parada 2025', format: 'CSV', ruta: '/archivos/subidas-2025.csv' });
+const SUBIDAS_XLSX = Object.freeze({ id: 'rec-sub-xlsx', name: 'Subidas por parada 2025', format: 'XLSX', ruta: '/archivos/subidas-2025.xlsx' });
+const SUBIDAS_2024 = Object.freeze({ id: 'rec-sub-2024', name: 'Subidas por parada 2024', format: 'XLSX', ruta: '/archivos/subidas-2024.xlsx' });
+const conArchivos = (recursos, archivos) => portal.cambiar({
+  paquetes: (url) => [{
+    name: 'paradas-inventadas', tags: [], groups: [],
+    resources: recursos.map(({ ruta, created = '2026-05-02T12:00:00', ...recurso }) => ({ ...recurso, created, url: `${url}${ruta}` }))
+  }],
+  archivos
+});
+const archivoDeSubidas = ({ name, format, ruta }) => archivoDe(name, format, '2026-05-02', ruta);
+
+const REVISADA_AT = '2026-11-28 09:30:00';
+const guardarFichaDePrueba = (recursoId, { ficha = fichaDeSubidas(), forma = FORMA_CSV, estado = 'revisada', motivo = null } = {}) => query(
+  `INSERT INTO datito_fichas (recurso_id, dataset_id, estado, motivo, ficha, forma, revisada_por, revisada_at, creada_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2026-11-27 08:00:00')`,
+  [recursoId, D.paradas, estado, motivo, JSON.stringify(ficha), JSON.stringify(forma),
+    estado === 'revisada' ? usuarios.admin.id : null, estado === 'revisada' ? REVISADA_AT : null]
+);
+const fichasGuardadas = async () => (await query(
+  `SELECT recurso_id, dataset_id, estado, motivo, ficha, forma, propuesta_ia, copiada_de,
+          DATE_FORMAT(revisada_at, '%Y-%m-%d %H:%i:%s') AS revisada_at
+   FROM datito_fichas ORDER BY recurso_id`
+)).map((fila) => ({ ...fila, dataset_id: Number(fila.dataset_id), propuesta_ia: Number(fila.propuesta_ia), ficha: JSON.parse(fila.ficha), forma: JSON.parse(fila.forma) }));
+const ponerCuentas = (cuentas, estado = 'publico') => query('UPDATE datito_config SET cuentas = ?, estado = ? WHERE id = 1', [cuentas, estado]);
+
+// La salida de plantear y la elección de una cuenta sobre las paradas
+const plan = (cambios = {}) => ({
+  tabla: 0, operacion: 'contar', columna: null, agrupar_por: null, filtros: [], fecha: null, porcentaje_de: null,
+  frase: 'Hay {resultado}.', ...cambios
+});
+const SUMAR_2025 = Object.freeze(plan({
+  operacion: 'sumar', columna: 'pasajeros', fecha: { anio: 2025, mes: null }, frase: 'En 2025 subieron {resultado}.'
+}));
+const PREGUNTA_2025 = '¿Cuántos pasajeros subieron en 2025?';
+const cuentaDe = (cambios = {}) => eleccion({ tipo: 'cuenta', dataset_id: D.paradas, ...cambios });
+const preguntarCuenta = (pregunta, opciones) => preguntarYLeer({ pregunta, dataset_id: D.paradas }, opciones);
+const fallidaDe = (pregunta, recursoId) => ({ pregunta, motivo: 'cuenta', dataset_id: D.paradas, recurso_id: recursoId });
+const SIN_FICHA = textoDe('sin_ficha');
+const COMO_FIJO = Object.freeze({
+  archivo: { rotulo: 'Archivo', texto: '«Subidas por parada 2025» (CSV), cargado en el portal el 02/05/2026' },
+  aclaracion: { rotulo: 'Aclaración', texto: 'Datos inventados para las pruebas.' },
+  ficha: { rotulo: 'Ficha', texto: 'Ficha revisada el 28/11/2026' }
+});
+
+// Lo mismo que hace el servidor, con las piezas puras: la tabla leída del archivo, el plan validado contra la ficha, la cuenta
+// y su respuesta. Así la API se compara entera con lo que arman las cuentas (con el archivo, el formato y la fecha de revisión)
+const cuentaEsperada = async ({ archivo = CSV_SUBIDAS, recurso = SUBIDAS_CSV, ficha = fichaDeSubidas(), salida, pregunta }) => {
+  const tabla = await archivosDelPortal.leerArchivo({ formato: recurso.format }, Buffer.from(archivo));
+  const validado = validarPlan(salida, ficha, { columnaFija: columnaFijaDe(tabla), pregunta });
+  assert.ok(validado.ok, 'el plan de la prueba tiene que ser válido');
+  const resultado = calcularCuenta({ tabla, ficha, plan: validado.plan, formatoDelArchivo: recurso.format });
+  return armarCuenta({
+    resultado, plan: validado.plan, ficha, recurso: { nombre: recurso.name, formato: recurso.format, cargado: '2026-05-02' },
+    revisadaAt: REVISADA_AT, pregunta, paraPlantear: fichaParaPlantear({ tabla, ficha })
+  });
+};
+
+describe('una cuenta, de punta a punta', () => {
+  beforeEach(async () => {
+    await ponerCuentas('publicas');
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+  });
+
+  it('contar: la cifra y «Cómo lo calculé» los pone el código; el modelo elige y plantea, y la cuenta que sale no se guarda', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: plan() });
+    const hoyAntes = hoyArgentina();
+    const { res, horas: posibles } = await preguntarCuenta('¿Cuántas paradas hay?');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(sinReloj(res.body.data, posibles), {
+      tipo: 'cuenta', texto: 'Hay 3 paradas.', redactado_por_ia: true, sigue_con: null,
+      dataset: datasetDe('paradas'), archivo: archivoDeSubidas(SUBIDAS_CSV), filas: null,
+      cuenta: {
+        resultado: '3 paradas',
+        aviso: null,
+        destacado: { cifra: '3', unidad: 'paradas', detalle: 'en 6 registros, en todo el archivo' },
+        grupos: null,
+        resto: null,
+        como: [
+          COMO_FIJO.archivo,
+          { rotulo: 'Cuenta', texto: 'Conté los valores distintos de parada' },
+          { rotulo: 'Filtros', texto: 'Ninguno' },
+          { rotulo: 'Filas', texto: 'Entraron las 6; ninguna quedó afuera.' },
+          COMO_FIJO.aclaracion,
+          COMO_FIJO.ficha
+        ],
+        abierto: false
+      },
+      parecidos: [], textos: SIN_TEXTOS, cupo: { quedan: 9, limite: 10, aviso: null }
+    });
+    assert.match(res.body.data.respuesta_id, MARCA);
+
+    // Las dos llamadas: a elegir, el archivo con ficha revisada lleva "cuentas": true; la segunda es plantear, no redactar
+    assert.equal(doble.pedidos.length, 2);
+    const [elegir, plantear] = doble.pedidos;
+    assert.deepEqual(renglonesDe(elegir, 'candidatos')[0].archivos, [
+      { id: SUBIDAS_CSV.id, nombre: SUBIDAS_CSV.name, formato: 'CSV', cargado: '2026-05-02', cuentas: true }
+    ]);
+    assert.ok(esPlantear(plantear));
+    assert.equal(datoDe(plantear, 'pregunta'), '¿Cuántas paradas hay?');
+    assert.ok([hoyAntes, hoyArgentina()].includes(datoDe(plantear, 'hoy')), 'hoy, la fecha de Argentina');
+    assert.equal(datoDe(plantear, 'dataset').titulo, FIJOS.paradas.titulo);
+    assert.deepEqual(datoDe(plantear, 'archivo'), { nombre: SUBIDAS_CSV.name, cargado: '2026-05-02' });
+    // La ficha recortada (fichaParaPlantear), con los valores de las categorías y el rango de la fecha, sacados del archivo
+    const [tabla, ...otras] = renglonesDe(plantear, 'ficha');
+    assert.deepEqual(otras, []);
+    assert.equal(tabla.tabla, 0);
+    assert.deepEqual(tabla.se_cuenta, { tipo: 'distintos', columna: 'parada', una: 'una parada', varias: 'paradas' });
+    assert.deepEqual(tabla.fecha, { tipo: 'columna', columna: 'periodo', primera: '2025-01', ultima: '2026-01' });
+    assert.deepEqual(tabla.columnas.map((columna) => columna.nombre), COLUMNAS_SUBIDAS);
+    assert.deepEqual(tabla.columnas[2].valores, ['Norte', 'Sur']);
+
+    // En la base: la cuenta contada, nada en lo que falló (las que salen no se guardan) y la ficha, como estaba
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, cuentas: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasConArchivo(), []);
+    assert.deepEqual(await mostrados(), [{ dataset_id: D.paradas, veces: 1 }]);
+    const [ficha] = await fichasGuardadas();
+    assert.equal(ficha.estado, 'revisada');
+    assert.equal(ficha.revisada_at, REVISADA_AT);
+  });
+
+  const OPERACIONES_DE_PRUEBA = [
+    {
+      caso: 'sumar, con un año', pregunta: PREGUNTA_2025, salida: SUMAR_2025,
+      texto: 'En 2025 subieron 4.500 pasajeros.', resultado: '4.500 pasajeros',
+      destacado: { cifra: '4.500', unidad: 'pasajeros', detalle: 'en 2025' }
+    },
+    {
+      caso: 'promediar', pregunta: '¿Cuál es el promedio de pasajeros?',
+      salida: plan({ operacion: 'promediar', columna: 'pasajeros', frase: 'En promedio subieron {resultado} por registro.' }),
+      texto: 'En promedio subieron 916,67 pasajeros por registro.', resultado: '916,67 pasajeros',
+      destacado: { cifra: '916,67', unidad: 'pasajeros', detalle: 'en todo el archivo' }
+    },
+    {
+      caso: 'el mayor', pregunta: '¿Qué parada tuvo más pasajeros?',
+      salida: plan({ operacion: 'mayor', columna: 'pasajeros', frase: 'La parada con más subidas fue {fila}, con {resultado}.' }),
+      texto: 'La parada con más subidas fue Parada Inventada 1, con 1.500 pasajeros.', resultado: '1.500 pasajeros',
+      destacado: { cifra: '1.500', unidad: 'pasajeros', detalle: 'en Parada Inventada 1' }
+    },
+    {
+      caso: 'el menor', pregunta: '¿Qué parada tuvo menos pasajeros?',
+      salida: plan({ operacion: 'menor', columna: 'pasajeros', frase: 'La que menos tuvo fue {fila}, con {resultado}.' }),
+      texto: 'La que menos tuvo fue Parada Inventada 3, con 300 pasajeros.', resultado: '300 pasajeros',
+      destacado: { cifra: '300', unidad: 'pasajeros', detalle: 'en Parada Inventada 3' }
+    },
+    {
+      caso: 'porcentaje', pregunta: '¿Qué porcentaje tiene refugio?',
+      salida: plan({
+        operacion: 'porcentaje', porcentaje_de: { columna: 'con_refugio', valores: ['Si'] }, frase: 'Tiene refugio el {resultado} de los registros.'
+      }),
+      texto: 'Tiene refugio el 60,0 % de los registros.', resultado: '60,0 %',
+      destacado: { cifra: '60,0 %', unidad: null, detalle: '3 de 5 con dato, en todo el archivo' }
+    },
+    {
+      caso: 'por categoría', pregunta: '¿Cuántos pasajeros hubo por zona?',
+      salida: plan({
+        operacion: 'sumar', columna: 'pasajeros', agrupar_por: 'zona', frase: 'Estos son los pasajeros por zona, de mayor a menor:'
+      }),
+      texto: 'Estos son los pasajeros por zona, de mayor a menor:', resultado: null,
+      destacado: { cifra: '5.500', unidad: 'pasajeros', detalle: 'en 2 grupos por zona, en todo el archivo' },
+      grupos: { columna: 'zona', valor: 'pasajeros', filas: [{ nombre: 'Norte', valor: '3.700' }, { nombre: 'Sur', valor: '1.800' }] }
+    }
+  ];
+  for (const { caso, pregunta, salida, texto, resultado, destacado, grupos = null } of OPERACIONES_DE_PRUEBA) {
+    it(`${caso}: la frase del modelo con la cifra del código, el destacado y la cuenta entera como la arman las cuentas`, async () => {
+      await guardarFichaDePrueba(SUBIDAS_CSV.id);
+      responder({ elegir: cuentaDe(), plantear: salida });
+      const { res } = await preguntarCuenta(pregunta);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const { data } = res.body;
+      assert.equal(data.tipo, 'cuenta');
+      assert.equal(data.texto, texto);
+      assert.equal(data.redactado_por_ia, true);
+      assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+      assert.equal(data.filas, null);
+      assert.equal(data.cuenta.resultado, resultado);
+      assert.deepEqual(data.cuenta.destacado, destacado);
+      assert.deepEqual(data.cuenta.grupos, grupos);
+      assert.equal(data.cuenta.abierto, false);
+      assert.deepEqual(data.cuenta.como.at(0), COMO_FIJO.archivo);
+      assert.deepEqual(data.cuenta.como.at(-1), COMO_FIJO.ficha);
+      // Entera, igual a la de las piezas puras: nada del resultado crudo (los nombres de todos los grupos) llega a la respuesta
+      const esperada = await cuentaEsperada({ salida, pregunta });
+      assert.deepEqual(data.cuenta, esperada.cuenta);
+      assert.deepEqual(Object.keys(data.cuenta), ['resultado', 'aviso', 'destacado', 'grupos', 'resto', 'como', 'abierto']);
+      assert.equal(data.cuenta.aviso, null);
+      assert.equal((await usoDeHoy()).cuentas, 1);
+      assert.deepEqual(await fallidasConArchivo(), []);
+    });
+  }
+
+  it('un filtro que coincide a medias (A5): la frase del código y el aviso en la cuenta; la frase que nombra un filtro que el plan no tiene (Ruling 42), la del código', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    const pregunta = '¿Cuántas paradas hay entre Norte y Oeste?';
+    const salida = plan({ filtros: [{ columna: 'zona', valores: ['Norte', 'Oeste'] }], frase: 'Entre Norte y Oeste hay {resultado}.' });
+    responder({ elegir: cuentaDe(), plantear: salida });
+    const { res } = await preguntarCuenta(pregunta);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.deepEqual([data.texto, data.redactado_por_ia], ['Es una parada.', false]);
+    assert.equal(data.cuenta.aviso, 'Oeste no figura en el archivo: la cuenta es solo de Norte.');
+    assert.deepEqual(data.cuenta.destacado, { cifra: '1', unidad: 'parada', detalle: 'Norte, en 3 registros' });
+    assert.deepEqual(data.cuenta.como.find(({ rotulo }) => rotulo === 'Filtros'),
+      { rotulo: 'Filtros', texto: 'zona: Norte o Oeste (Oeste no figura en el archivo)' });
+    assert.deepEqual(data.cuenta, (await cuentaEsperada({ salida, pregunta })).cuenta);
+    // La ficha que vio plantear llega a armarCuenta: «la zona Norte» sin el filtro no sale en la frase del modelo
+    responder({ elegir: cuentaDe(), plantear: plan({ frase: 'En la zona Norte hay {resultado}.' }) });
+    const sinFiltro = (await preguntarCuenta('¿Cuántas paradas hay en la zona Norte?')).res.body.data;
+    assert.deepEqual([sinFiltro.texto, sinFiltro.redactado_por_ia, sinFiltro.cuenta.aviso], ['Son 3 paradas.', false, null]);
+    responder({ elegir: cuentaDe(), plantear: plan({ filtros: [{ columna: 'zona', valores: ['Norte'] }], frase: 'En la zona Norte hay {resultado}.' }) });
+    const conFiltro = (await preguntarCuenta('¿Cuántas paradas hay en la zona Norte?')).res.body.data;
+    assert.deepEqual([conFiltro.texto, conFiltro.redactado_por_ia], ['En la zona Norte hay una parada.', true]);
+  });
+
+  it('una frase inválida con un plan válido: la cuenta sale con la frase del código y redactado_por_ia false', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    // Un número que no está en la pregunta: una cifra escrita por el modelo
+    responder({ elegir: cuentaDe(), plantear: plan({ frase: 'Son 99 en total: {resultado}.' }) });
+    const { res } = await preguntarCuenta('¿Cuántas paradas hay?');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.tipo, 'cuenta');
+    assert.equal(res.body.data.texto, 'Son 3 paradas.');
+    assert.equal(res.body.data.redactado_por_ia, false);
+    assert.equal(res.body.data.cuenta.resultado, '3 paradas');
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, cuentas: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasConArchivo(), []);
+  });
+
+  it('una repregunta de una cuenta: «Sigo con» y la memoria, con el título del dataset, llega a plantear', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe({ usa_memoria: true }), plantear: SUMAR_2025 });
+    const memoria = [{ pregunta: '¿Cuántas paradas hay?', respuesta: 'Hay 3 paradas.', dataset_id: D.paradas }];
+    const res = await preguntar({ pregunta: '¿Y cuántos pasajeros subieron en 2025?', memoria });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.tipo, 'cuenta');
+    assert.equal(res.body.data.sigue_con, FIJOS.paradas.titulo);
+    assert.equal(res.body.data.texto, 'En 2025 subieron 4.500 pasajeros.');
+    assert.deepEqual(renglonesDe(doble.pedidos[1], 'memoria'), [{ ...memoria[0], dataset_titulo: FIJOS.paradas.titulo }]);
+  });
+
+  it('un libro de dos hojas: la hoja vale como una Categoría del plan (la columna fija llega a validarlo) y «Cómo lo calculé» las nombra', async () => {
+    // A mano: en la hoja «sur», 800 + 700 + 300 = 1800
+    const libro = new ExcelJS.Workbook();
+    for (const zona of ['Norte', 'Sur']) {
+      const hoja = libro.addWorksheet(zona.toLowerCase());
+      hoja.addRow(COLUMNAS_SUBIDAS);
+      for (const fila of FILAS_SUBIDAS.filter((deLaZona) => deLaZona[2] === zona)) hoja.addRow(fila);
+    }
+    const bytes = Buffer.from(await libro.xlsx.writeBuffer());
+    conArchivos([SUBIDAS_XLSX], { [SUBIDAS_XLSX.ruta]: bytes });
+    const forma = { hojas: [{ nombre: 'norte', columnas: COLUMNAS_SUBIDAS }, { nombre: 'sur', columnas: COLUMNAS_SUBIDAS }] };
+    const deUnaHoja = fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } });
+    const validada = validarFicha({ ...deUnaHoja, entran: [0, 1], tablas: [{ ...deUnaHoja.tablas[0], hojas: [0, 1] }] }, forma);
+    assert.ok(validada.ok, JSON.stringify(validada.errores));
+    await guardarFichaDePrueba(SUBIDAS_XLSX.id, { ficha: validada.ficha, forma });
+    const salida = plan({
+      operacion: 'sumar', columna: 'pasajeros', filtros: [{ columna: 'hoja', valores: ['sur'] }], frase: 'En esa hoja subieron {resultado}.'
+    });
+    const pregunta = '¿Cuántos pasajeros subieron en la hoja sur?';
+    responder({ elegir: cuentaDe(), plantear: salida });
+    const { res } = await preguntarCuenta(pregunta);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'En esa hoja subieron 1.800 pasajeros.');
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_XLSX));
+    assert.deepEqual(data.cuenta.como.slice(0, 2), [
+      { rotulo: 'Archivo', texto: '«Subidas por parada 2025» (XLSX), cargado en el portal el 02/05/2026' },
+      { rotulo: 'Hojas', texto: 'norte, sur' }
+    ]);
+    assert.deepEqual(data.cuenta, (await cuentaEsperada({ archivo: bytes, recurso: SUBIDAS_XLSX, ficha: validada.ficha, salida, pregunta })).cuenta);
+    // A plantear, la hoja va primero, como una Categoría con los nombres de las hojas
+    assert.deepEqual(renglonesDe(doble.pedidos[1], 'ficha')[0].columnas[0].valores, ['norte', 'sur']);
+  });
+
+  it('ninguna fila cumple: el texto fijo con «Cómo lo calculé» abierto; suma a las cuentas y se guarda con su archivo', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    const pregunta = '¿Cuántas paradas hay en la zona Oeste?';
+    responder({ elegir: cuentaDe(), plantear: plan({ filtros: [{ columna: 'zona', valores: ['Oeste'] }], frase: 'En la zona Oeste hay {resultado}.' }) });
+    const { res } = await preguntarCuenta(pregunta);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'No encontré filas que cumplan eso en este archivo.');
+    assert.equal(data.redactado_por_ia, false);
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.equal(data.cuenta.abierto, true);
+    assert.equal(data.cuenta.resultado, null);
+    assert.equal(data.cuenta.destacado, null);
+    assert.deepEqual(data.cuenta.como.find(({ rotulo }) => rotulo === 'Filtros'), { rotulo: 'Filtros', texto: 'zona: Oeste' });
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, cuentas: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(pregunta, SUBIDAS_CSV.id)]);
+  });
+
+  it('falta el valor de una columna que «se filtra siempre»: el texto que lo pide, sin cuenta; suma a las cuentas y se guarda', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id, { ficha: fichaDeSubidas({ columnas: { zona: { se_filtra_siempre: true } } }) });
+    const pregunta = '¿Qué parada tuvo más pasajeros?';
+    responder({ elegir: cuentaDe(), plantear: plan({ operacion: 'mayor', columna: 'pasajeros', frase: 'Fue {fila}, con {resultado}.' }) });
+    const { res } = await preguntarCuenta(pregunta);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'Para esa cuenta necesito saber zona. Puede ser: Norte o Sur.');
+    assert.equal(data.redactado_por_ia, false);
+    assert.equal(data.cuenta, null);
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, cuentas: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(pregunta, SUBIDAS_CSV.id)]);
+  });
+
+  for (const [caso, salida] of [
+    ['una columna que no existe', plan({ operacion: 'sumar', columna: 'pasajeros_totales' })],
+    ['una columna con otras mayúsculas', plan({ operacion: 'sumar', columna: 'Pasajeros' })],
+    ['un JSON sin la operación', { tabla: 0, frase: 'Hay {resultado}.' }],
+    // La pregunta llega a validarPlan: pide pasajeros (la unidad de una columna que se suma) y no paradas ni registros (A1)
+    ['contar donde la pregunta pide lo que mide una columna que se suma', plan({ fecha: { anio: 2025, mes: null }, frase: 'En 2025 hubo {resultado}.' })]
+  ]) {
+    it(`un plan inválido (${caso}): el respaldo con el dataset primero y un error más; nada se calcula y se guarda como cuenta`, async () => {
+      await guardarFichaDePrueba(SUBIDAS_CSV.id);
+      responder({ elegir: cuentaDe(), plantear: salida });
+      const { res } = await preguntarCuenta(PREGUNTA_2025);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const { data } = res.body;
+      assert.equal(data.tipo, 'respaldo');
+      assert.equal(data.texto, textoDe('respaldo'));
+      assert.equal(data.cuenta, null);
+      assert.equal(data.archivo, null);
+      assert.deepEqual(data.parecidos, [parecidoDe('paradas')]);
+      assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, errores: 1, ...TOKENS(2) }));
+      assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+      assert.equal((await fichasGuardadas())[0].estado, 'revisada');
+    });
+  }
+
+  it('si el modelo no responde al plantear: «no disponible», un error más y la pregunta guardada como cuenta', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe() });
+    const res = await preguntar({ pregunta: PREGUNTA_2025, dataset_id: D.paradas });
+    assert.equal(res.status, 503);
+    assert.deepEqual(res.body, NO_DISPONIBLE);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, errores: 1, ...TOKENS(1) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+  });
+
+  it('el archivo cortado por filas (más de 20.000): el texto fijo, sin la llamada 2 y sin sumar a las cuentas', async () => {
+    const grande = csvDe(['n', 'valor'], Array.from({ length: 20001 }, (_, n) => [n, 5]));
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: grande });
+    const forma = { hojas: [{ nombre: null, columnas: ['n', 'valor'] }] };
+    const borrador = armarBorrador({ tabla: await archivosDelPortal.leerArchivo({ formato: 'CSV' }, Buffer.from(grande)) });
+    await guardarFichaDePrueba(SUBIDAS_CSV.id, { ficha: borrador, forma });
+    responder({ elegir: cuentaDe() });
+    const pregunta = '¿Cuánto suman los valores?';
+    const { res } = await preguntarCuenta(pregunta);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'Este archivo es más grande de lo que puedo sumar entero. Te muestro el dataset y su archivo.');
+    assert.equal(data.redactado_por_ia, false);
+    assert.equal(data.cuenta, null);
+    assert.deepEqual(data.dataset, datasetDe('paradas'));
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.equal(doble.pedidos.length, 1);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, ...TOKENS(1) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(pregunta, SUBIDAS_CSV.id)]);
+    assert.equal((await fichasGuardadas())[0].estado, 'revisada');
+
+    // Sin ficha, lo mismo: a un archivo cortado no se le arma el borrador (nunca sumaría)
+    await query('DELETE FROM datito_fichas');
+    const sinFicha = await preguntarCuenta(pregunta);
+    assert.equal(sinFicha.res.body.data.texto, textoDe('archivo_grande'));
+    assert.equal(doble.pedidos.length, 2, 'sin la llamada 2');
+    assert.deepEqual(await fichasGuardadas(), []);
+    const uso = await usoDeHoy();
+    assert.deepEqual([uso.cuentas, uso.cuentas_sin_ficha], [0, 0]);
+  });
+
+  it('si la ficha no se puede leer de la base: 500 con «no disponible», el uso anotado con el error y la pregunta guardada', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    // Sin esta columna, leerFicha falla y la lista de los estados (que no la lee) no
+    await query('ALTER TABLE datito_fichas CHANGE copiada_de copiada_de_apartada VARCHAR(64) NULL');
+    try {
+      const res = await preguntar({ pregunta: PREGUNTA_2025, dataset_id: D.paradas });
+      assert.equal(res.status, 500, JSON.stringify(res.body));
+      assert.deepEqual(res.body, NO_DISPONIBLE);
+      assert.equal(doble.pedidos.length, 1, 'sin la llamada 2');
+      assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, errores: 1, ...TOKENS(1) }));
+      assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    } finally {
+      await query('ALTER TABLE datito_fichas CHANGE copiada_de_apartada copiada_de VARCHAR(64) NULL');
+    }
+  });
+
+  it('el archivo que no se puede leer: «archivo no legible», como siempre, y se guarda como cuenta con su archivo', async () => {
+    // Con un recurso propio: el servidor recuerda por 15 minutos el archivo que no pudo leer
+    const rota = { ...SUBIDAS_CSV, id: 'rec-sub-rota', ruta: '/archivos/subidas-rota.csv' };
+    await guardarFichaDePrueba(rota.id);
+    conArchivos([rota], { [rota.ruta]: { estado: 500, cuerpo: 'error del portal falso' } });
+    responder({ elegir: cuentaDe() });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.tipo, 'dataset');
+    assert.equal(res.body.data.texto, textoDe('archivo_no_legible', { nombre: rota.name }));
+    assert.deepEqual(res.body.data.archivo, archivoDeSubidas(rota));
+    assert.equal(res.body.data.cuenta, null);
+    assert.equal(doble.pedidos.length, 1);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, archivos_no_leidos: 1, ...TOKENS(1) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, rota.id)]);
+  });
+});
+
+describe('una cuenta sobre un archivo sin ficha revisada', () => {
+  beforeEach(async () => {
+    await ponerCuentas('publicas');
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+  });
+  // Lo que se responde sin ficha revisada: el texto fijo, el dataset y el archivo que eligió el modelo, sin cuenta
+  const esSinFicha = (res, recurso = SUBIDAS_CSV) => {
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, SIN_FICHA);
+    assert.equal(data.redactado_por_ia, false);
+    assert.equal(data.cuenta, null);
+    assert.equal(data.filas, null);
+    assert.deepEqual(data.dataset, datasetDe('paradas'));
+    assert.deepEqual(data.archivo, archivoDeSubidas(recurso));
+  };
+
+  it('sin ficha: el texto fijo, el borrador creado sin llamar al modelo, la pedida con su archivo y cuentas_sin_ficha + 1', async () => {
+    responder({ elegir: cuentaDe() });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    esSinFicha(res);
+    assert.equal(doble.pedidos.length, 1, 'sin la llamada 2 y sin proponer nombres');
+    assert.ok(!Object.hasOwn(renglonesDe(doble.pedidos[0], 'candidatos')[0].archivos[0], 'cuentas'));
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, cuentas_sin_ficha: 1, ...TOKENS(1) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    // El borrador del código, con la forma del archivo de hoy
+    const tabla = await archivosDelPortal.leerArchivo({ formato: 'CSV' }, Buffer.from(CSV_SUBIDAS));
+    const borrador = armarBorrador({ tabla });
+    assert.equal(borrador.tablas[0].se_cuenta.varias, 'filas');
+    assert.equal(borrador.tablas[0].columnas[3].formato, 'punto');
+    assert.deepEqual(await fichasGuardadas(), [{
+      recurso_id: SUBIDAS_CSV.id, dataset_id: D.paradas, estado: 'sin_revisar', motivo: null, ficha: borrador, forma: FORMA_CSV,
+      propuesta_ia: 0, copiada_de: null, revisada_at: null
+    }]);
+
+    // La segunda pedida no pisa el borrador y sigue sin la llamada 2
+    await query("UPDATE datito_fichas SET creada_at = '2026-01-01 00:00:00'");
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    assert.equal(doble.pedidos.length, 2);
+    assert.equal((await query("SELECT DATE_FORMAT(creada_at, '%Y-%m-%d') AS creada FROM datito_fichas"))[0].creada, '2026-01-01');
+    assert.equal((await usoDeHoy()).cuentas_sin_ficha, 2);
+    assert.equal((await fallidasConArchivo()).length, 2);
+  });
+
+  for (const [estado, motivo] of [['sin_revisar', null], ['para_revisar', 'Copiada de Subidas por parada 2024: revisala y marcala']]) {
+    it(`con la ficha «${estado}»: no suma, sin la llamada 2, y la ficha queda como estaba`, async () => {
+      await guardarFichaDePrueba(SUBIDAS_CSV.id, { estado, motivo });
+      responder({ elegir: cuentaDe() });
+      esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+      assert.equal(doble.pedidos.length, 1);
+      assert.ok(!Object.hasOwn(renglonesDe(doble.pedidos[0], 'candidatos')[0].archivos[0], 'cuentas'));
+      assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, cuentas_sin_ficha: 1, ...TOKENS(1) }));
+      assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+      const [ficha] = await fichasGuardadas();
+      assert.deepEqual([ficha.estado, ficha.motivo], [estado, motivo]);
+    });
+  }
+
+  it('con un hermano revisado de la misma forma: se copia su ficha «Para revisar», con el formato de los números del CSV, sin calcular', async () => {
+    // El de 2024 es un XLSX revisado (sus números no llevan formato); el de 2025, un CSV sin ficha. No son gemelos: otro nombre.
+    // El archivo del hermano no está en el portal falso: no se lee
+    conArchivos([SUBIDAS_CSV, { ...SUBIDAS_2024, created: '2025-05-02T12:00:00' }], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    const delHermano = fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } });
+    await guardarFichaDePrueba(SUBIDAS_2024.id, { ficha: delHermano, forma: FORMA_XLSX });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }) });
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    assert.equal(doble.pedidos.length, 1);
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_CSV.ruta]);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, cuentas_sin_ficha: 1, ...TOKENS(1) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    const [hermano, copia] = await fichasGuardadas();
+    assert.deepEqual([hermano.recurso_id, hermano.estado], [SUBIDAS_2024.id, 'revisada']);
+    // La copia: los nombres del hermano, la forma del archivo de hoy y, en el Número sin formato, el del borrador del CSV (Ruling 11)
+    assert.deepEqual(copia, {
+      recurso_id: SUBIDAS_CSV.id, dataset_id: D.paradas, estado: 'para_revisar',
+      motivo: 'Copiada de Subidas por parada 2024: revisala y marcala',
+      ficha: fichaDeSubidas({ columnas: { pasajeros: { formato: 'punto' } } }), forma: FORMA_CSV,
+      propuesta_ia: 0, copiada_de: SUBIDAS_2024.id, revisada_at: null
+    });
+    assert.equal(copia.ficha.tablas[0].se_cuenta.varias, 'paradas');
+  });
+
+  it('con un hermano CSV revisado: el formato de sus números viaja con la copia (no lo pisa el del borrador)', async () => {
+    const hermanoCsv = { ...SUBIDAS_2024, format: 'CSV', created: '2025-05-02T12:00:00' };
+    conArchivos([SUBIDAS_CSV, hermanoCsv], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    await guardarFichaDePrueba(SUBIDAS_2024.id, { ficha: fichaDeSubidas({ columnas: { pasajeros: { formato: 'coma' } } }) });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }) });
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    const copia = (await fichasGuardadas()).find((ficha) => ficha.recurso_id === SUBIDAS_CSV.id);
+    assert.equal(copia.estado, 'para_revisar');
+    assert.equal(copia.ficha.tablas[0].columnas[3].formato, 'coma');
+  });
+
+  it('un hermano revisado que ya no está en el catálogo no se copia: se arma el borrador', async () => {
+    await guardarFichaDePrueba('rec-sub-que-se-fue');
+    responder({ elegir: cuentaDe() });
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    const nueva = (await fichasGuardadas()).find((ficha) => ficha.recurso_id === SUBIDAS_CSV.id);
+    assert.deepEqual([nueva.estado, nueva.motivo, nueva.copiada_de], ['sin_revisar', null, null]);
+    assert.equal(nueva.ficha.tablas[0].se_cuenta.varias, 'filas', 'el borrador, no los nombres del hermano');
+  });
+
+  it('la forma cambió (una columna nueva): la ficha revisada pasa a «Para revisar» con el motivo y ese archivo no suma', async () => {
+    // La ficha se revisó cuando el archivo no traía con_refugio
+    const formaVieja = { hojas: [{ nombre: null, columnas: COLUMNAS_SUBIDAS.slice(0, 4) }] };
+    await guardarFichaDePrueba(SUBIDAS_CSV.id, { ficha: fichaDeSubidas({ forma: formaVieja }), forma: formaVieja });
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    assert.equal(doble.pedidos.length, 1, 'sin la llamada 2');
+    assert.ok(renglonesDe(doble.pedidos[0], 'candidatos')[0].archivos[0].cuentas, 'al elegir todavía figuraba revisada');
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, cuentas_sin_ficha: 1, ...TOKENS(1) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    const [ficha] = await fichasGuardadas();
+    assert.deepEqual([ficha.estado, ficha.motivo], ['para_revisar', 'Cambió: columna nueva con_refugio']);
+    assert.deepEqual(ficha.forma, formaVieja, 'la forma revisada no se pisa: la pestaña muestra qué cambió');
+    assert.equal(ficha.revisada_at, REVISADA_AT);
+
+    // La pedida siguiente: sigue sin sumar, ya sin la marca al elegir, y el motivo no cambia
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    assert.equal(doble.pedidos.length, 2);
+    assert.ok(!Object.hasOwn(renglonesDe(doble.pedidos[1], 'candidatos')[0].archivos[0], 'cuentas'));
+    assert.equal((await fichasGuardadas())[0].motivo, 'Cambió: columna nueva con_refugio');
+  });
+
+  it('el control automático (más de 1 de cada 10 no se lee como número): la ficha pasa a «Para revisar» y se responde como sin ficha', async () => {
+    const conTexto = csvDe(COLUMNAS_SUBIDAS, [
+      ['2025-01', 'Parada Inventada 1', 'Norte', 1200, 'Si'], ['2025-01', 'Parada Inventada 2', 'Sur', 'muchos', 'No'],
+      ['2025-02', 'Parada Inventada 1', 'Norte', 's/d', 'Si']
+    ]);
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: conTexto });
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    esSinFicha((await preguntarCuenta(PREGUNTA_2025)).res);
+    assert.equal(doble.pedidos.length, 2, 'el plan se pidió: el control es de la cuenta');
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, cuentas_sin_ficha: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    const [ficha] = await fichasGuardadas();
+    assert.deepEqual([ficha.estado, ficha.motivo], ['para_revisar', 'Muchas filas de pasajeros no se leen como número']);
+  });
+});
+
+describe('una cuenta con el gemelo (Ruling 24 y Review Focus)', () => {
+  beforeEach(() => ponerCuentas('publicas'));
+
+  it('el modelo eligió el CSV sin ficha y su XLSX gemelo está revisado: se lee solo el XLSX, se calcula con él y es el que se muestra', async () => {
+    conArchivos([SUBIDAS_CSV, SUBIDAS_XLSX], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS, [SUBIDAS_XLSX.ruta]: await xlsxDeSubidas() });
+    const ficha = fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } });
+    await guardarFichaDePrueba(SUBIDAS_XLSX.id, { ficha, forma: FORMA_XLSX });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }), plantear: SUMAR_2025 });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'En 2025 subieron 4.500 pasajeros.');
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_XLSX));
+    assert.deepEqual(data.cuenta.como.slice(0, 2), [
+      { rotulo: 'Archivo', texto: '«Subidas por parada 2025» (XLSX), cargado en el portal el 02/05/2026' },
+      { rotulo: 'Hoja', texto: 'subidas' }
+    ]);
+    // Una sola lectura por pedido: el CSV no se baja, y no se le arma un borrador
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_XLSX.ruta]);
+    assert.deepEqual((await fichasGuardadas()).map((guardada) => guardada.recurso_id), [SUBIDAS_XLSX.id]);
+    // Al elegir, la marca va solo en el revisado; a plantear, el archivo leído
+    const [elegir, plantear] = doble.pedidos;
+    assert.deepEqual(renglonesDe(elegir, 'candidatos')[0].archivos.map(({ id, cuentas }) => [id, cuentas]),
+      [[SUBIDAS_CSV.id, undefined], [SUBIDAS_XLSX.id, true]]);
+    assert.deepEqual(datoDe(plantear, 'archivo'), { nombre: SUBIDAS_XLSX.name, cargado: '2026-05-02' });
+    assert.deepEqual(renglonesDe(plantear, 'ficha')[0].hojas, ['subidas']);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, cuentas: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasConArchivo(), []);
+  });
+
+  it('el modelo eligió el XLSX sin ficha y su CSV gemelo está revisado: los números se leen con el formato del CSV leído (Ruling 10)', async () => {
+    // El CSV escribe «1.200,50»: con el formato del archivo elegido (un XLSX, con punto) no se leería. El XLSX no está en el portal
+    // falso: si se pidiera, daría 404. A mano: 1200,50 + 800,25 = 2000,75 en 2025
+    const conComa = 'periodo,parada,zona,pasajeros,con_refugio\n2025-01,Parada Inventada 1,Norte,"1.200,50",Si\n'
+      + '2025-02,Parada Inventada 2,Sur,"800,25",No\n2026-01,Parada Inventada 1,Norte,"1.000",Si\n';
+    conArchivos([SUBIDAS_XLSX, SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: conComa });
+    const ficha = fichaDeSubidas({ columnas: { pasajeros: { formato: 'coma' } } });
+    await guardarFichaDePrueba(SUBIDAS_CSV.id, { ficha });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_XLSX.id }), plantear: SUMAR_2025 });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'En 2025 subieron 2.000,75 pasajeros.');
+    assert.deepEqual(data.cuenta.destacado, { cifra: '2.000,75', unidad: 'pasajeros', detalle: 'en 2025' });
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.deepEqual(data.cuenta, (await cuentaEsperada({ archivo: conComa, ficha, salida: SUMAR_2025, pregunta: PREGUNTA_2025 })).cuenta);
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_CSV.ruta]);
+    assert.equal((await fichasGuardadas())[0].estado, 'revisada');
+  });
+
+  it('con varios gemelos revisados se lee el de carga más nueva, aunque no sea el primero del portal', async () => {
+    // El GeoJSON gemelo, más viejo y primero en el portal, no está en el portal falso: si se pidiera, daría 404
+    const geojson = { id: 'rec-sub-geo', name: SUBIDAS_CSV.name, format: 'GeoJSON', ruta: '/archivos/subidas-2025.geojson', created: '2026-04-01T12:00:00' };
+    conArchivos([geojson, SUBIDAS_CSV, SUBIDAS_XLSX], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS, [SUBIDAS_XLSX.ruta]: await xlsxDeSubidas() });
+    await guardarFichaDePrueba(geojson.id);
+    await guardarFichaDePrueba(SUBIDAS_XLSX.id, { ficha: fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } }), forma: FORMA_XLSX });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }), plantear: SUMAR_2025 });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.texto, 'En 2025 subieron 4.500 pasajeros.');
+    assert.deepEqual(res.body.data.archivo, archivoDeSubidas(SUBIDAS_XLSX));
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_XLSX.ruta]);
+  });
+
+  it('un gemelo revisado cargado antes que el elegido no se usa: se lee el elegido, que sin ficha no suma (Ruling 43)', async () => {
+    // Un XLSX que no se actualizó junto con su CSV daría la cifra de antes. El XLSX no está en el portal falso: si se pidiera, daría 404
+    const viejo = { ...SUBIDAS_XLSX, created: '2026-03-01T12:00:00' };
+    conArchivos([SUBIDAS_CSV, viejo], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    await guardarFichaDePrueba(SUBIDAS_XLSX.id, { ficha: fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } }), forma: FORMA_XLSX });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }), plantear: SUMAR_2025 });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.texto, SIN_FICHA);
+    assert.equal(res.body.data.cuenta, null);
+    assert.deepEqual(res.body.data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_CSV.ruta]);
+    assert.equal(doble.pedidos.length, 1, 'sin plantear');
+    // El mismo día, sí (el portal sube los dos juntos): lo prueban los casos de arriba
+  });
+
+  it('sin un gemelo revisado se lee el que eligió el modelo: otro nombre, o el mismo formato, no es un gemelo', async () => {
+    // El de 2024 está revisado pero no es gemelo (otro nombre): el CSV elegido se lee, y sin ficha no suma (se copia la del hermano)
+    conArchivos([SUBIDAS_CSV, SUBIDAS_2024], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    await guardarFichaDePrueba(SUBIDAS_2024.id, { ficha: fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } }), forma: FORMA_XLSX });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }), plantear: SUMAR_2025 });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.body.data.texto, SIN_FICHA);
+    assert.deepEqual(res.body.data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_CSV.ruta]);
+  });
+
+  it('el gemelo revisado cambió de forma: no se prueba con el otro archivo; pasa a «Para revisar» y se responde sin ficha, con el archivo elegido', async () => {
+    conArchivos([SUBIDAS_CSV, SUBIDAS_XLSX], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS, [SUBIDAS_XLSX.ruta]: await xlsxDeSubidas() });
+    const formaVieja = { hojas: [{ nombre: 'subidas', columnas: COLUMNAS_SUBIDAS.slice(0, 4) }] };
+    await guardarFichaDePrueba(SUBIDAS_XLSX.id, { ficha: fichaDeSubidas({ forma: formaVieja, columnas: { pasajeros: { formato: null } } }), forma: formaVieja });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }), plantear: SUMAR_2025 });
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.texto, SIN_FICHA);
+    assert.equal(res.body.data.cuenta, null);
+    assert.deepEqual(res.body.data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_XLSX.ruta]);
+    assert.equal(doble.pedidos.length, 1);
+    const guardadas = await fichasGuardadas();
+    assert.deepEqual(guardadas.map(({ recurso_id: id, estado, motivo }) => [id, estado, motivo]),
+      [[SUBIDAS_XLSX.id, 'para_revisar', 'Cambió: columna nueva con_refugio']]);
+    // La pedida queda en el archivo que eligió el modelo (Ruling 28)
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    assert.equal((await usoDeHoy()).cuentas_sin_ficha, 1);
+  });
+});
+
+describe('cuándo están disponibles las cuentas (spec 3.1)', () => {
+  const estado = async (token) => (await api.get('/datito/estado', { token })).body.data;
+  const LIMITES = { persona_hora: 10, conexion_hora: 60, sitio_dia: 500 };
+  beforeEach(async () => {
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+  });
+  // Como en la entrega 1: el texto de hoy, el archivo leído solo para mostrarlo, sin la marca al elegir y sin tocar las fichas
+  const esComoLaEntrega1 = async (res) => {
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'cuenta');
+    assert.equal(data.texto, 'Todavía no hago cuentas: eso llega pronto. Te muestro el dataset y su archivo para que la hagas.');
+    assert.equal(data.redactado_por_ia, false);
+    assert.equal(data.cuenta, null);
+    assert.deepEqual(data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.ok(doble.pedidos.every(esElegir), 'sin la llamada 2');
+    assert.ok(!Object.hasOwn(renglonesDe(doble.pedidos.at(-1), 'candidatos')[0].archivos[0], 'cuentas'));
+    const uso = await usoDeHoy();
+    assert.deepEqual([uso.cuentas, uso.cuentas_sin_ficha], [0, 0]);
+  };
+
+  it('apagadas (como nacen): el texto de hoy aunque haya una ficha revisada, y la pregunta guardada con su archivo', async () => {
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    await esComoLaEntrega1(res);
+    await esComoLaEntrega1((await preguntarCuenta(PREGUNTA_2025, { token: usuarios.admin.token })).res);
+    assert.deepEqual(await fallidasConArchivo(), [fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id), fallidaDe(PREGUNTA_2025, SUBIDAS_CSV.id)]);
+    assert.deepEqual(await estado(), { disponible: true, limites: LIMITES, cuentas: false });
+    assert.deepEqual(await estado(usuarios.admin.token), { disponible: true, limites: LIMITES, cuentas: false });
+  });
+
+  it('apagadas y sin ficha: tampoco se arma el borrador', async () => {
+    await query('DELETE FROM datito_fichas');
+    await esComoLaEntrega1((await preguntarCuenta(PREGUNTA_2025)).res);
+    assert.deepEqual(await fichasGuardadas(), []);
+  });
+
+  it('en piloto: sin sesión, con un lector o con un colaborador, el texto de hoy; con administración, la cuenta', async () => {
+    await ponerCuentas('piloto');
+    await esComoLaEntrega1((await preguntarCuenta(PREGUNTA_2025)).res);
+    await esComoLaEntrega1((await preguntarCuenta(PREGUNTA_2025, { token: usuarios.lector.token })).res);
+    await esComoLaEntrega1((await preguntarCuenta(PREGUNTA_2025, { token: usuarios.colaborador.token })).res);
+    assert.equal((await fallidasConArchivo()).length, 3);
+    for (const clave of ['admin', 'editor', 'superadmin']) {
+      const { res } = await preguntarCuenta(PREGUNTA_2025, { token: usuarios[clave].token });
+      assert.equal(res.status, 200, `${clave}: ${JSON.stringify(res.body)}`);
+      assert.equal(res.body.data.texto, 'En 2025 subieron 4.500 pasajeros.', clave);
+      assert.equal(res.body.data.cuenta.resultado, '4.500 pasajeros', clave);
+      assert.ok(renglonesDe(doble.pedidos.at(-2), 'candidatos')[0].archivos[0].cuentas, clave);
+    }
+    assert.equal((await usoDeHoy()).cuentas, 3);
+    assert.equal((await fallidasConArchivo()).length, 3, 'las que salen no se guardan');
+    assert.deepEqual(await estado(), { disponible: true, limites: LIMITES, cuentas: false });
+    assert.deepEqual(await estado(usuarios.lector.token), { disponible: true, limites: LIMITES, cuentas: false });
+    assert.deepEqual(await estado(usuarios.colaborador.token), { disponible: true, limites: LIMITES, cuentas: false });
+    assert.deepEqual(await estado(usuarios.editor.token), { disponible: true, limites: LIMITES, cuentas: true });
+    assert.deepEqual(await estado(usuarios.admin.token), { disponible: true, limites: LIMITES, cuentas: true });
+  });
+
+  it('públicas: para todos; con Datito en piloto valen como piloto (y sin Datito, /estado no dice nada de las cuentas)', async () => {
+    await ponerCuentas('publicas');
+    const { res } = await preguntarCuenta(PREGUNTA_2025);
+    assert.equal(res.body.data.cuenta.resultado, '4.500 pasajeros');
+    assert.deepEqual(await estado(), { disponible: true, limites: LIMITES, cuentas: true });
+
+    await ponerCuentas('publicas', 'piloto');
+    assert.deepEqual(await estado(), { disponible: false });
+    assert.deepEqual(await estado(usuarios.lector.token), { disponible: false });
+    assert.deepEqual(await estado(usuarios.admin.token), { disponible: true, limites: LIMITES, cuentas: true });
+    assert.deepEqual((await preguntar({ pregunta: PREGUNTA_2025, dataset_id: D.paradas })).body, NO_DISPONIBLE);
+    const conSesion = await preguntarCuenta(PREGUNTA_2025, { token: usuarios.admin.token });
+    assert.equal(conSesion.res.body.data.cuenta.resultado, '4.500 pasajeros');
+
+    await ponerCuentas('publicas', 'apagado');
+    assert.deepEqual(await estado(usuarios.admin.token), { disponible: false });
+  });
+
+  it('sin la clave de la API, /estado no ofrece las cuentas aunque estén en públicas', async () => {
+    await ponerCuentas('publicas');
+    assert.deepEqual((await apiSinClave.get('/datito/estado', { token: usuarios.admin.token })).body.data, { disponible: false });
+  });
+});
+
+describe('las cuentas, llamando al servicio con un ahora fijo', () => {
+  const congelar = (tabla) => {
+    for (const fila of tabla.filas) Object.freeze(fila);
+    for (const fuente of tabla.fuentes) Object.freeze(fuente.columnas);
+    Object.freeze(tabla.filas);
+    Object.freeze(tabla.columnas);
+    Object.freeze(tabla.fuentes);
+    return Object.freeze(tabla);
+  };
+  let ipsDeCuentas = 0;
+  const preguntarAlServicio = (deps, { esAdmin = false, ...cambios } = {}) => servicio.responderPregunta({
+    pedido: pedidoDe({ pregunta: PREGUNTA_2025, datasetId: D.paradas, ...cambios }), esAdmin, ip: `203.0.113.${(ipsDeCuentas++ % 250) + 1}`,
+    ahora: AHORA
+  }, deps);
+  const fallidasDelServicio = () => query('SELECT motivo, recurso_id FROM datito_fallidas ORDER BY id');
+  beforeEach(async () => {
+    await ponerCuentas('publicas');
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+  });
+
+  it('a plantear le llega el hoy de la pregunta, y la tabla, que comparten las preguntas en curso, no se cambia', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    const deps = depsDePrueba();
+    // La tabla congelada: si la cuenta (o la ficha para plantear) la cambiara, tiraría
+    deps.archivos = { ...deps.archivos, leer: async (recurso, buffer) => congelar(await archivosDelPortal.leerArchivo(recurso, buffer)) };
+    for (const _vez of [1, 2]) {
+      const { status, cuerpo } = await preguntarAlServicio(deps);
+      assert.equal(status, 200, JSON.stringify(cuerpo));
+      assert.equal(cuerpo.data.texto, 'En 2025 subieron 4.500 pasajeros.');
+      assert.equal(datoDe(doble.pedidos.at(-1), 'hoy'), '2026-11-30');
+    }
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 2, llamadas: 4, cuentas: 2, ...TOKENS(4) }));
+    assert.deepEqual(await fallidasDelServicio(), []);
+  });
+
+  it('si no se puede crear el borrador, la respuesta sale igual: sin ficha', async () => {
+    responder({ elegir: cuentaDe() });
+    const falla = async () => { throw new Error('la base se cayó'); };
+    for (const rotas of [{ crearFicha: falla }, { fichasDelDataset: falla }]) {
+      const { status, cuerpo } = await preguntarAlServicio(depsDePrueba({ datos: { ...datos, ...rotas } }));
+      assert.equal(status, 200, JSON.stringify(cuerpo));
+      assert.equal(cuerpo.data.texto, SIN_FICHA);
+    }
+    assert.deepEqual(await fichasGuardadas(), []);
+    assert.equal((await usoDel('2026-11-30')).errores, 0, 'no es un error del modelo');
+  });
+
+  it('si no se puede pasar la ficha a «Para revisar» (la forma cambió o el control), la respuesta sale igual y nada se calcula', async () => {
+    const falla = async () => { throw new Error('la base se cayó'); };
+    const deps = depsDePrueba({ datos: { ...datos, marcarParaRevisar: falla } });
+    // La forma cambió
+    const formaVieja = { hojas: [{ nombre: null, columnas: COLUMNAS_SUBIDAS.slice(0, 4) }] };
+    await guardarFichaDePrueba(SUBIDAS_CSV.id, { ficha: fichaDeSubidas({ forma: formaVieja }), forma: formaVieja });
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    const cambiada = await preguntarAlServicio(deps);
+    assert.equal(cambiada.status, 200, JSON.stringify(cambiada.cuerpo));
+    assert.equal(cambiada.cuerpo.data.texto, SIN_FICHA);
+    assert.equal(doble.pedidos.length, 1);
+    // El control automático
+    await query('DELETE FROM datito_fichas');
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    servicio.olvidarLecturas();
+    await query('DELETE FROM datito_archivos');
+    conArchivos([SUBIDAS_CSV], { [SUBIDAS_CSV.ruta]: csvDe(COLUMNAS_SUBIDAS, [['2025-01', 'P1', 'Norte', 'muchos', 'Si'], ['2025-02', 'P2', 'Sur', 7, 'No']]) });
+    const delControl = await preguntarAlServicio(deps);
+    assert.equal(delControl.status, 200, JSON.stringify(delControl.cuerpo));
+    assert.equal(delControl.cuerpo.data.texto, SIN_FICHA);
+    assert.equal(delControl.cuerpo.data.cuenta, null);
+    assert.equal((await fichasGuardadas())[0].estado, 'revisada', 'no se pudo marcar: la próxima pregunta lo vuelve a intentar');
+    assert.equal((await usoDel('2026-11-30')).cuentas_sin_ficha, 2);
+  });
+
+  it('un archivo cuya forma no entra en una ficha (más de 30 hojas, Ruling 6): sin ficha, y no se crea nada', async () => {
+    responder({ elegir: cuentaDe() });
+    const deps = depsDePrueba();
+    const hojas = Array.from({ length: 31 }, (_, n) => `hoja ${n + 1}`);
+    deps.archivos = {
+      ...deps.archivos,
+      leer: async () => ({
+        columnas: ['hoja', 'valor'], filas: hojas.map((hoja) => [hoja, '1']), cortado: false, cortado_filas: false, cortado_columnas: false,
+        fuentes: hojas.map((nombre) => ({ nombre, columnas: ['valor'] }))
+      })
+    };
+    const { status, cuerpo } = await preguntarAlServicio(deps);
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    assert.equal(cuerpo.data.texto, SIN_FICHA);
+    assert.deepEqual(await fichasGuardadas(), []);
+    assert.deepEqual(await fallidasDelServicio(), [{ motivo: 'cuenta', recurso_id: SUBIDAS_CSV.id }]);
+    assert.equal((await usoDel('2026-11-30')).cuentas_sin_ficha, 1);
+  });
+
+  it('el gemelo revisado no se puede leer: «archivo no legible» con el archivo que se intentó, sin probar con el que eligió el modelo', async () => {
+    conArchivos([SUBIDAS_CSV, SUBIDAS_XLSX], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    await guardarFichaDePrueba(SUBIDAS_XLSX.id, { ficha: fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } }), forma: FORMA_XLSX });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }), plantear: SUMAR_2025 });
+    const { status, cuerpo } = await preguntarAlServicio(depsDePrueba());
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    assert.equal(cuerpo.data.tipo, 'dataset');
+    assert.equal(cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: SUBIDAS_XLSX.name }));
+    assert.deepEqual(cuerpo.data.archivo, archivoDeSubidas(SUBIDAS_XLSX), 'el enlace es el del archivo que no se pudo abrir');
+    assert.deepEqual(portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')), [SUBIDAS_XLSX.ruta]);
+    assert.equal(doble.pedidos.length, 1);
+    assert.deepEqual(await fallidasDelServicio(), [{ motivo: 'cuenta', recurso_id: SUBIDAS_CSV.id }]);
+  });
+
+  // La tabla no queda tomada mientras se plantea (Ruling 29): después de la llamada se vuelve a pedir, a la memoria del proceso
+  // o a la caché de la base, sin bajar nunca el archivo (Ruling 30). `antes` corre cuando el pedido de plantear ya salió hacia
+  // el modelo, entre las dos lecturas
+  const conAlgoAlPlantear = (antes) => {
+    const modelo = crearModelo({ apiKey: CLAVE_DE_PRUEBA, baseURL: doble.url, tiempoLimite: 150 });
+    return { ...modelo, plantear: async (entrada) => { await antes(); return modelo.plantear(entrada); } };
+  };
+  // Como si la caché hubiera vencido y otra pregunta hubiera leído lo que el portal tiene ahora en ese recurso: la fila de la
+  // caché pasa a tener otra tabla, y la copia de la memoria de este proceso ya no está
+  const reemplazarEnLaCache = async (archivo) => {
+    servicio.olvidarLecturas();
+    await query('DELETE FROM datito_archivos');
+    const tabla = await archivosDelPortal.leerArchivo({ formato: 'CSV' }, Buffer.from(archivo));
+    assert.equal(await datos.guardarArchivo(SUBIDAS_CSV.id, `${portal.url}${SUBIDAS_CSV.ruta}`, tabla, AHORA), true);
+  };
+  const vaciarLaCache = async () => {
+    servicio.olvidarLecturas();
+    await query('DELETE FROM datito_archivos');
+  };
+  const bajadasDeSubidas = () => portal.pedidos.filter((ruta) => ruta === SUBIDAS_CSV.ruta).length;
+
+  it('la tabla se soltó de la memoria mientras se planteaba: la cuenta sale igual, releída de la caché y sin volver a bajar el archivo', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    let soltar = false;
+    let leidasDeLaCache = 0;
+    const deps = depsDePrueba({
+      modelo: conAlgoAlPlantear(() => { if (soltar) servicio.olvidarLecturas(); }),
+      datos: { ...datos, leerArchivoGuardado: async (...argumentos) => { leidasDeLaCache++; return datos.leerArchivoGuardado(...argumentos); } }
+    });
+    // Sin soltarla: después de plantear es la misma tabla de la memoria del proceso, sin leer la caché
+    const recordada = await preguntarAlServicio(deps);
+    assert.equal(recordada.cuerpo.data.texto, 'En 2025 subieron 4.500 pasajeros.');
+    assert.equal(leidasDeLaCache, 0);
+    // Soltada mientras se plantea (otras dos preguntas usaron otros archivos, o pasaron 5 minutos): se lee de la caché
+    soltar = true;
+    const releida = await preguntarAlServicio(deps);
+    assert.equal(releida.status, 200, JSON.stringify(releida.cuerpo));
+    assert.equal(releida.cuerpo.data.texto, 'En 2025 subieron 4.500 pasajeros.');
+    assert.deepEqual(releida.cuerpo.data.cuenta.destacado, { cifra: '4.500', unidad: 'pasajeros', detalle: 'en 2025' });
+    assert.equal(leidasDeLaCache, 1);
+    assert.equal(bajadasDeSubidas(), 1, 'el archivo se bajó una sola vez');
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 2, llamadas: 4, cuentas: 2, ...TOKENS(4) }));
+  });
+
+  it('la caché se vació mientras se planteaba (Ruling 30): «no pude abrir el archivo», sin bajarlo otra vez y sin calcular nada', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    const { status, cuerpo } = await preguntarAlServicio(depsDePrueba({ modelo: conAlgoAlPlantear(vaciarLaCache) }));
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    assert.equal(cuerpo.data.tipo, 'dataset');
+    assert.equal(cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: SUBIDAS_CSV.name }));
+    assert.deepEqual(cuerpo.data.archivo, archivoDeSubidas(SUBIDAS_CSV));
+    assert.equal(cuerpo.data.cuenta, null);
+    assert.equal(bajadasDeSubidas(), 1, 'la segunda vez no se le pide el archivo al portal');
+    assert.equal((await query('SELECT COUNT(*) AS n FROM datito_archivos'))[0].n, 0);
+    assert.equal((await fichasGuardadas())[0].estado, 'revisada');
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 1, llamadas: 2, archivos_no_leidos: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasDelServicio(), [{ motivo: 'cuenta', recurso_id: SUBIDAS_CSV.id }]);
+    // La pregunta siguiente lo baja de nuevo (no quedó recordado como un archivo que falla) y la cuenta sale
+    const siguiente = await preguntarAlServicio(depsDePrueba());
+    assert.equal(siguiente.cuerpo.data.texto, 'En 2025 subieron 4.500 pasajeros.');
+    assert.equal(bajadasDeSubidas(), 2);
+  });
+
+  it('una tabla que no quedó en la caché no se va a poder volver a pedir: «no pude abrir el archivo» antes de pagar la llamada 2', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    for (const guardarArchivo of [async () => false, async () => { throw new Error('la caché se cayó'); }]) {
+      const { status, cuerpo } = await preguntarAlServicio(depsDePrueba({ datos: { ...datos, guardarArchivo } }));
+      assert.equal(status, 200, JSON.stringify(cuerpo));
+      assert.equal(cuerpo.data.tipo, 'dataset');
+      assert.equal(cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: SUBIDAS_CSV.name }));
+    }
+    assert.ok(doble.pedidos.every(esElegir), 'sin la llamada 2');
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 2, llamadas: 2, archivos_no_leidos: 2, ...TOKENS(2) }));
+    assert.equal((await fichasGuardadas())[0].estado, 'revisada');
+  });
+
+  it('la forma del archivo cambió mientras se planteaba: nada se calcula, la ficha pasa a «Para revisar» y se responde sin ficha', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    const conOtraColumna = csvDe([...COLUMNAS_SUBIDAS, 'observacion'], FILAS_SUBIDAS.map((fila) => [...fila, 'Inventada']));
+    const { status, cuerpo } = await preguntarAlServicio(depsDePrueba({ modelo: conAlgoAlPlantear(() => reemplazarEnLaCache(conOtraColumna)) }));
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    assert.equal(cuerpo.data.tipo, 'cuenta');
+    assert.equal(cuerpo.data.texto, SIN_FICHA);
+    assert.equal(cuerpo.data.cuenta, null);
+    assert.equal(bajadasDeSubidas(), 1);
+    const [ficha] = await fichasGuardadas();
+    assert.deepEqual([ficha.estado, ficha.motivo], ['para_revisar', 'Cambió: columna nueva observacion']);
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 1, llamadas: 2, cuentas_sin_ficha: 1, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasDelServicio(), [{ motivo: 'cuenta', recurso_id: SUBIDAS_CSV.id }]);
+  });
+
+  it('el archivo pasó a estar cortado por filas mientras se planteaba: su texto, y nada se calcula', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    // Con la misma forma y más de 20.000 filas
+    const grande = csvDe(COLUMNAS_SUBIDAS, Array.from({ length: 20001 }, (_, n) => ['2025-01', `Parada Inventada ${n}`, 'Norte', 1, 'Si']));
+    const { status, cuerpo } = await preguntarAlServicio(depsDePrueba({ modelo: conAlgoAlPlantear(() => reemplazarEnLaCache(grande)) }));
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    assert.equal(cuerpo.data.tipo, 'cuenta');
+    assert.equal(cuerpo.data.texto, textoDe('archivo_grande'));
+    assert.equal(cuerpo.data.cuenta, null);
+    assert.equal(bajadasDeSubidas(), 1);
+    assert.equal((await fichasGuardadas())[0].estado, 'revisada');
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 1, llamadas: 2, ...TOKENS(2) }));
+    assert.deepEqual(await fallidasDelServicio(), [{ motivo: 'cuenta', recurso_id: SUBIDAS_CSV.id }]);
+  });
+
+  it('sin ficha, la tabla tampoco se cambia: el borrador y la copia del hermano se arman sobre la tabla congelada', async () => {
+    conArchivos([SUBIDAS_CSV, { ...SUBIDAS_2024, created: '2025-05-02T12:00:00' }], { [SUBIDAS_CSV.ruta]: CSV_SUBIDAS });
+    responder({ elegir: cuentaDe({ recurso_id: SUBIDAS_CSV.id }) });
+    const deps = depsDePrueba();
+    deps.archivos = { ...deps.archivos, leer: async (recurso, buffer) => congelar(await archivosDelPortal.leerArchivo(recurso, buffer)) };
+    // El borrador
+    const conBorrador = await preguntarAlServicio(deps);
+    assert.equal(conBorrador.status, 200, JSON.stringify(conBorrador.cuerpo));
+    assert.equal(conBorrador.cuerpo.data.texto, SIN_FICHA);
+    assert.deepEqual((await fichasGuardadas()).map(({ recurso_id: id, estado }) => [id, estado]), [[SUBIDAS_CSV.id, 'sin_revisar']]);
+    // La copia del hermano, con el formato de los números del borrador del CSV (Ruling 11)
+    await query('DELETE FROM datito_fichas');
+    await guardarFichaDePrueba(SUBIDAS_2024.id, { ficha: fichaDeSubidas({ forma: FORMA_XLSX, columnas: { pasajeros: { formato: null } } }), forma: FORMA_XLSX });
+    const conCopia = await preguntarAlServicio(deps);
+    assert.equal(conCopia.status, 200, JSON.stringify(conCopia.cuerpo));
+    assert.equal(conCopia.cuerpo.data.texto, SIN_FICHA);
+    const copia = (await fichasGuardadas()).find((ficha) => ficha.recurso_id === SUBIDAS_CSV.id);
+    assert.deepEqual([copia.estado, copia.copiada_de, copia.ficha.tablas[0].columnas[3].formato], ['para_revisar', SUBIDAS_2024.id, 'punto']);
+    assert.equal((await usoDel('2026-11-30')).errores, 0);
+  });
+
+  it('si no se pueden leer los estados de las fichas, la pregunta sigue sin las marcas al elegir (y la cuenta sale igual)', async () => {
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    const deps = depsDePrueba({ datos: { ...datos, estadosDeLasFichas: async () => { throw new Error('la base se cayó'); } } });
+    const { status, cuerpo } = await preguntarAlServicio(deps);
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    assert.ok(!Object.hasOwn(renglonesDe(doble.pedidos[0], 'candidatos')[0].archivos[0], 'cuentas'));
+    assert.equal(cuerpo.data.cuenta.resultado, '4.500 pasajeros');
+  });
+
+  it('con las cuentas no disponibles no se leen las fichas: ni los estados ni la del archivo', async () => {
+    await ponerCuentas('piloto');
+    await guardarFichaDePrueba(SUBIDAS_CSV.id);
+    responder({ elegir: cuentaDe(), plantear: SUMAR_2025 });
+    const noSeLee = async () => { throw new Error('con las cuentas no disponibles, las fichas no se leen'); };
+    const deps = depsDePrueba({
+      datos: { ...datos, estadosDeLasFichas: noSeLee, leerFicha: noSeLee, fichasDelDataset: noSeLee, crearFicha: noSeLee, marcarParaRevisar: noSeLee }
+    });
+    const sinSesion = await preguntarAlServicio(deps);
+    assert.equal(sinSesion.status, 200, JSON.stringify(sinSesion.cuerpo));
+    assert.equal(sinSesion.cuerpo.data.texto, textoDe('cuenta'));
+    assert.equal(sinSesion.cuerpo.data.cuenta, null);
+    assert.deepEqual(await fallidasDelServicio(), [{ motivo: 'cuenta', recurso_id: SUBIDAS_CSV.id }]);
+    // Con una sesión de administración, sí (con los datos de verdad)
+    const conSesion = await preguntarAlServicio(depsDePrueba(), { esAdmin: true });
+    assert.equal(conSesion.cuerpo.data.cuenta.resultado, '4.500 pasajeros');
   });
 });

@@ -1,7 +1,9 @@
 // Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 3, 4, 6 y 7): las consultas de las tablas de
 // Datito (services/datitoDatos.js), contra una base de prueba propia y con un `ahora` fijo: la configuración, los cupos, el voto
 // único, el uso, lo mostrado, lo que falló, el resumen, la limpieza, la caché de los archivos, el catálogo guardado y el candado.
-// Los datasets, las personas, las preguntas, las filas y las claves son inventados.
+// La entrega 2 (spec 2026-12-01-datito-fichas-y-cuentas, 3.1, 4.2 y 6) suma las cuentas de la configuración, sus dos contadores,
+// el archivo de lo que falló, las fichas y las pedidas por archivo.
+// Los datasets, las personas, las preguntas, las filas, las fichas y las claves son inventados.
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -10,7 +12,7 @@ import { crearBaseDePrueba, cerrarDb, query, db } from './helpers.js';
 import { asegurarBaseDePrueba, crearDataset } from './notas-fixtures.js';
 import { LIMITES_POR_DEFECTO, hashDe, ventanaDeHora, ventanaDeDia } from '../services/datitoReglas.js';
 
-const TABLAS = ['datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_catalogo', 'datito_archivos',
+const TABLAS = ['datito_fichas', 'datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_catalogo', 'datito_archivos',
   'datito_config'];
 const SECRETO = 'secreto-de-prueba';
 const AHORA = '2026-11-30 12:00:00';
@@ -54,7 +56,7 @@ const crearUsuario = async (nombre = 'Prueba Datito') => {
 };
 
 const CONFIG_POR_DEFECTO = Object.freeze({
-  estado: 'apagado', limites: { ...LIMITES_POR_DEFECTO }, limpiezaAt: null, catalogoAt: null,
+  estado: 'apagado', cuentas: 'apagadas', limites: { ...LIMITES_POR_DEFECTO }, limpiezaAt: null, catalogoAt: null,
   cambiadoPor: null, cambiadoPorNombre: null, cambiadoAt: null
 });
 
@@ -128,6 +130,42 @@ describe('la configuración', () => {
     }
     assert.deepEqual(await query('SELECT estado FROM datito_config WHERE id = 1'), [{ estado: '' }]);
     assert.equal((await datos.leerConfig()).estado, 'apagado');
+  });
+
+  it('las cuentas (spec 2026-12-01, 3.1): nacen apagadas; se guardan con quién y cuándo, y lo que no llega no las toca', async () => {
+    const una = await crearUsuario('Una Inventada');
+    assert.equal(await datos.guardarConfig({ cuentas: 'piloto' }, una, '2026-11-30 10:15:00'), true);
+    assert.deepEqual(await datos.leerConfig(), {
+      ...CONFIG_POR_DEFECTO, cuentas: 'piloto', cambiadoPor: una, cambiadoPorNombre: 'Una Inventada', cambiadoAt: '2026-11-30 10:15:00'
+    });
+    // Una pestaña vieja manda el estado y los límites, sin las cuentas: quedan como estaban
+    assert.equal(await datos.guardarConfig({ estado: 'publico', limites: { persona_hora: 5 } }, una, '2026-11-30 11:00:00'), true);
+    const config = await datos.leerConfig();
+    assert.deepEqual([config.estado, config.cuentas, config.limites.persona_hora], ['publico', 'piloto', 5]);
+    assert.equal(await datos.guardarConfig({ estado: 'piloto', cuentas: 'publicas' }, una, AHORA), true);
+    assert.deepEqual((await query('SELECT estado, cuentas FROM datito_config WHERE id = 1')).map((f) => ({ ...f })),
+      [{ estado: 'piloto', cuentas: 'publicas' }]);
+  });
+
+  it('unas cuentas que la API no deja pasar no se escriben', async () => {
+    const una = await crearUsuario();
+    for (const cuentas of ['prendidas', 'publico', 'Publicas', '', null, 1]) {
+      await assert.rejects(datos.guardarConfig({ cuentas }, una, AHORA), TypeError, String(cuentas));
+    }
+    await assert.rejects(datos.guardarConfig({ estado: 'publico', cuentas: 'prendidas' }, una, AHORA), TypeError);
+    assert.deepEqual(await datos.leerConfig(), CONFIG_POR_DEFECTO);
+  });
+
+  it('unas cuentas que la base guardó vacías (sin modo estricto) se leen como apagadas', async () => {
+    const conexion = await db().getConnection();
+    try {
+      await conexion.query("SET SESSION sql_mode = ''");
+      await conexion.query("UPDATE datito_config SET cuentas = 'prendidas' WHERE id = 1");
+    } finally {
+      conexion.destroy();
+    }
+    assert.deepEqual(await query('SELECT cuentas FROM datito_config WHERE id = 1'), [{ cuentas: '' }]);
+    assert.equal((await datos.leerConfig()).cuentas, 'apagadas');
   });
 });
 
@@ -295,7 +333,7 @@ describe('el voto de «¿Te sirvió?»', () => {
 });
 
 const USO_EN_CERO = Object.freeze({
-  preguntas: 0, llamadas: 0, redactadas: 0, errores: 0, archivos_no_leidos: 0, votos_si: 0,
+  preguntas: 0, llamadas: 0, redactadas: 0, errores: 0, archivos_no_leidos: 0, votos_si: 0, cuentas: 0, cuentas_sin_ficha: 0,
   tokens_entrada: 0, tokens_salida: 0, tokens_cache_escritura: 0, tokens_cache_lectura: 0
 });
 
@@ -304,12 +342,20 @@ describe('el uso del día', () => {
     await datos.sumarUso('2026-11-30', { preguntas: 1, llamadas: 2, tokens_entrada: 1500, tokens_salida: 120 });
     await datos.sumarUso('2026-11-30', { preguntas: 1, llamadas: 1, redactadas: 1, tokens_entrada: 900 });
     await datos.sumarUso('2026-11-30', { votos_si: 1 });
+    await datos.sumarUso('2026-11-30', { cuentas: 1 });
+    await datos.sumarUso('2026-11-30', { cuentas: 1, cuentas_sin_ficha: 2 });
     const [fila] = await query('SELECT * FROM datito_uso WHERE fecha = ?', ['2026-11-30']);
     const { fecha, ...columnas } = fila;
     assert.ok(fecha);
+    // La fila entera: COLUMNAS_DE_USO son todas las columnas de la tabla
     assert.deepEqual(Object.fromEntries(Object.entries(columnas).map(([k, v]) => [k, Number(v)])), {
-      ...USO_EN_CERO, preguntas: 2, llamadas: 3, redactadas: 1, votos_si: 1, tokens_entrada: 2400, tokens_salida: 120
+      ...USO_EN_CERO, preguntas: 2, llamadas: 3, redactadas: 1, votos_si: 1, cuentas: 2, cuentas_sin_ficha: 2, tokens_entrada: 2400,
+      tokens_salida: 120
     });
+    assert.deepEqual(datos.COLUMNAS_DE_USO, [
+      'preguntas', 'llamadas', 'redactadas', 'errores', 'archivos_no_leidos', 'votos_si', 'cuentas', 'cuentas_sin_ficha',
+      'tokens_entrada', 'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura'
+    ]);
   });
 
   it('sin campos no escribe nada; un campo desconocido o un valor que no es un entero de 0 en adelante, tampoco', async () => {
@@ -344,6 +390,22 @@ describe('lo mostrado y lo que falló', () => {
       { id, creada_at: AHORA, pregunta: '¿Cuántos árboles hay en la plaza?', motivo: 'no_esta', dataset_id: null },
       { id: otro, creada_at: AHORA, pregunta: '¿Cuánto se gastó?', motivo: 'cuenta', dataset_id: uno }
     ]);
+    // Sin archivo: lo que falló antes de las cuentas, y lo que no es una cuenta
+    assert.deepEqual((await query('SELECT recurso_id FROM datito_fallidas')).map((f) => f.recurso_id), [null, null]);
+  });
+
+  it('guardarFallida de una cuenta anota también su archivo (spec 2026-12-01, 3.2); uno que no entra no se guarda', async () => {
+    const uno = await crearDataset({ titulo: 'Pasajeros inventados' });
+    const id = await datos.guardarFallida(
+      { pregunta: '¿Cuántos pasajeros hubo?', motivo: 'cuenta', datasetId: uno, recursoId: 'rec-pasajeros-2026' }, AHORA
+    );
+    assert.deepEqual((await query('SELECT motivo, dataset_id, recurso_id FROM datito_fallidas WHERE id = ?', [id])).map((f) => ({ ...f })),
+      [{ motivo: 'cuenta', dataset_id: uno, recurso_id: 'rec-pasajeros-2026' }]);
+    for (const recursoId of ['', 'x'.repeat(65), 5, {}]) {
+      await assert.rejects(datos.guardarFallida({ pregunta: 'Otra', motivo: 'cuenta', datasetId: uno, recursoId }, AHORA), TypeError,
+        JSON.stringify(recursoId));
+    }
+    assert.equal((await query('SELECT COUNT(*) AS n FROM datito_fallidas'))[0].n, 1);
   });
 
   it('una pregunta de más de 600 caracteres se guarda cortada; un motivo desconocido no se guarda', async () => {
@@ -366,19 +428,21 @@ describe('lo mostrado y lo que falló', () => {
 describe('el resumen de Configuración → Datito', () => {
   it('el mes de hoy y el anterior, con cada columna sumada', async () => {
     await datos.sumarUso('2026-11-01', { preguntas: 3, redactadas: 2, tokens_entrada: 1000, tokens_cache_lectura: 50 });
-    await datos.sumarUso('2026-11-30', { preguntas: 4, errores: 1, archivos_no_leidos: 2, tokens_salida: 70 });
+    await datos.sumarUso('2026-11-30', { preguntas: 4, errores: 1, archivos_no_leidos: 2, tokens_salida: 70, cuentas: 3 });
     await datos.sumarUso('2026-10-01', { preguntas: 10, llamadas: 20, votos_si: 3 });
-    await datos.sumarUso('2026-10-31', { preguntas: 1, tokens_cache_escritura: 9 });
+    await datos.sumarUso('2026-10-31', { preguntas: 1, tokens_cache_escritura: 9, cuentas_sin_ficha: 4 });
     // Fuera de los dos meses
     await datos.sumarUso('2026-09-30', { preguntas: 100 });
     await datos.sumarUso('2026-12-01', { preguntas: 100 });
 
     const { mes, mesAnterior } = await datos.resumen('2026-11-30');
     assert.deepEqual(mes, {
-      ...USO_EN_CERO, preguntas: 7, redactadas: 2, errores: 1, archivos_no_leidos: 2, tokens_entrada: 1000, tokens_salida: 70,
+      ...USO_EN_CERO, preguntas: 7, redactadas: 2, errores: 1, archivos_no_leidos: 2, cuentas: 3, tokens_entrada: 1000, tokens_salida: 70,
       tokens_cache_lectura: 50
     });
-    assert.deepEqual(mesAnterior, { ...USO_EN_CERO, preguntas: 11, llamadas: 20, votos_si: 3, tokens_cache_escritura: 9 });
+    assert.deepEqual(mesAnterior, {
+      ...USO_EN_CERO, preguntas: 11, llamadas: 20, votos_si: 3, cuentas_sin_ficha: 4, tokens_cache_escritura: 9
+    });
   });
 
   it('en enero, el anterior es diciembre del año pasado; sin uso, todo en cero', async () => {
@@ -413,14 +477,14 @@ describe('el resumen de Configuración → Datito', () => {
     ]);
   });
 
-  it('lo que falló: los últimos 90 días, más nuevas primero, con el título del dataset o null', async () => {
+  it('lo que falló: los últimos 90 días, más nuevas primero, con el título del dataset o null y el archivo de una cuenta', async () => {
     const uno = await crearDataset({ titulo: 'Licencias comerciales inventadas' });
-    const fallida = (creada, pregunta, motivo, datasetId = null) => query(
-      'INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id) VALUES (?, ?, ?, ?)',
-      [creada, pregunta, motivo, datasetId]
+    const fallida = (creada, pregunta, motivo, datasetId = null, recursoId = null) => query(
+      'INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id, recurso_id) VALUES (?, ?, ?, ?, ?)',
+      [creada, pregunta, motivo, datasetId, recursoId]
     ).then((r) => r.insertId);
     const vieja = await fallida('2026-09-01 00:00:00', '¿Cuántos kioscos hay?', 'no_esta');
-    const media = await fallida('2026-11-15 09:30:00', '¿Cuánto suman las licencias?', 'cuenta', uno);
+    const media = await fallida('2026-11-15 09:30:00', '¿Cuánto suman las licencias?', 'cuenta', uno, 'rec-licencias-2026');
     const nueva = await fallida('2026-11-30 11:59:00', '¿Dónde está el punto limpio?', 'no_sirvio');
     // Fuera de los 90 días
     await fallida('2026-08-31 23:59:59', '¿Qué pasó en agosto?', 'no_esta');
@@ -428,11 +492,11 @@ describe('el resumen de Configuración → Datito', () => {
     const { fallidas, fallidasTotal } = await datos.resumen('2026-11-30');
     assert.deepEqual(fallidas, [
       { id: nueva, creada: '2026-11-30 11:59:00', pregunta: '¿Dónde está el punto limpio?', motivo: 'no_sirvio', dataset_id: null,
-        titulo: null },
+        recurso_id: null, titulo: null },
       { id: media, creada: '2026-11-15 09:30:00', pregunta: '¿Cuánto suman las licencias?', motivo: 'cuenta', dataset_id: uno,
-        titulo: 'Licencias comerciales inventadas' },
+        recurso_id: 'rec-licencias-2026', titulo: 'Licencias comerciales inventadas' },
       { id: vieja, creada: '2026-09-01 00:00:00', pregunta: '¿Cuántos kioscos hay?', motivo: 'no_esta', dataset_id: null,
-        titulo: null }
+        recurso_id: null, titulo: null }
     ]);
     assert.equal(fallidasTotal, 3);
   });
@@ -538,13 +602,22 @@ describe('la limpieza', () => {
 
 describe('la caché de los archivos', () => {
   const URL = 'https://datos.comodoro.gov.ar/dataset/inventado/resource/rec-1/download/autoridades.csv';
+  // Como la devuelve leerArchivo: un libro de dos hojas, cortado solo por las columnas
   const TABLA = Object.freeze({
-    columnas: ['Nombre', 'Cargo', 'Observación'],
-    filas: [['Ana Inventada', 'Directora General', 'Subr.'], ['Beto Ficticio', 'Jefe de Departamento', '😀 ñandú']],
-    cortado: true
+    columnas: ['hoja', 'Nombre', 'Cargo', 'Observación'],
+    filas: [['Planta', 'Ana Inventada', 'Directora General', 'Subr.'], ['Contratos', 'Beto Ficticio', '', '😀 ñandú']],
+    cortado: true,
+    cortado_filas: false,
+    cortado_columnas: true,
+    fuentes: [{ nombre: 'Planta', columnas: ['Nombre', 'Cargo', 'Observación'] }, { nombre: 'Contratos', columnas: ['Nombre', 'Observación'] }]
+  });
+  // Una tabla de una sola fuente, sin cortes
+  const tablaDe = (columnas, filas) => ({
+    columnas, filas, cortado: false, cortado_filas: false, cortado_columnas: false, fuentes: [{ nombre: null, columnas }]
   });
 
-  it('ida y vuelta: columnas en JSON, filas en JSON con gzip, el tamaño y la hora', async () => {
+  it('ida y vuelta: columnas en JSON; la versión, las filas, los dos cortes y las fuentes en JSON con gzip; el tamaño y la hora', async () => {
+    assert.equal(datos.VERSION_DE_LA_CACHE, 2);
     assert.equal(await datos.guardarArchivo('rec-1', URL, TABLA, AHORA), true);
     assert.deepEqual(await datos.leerArchivoGuardado('rec-1', AHORA), TABLA);
 
@@ -556,7 +629,11 @@ describe('la caché de los archivos', () => {
     assert.deepEqual(JSON.parse(fila.columnas), TABLA.columnas);
     assert.ok(Buffer.isBuffer(fila.filas));
     assert.deepEqual([...fila.filas.subarray(0, 2)], [0x1f, 0x8b], 'gzip');
-    assert.deepEqual(JSON.parse(gunzipSync(fila.filas).toString('utf8')), { filas: TABLA.filas, cortado: true });
+    // Las columnas de cada fuente, por su posición en `columnas`: el JSON no repite los nombres en cada fuente
+    assert.deepEqual(JSON.parse(gunzipSync(fila.filas).toString('utf8')), {
+      version: 2, filas: TABLA.filas, cortado_filas: false, cortado_columnas: true,
+      fuentes: [{ nombre: 'Planta', columnas: [1, 2, 3] }, { nombre: 'Contratos', columnas: [1, 3] }]
+    });
     assert.equal(fila.bytes, fila.filas.length);
     assert.equal(fila.leido_at, AHORA);
   });
@@ -572,15 +649,51 @@ describe('la caché de los archivos', () => {
 
   it('guardar de nuevo reemplaza la lectura anterior', async () => {
     await datos.guardarArchivo('rec-1', URL, TABLA, AHORA);
-    const otra = { columnas: ['Barrio'], filas: [['Centro inventado']], cortado: false };
+    const otra = tablaDe(['Barrio'], [['Centro inventado']]);
     await datos.guardarArchivo('rec-1', `${URL}?v=2`, otra, '2026-12-01 11:00:00');
     assert.deepEqual(await datos.leerArchivoGuardado('rec-1', '2026-12-02 10:59:59'), otra);
     assert.equal((await query('SELECT COUNT(*) AS n FROM datito_archivos'))[0].n, 1);
   });
 
-  it('sin `cortado`, se guarda como false', async () => {
-    await datos.guardarArchivo('rec-1', URL, { columnas: ['A'], filas: [['1']] }, AHORA);
-    assert.deepEqual(await datos.leerArchivoGuardado('rec-1', AHORA), { columnas: ['A'], filas: [['1']], cortado: false });
+  it('sin los cortes, se guardan como false; `cortado` se arma con los dos al leer', async () => {
+    const fuentes = [{ nombre: null, columnas: ['A'] }];
+    await datos.guardarArchivo('rec-1', URL, { columnas: ['A'], filas: [['1']], fuentes }, AHORA);
+    assert.deepEqual(await datos.leerArchivoGuardado('rec-1', AHORA), tablaDe(['A'], [['1']]));
+    await datos.guardarArchivo('rec-2', URL, { columnas: ['A'], filas: [['1']], cortado_filas: true, fuentes }, AHORA);
+    assert.deepEqual(await datos.leerArchivoGuardado('rec-2', AHORA), {
+      ...tablaDe(['A'], [['1']]), cortado: true, cortado_filas: true
+    });
+  });
+
+  it('una tabla sin fuentes, o con una fuente que no es de esa tabla, es un error de quien llama: TypeError, sin escribir', async () => {
+    await assert.rejects(datos.guardarArchivo('rec-1', URL, { columnas: ['A'], filas: [['1']], cortado: false }, AHORA), TypeError);
+    const conFuentes = (fuentes) => datos.guardarArchivo('rec-1', URL, { ...tablaDe(['A'], [['1']]), fuentes }, AHORA);
+    for (const fuentes of ['A', [null], [{ nombre: 1, columnas: ['A'] }], [{ nombre: null }], [{ nombre: null, columnas: ['B'] }]]) {
+      await assert.rejects(conFuentes(fuentes), TypeError, JSON.stringify(fuentes));
+    }
+    assert.deepEqual(await query('SELECT * FROM datito_archivos'), []);
+  });
+
+  it('una fila guardada con otra versión, o sin versión (la de la entrega 1), se lee como si no estuviera', async () => {
+    const guardar = (recursoId, contenido) => query(
+      "INSERT INTO datito_archivos (recurso_id, url, columnas, filas, bytes, leido_at) VALUES (?, ?, '[\"A\"]', ?, 1, ?)",
+      [recursoId, URL, gzipSync(Buffer.from(JSON.stringify(contenido))), AHORA]
+    );
+    await guardar('rec-entrega-1', { filas: [['1']], cortado: false });
+    await guardar('rec-version-1', { version: 1, filas: [['1']], cortado_filas: false, cortado_columnas: false, fuentes: [] });
+    await guardar('rec-version-3', { version: 3, filas: [['1']], cortado_filas: false, cortado_columnas: false, fuentes: [] });
+    await guardar('rec-version-texto', { version: '2', filas: [['1']], cortado_filas: false, cortado_columnas: false, fuentes: [] });
+    await guardar('rec-sin-fuentes', { version: 2, filas: [['1']], cortado_filas: false, cortado_columnas: false });
+    // Las columnas de una fuente van por su posición en `columnas` (['A']): una que no está, o que no es una posición, no sirve
+    const conFuentes = (fuentes) => ({ version: 2, filas: [['1']], cortado_filas: false, cortado_columnas: false, fuentes });
+    await guardar('rec-fuera', conFuentes([{ nombre: null, columnas: [1] }]));
+    await guardar('rec-por-nombre', conFuentes([{ nombre: null, columnas: ['A'] }]));
+    await guardar('rec-fuente-rota', conFuentes([{ nombre: 7, columnas: [0] }]));
+    const malas = ['rec-entrega-1', 'rec-version-1', 'rec-version-3', 'rec-version-texto', 'rec-sin-fuentes', 'rec-fuera', 'rec-por-nombre',
+      'rec-fuente-rota'];
+    for (const recursoId of malas) assert.equal(await datos.leerArchivoGuardado(recursoId, AHORA), null, recursoId);
+    await guardar('rec-bien', conFuentes([{ nombre: null, columnas: [0] }]));
+    assert.deepEqual(await datos.leerArchivoGuardado('rec-bien', AHORA), tablaDe(['A'], [['1']]));
   });
 
   it('una fila guardada rota se lee como si no estuviera', async () => {
@@ -600,7 +713,7 @@ describe('la caché de los archivos', () => {
   it('columnas de más de 64 KB en JSON no se guardan', async () => {
     const columnas = Array.from({ length: 400 }, (_, i) => `columna ${i} ${'x'.repeat(190)}`);
     assert.ok(Buffer.byteLength(JSON.stringify(columnas)) > 65535);
-    assert.equal(await datos.guardarArchivo('rec-1', URL, { columnas, filas: [], cortado: false }, AHORA), false);
+    assert.equal(await datos.guardarArchivo('rec-1', URL, tablaDe(columnas, []), AHORA), false);
     assert.deepEqual(await query('SELECT * FROM datito_archivos'), []);
   });
 
@@ -609,13 +722,17 @@ describe('la caché de los archivos', () => {
     const texto = crypto.randomBytes(cantidad * 150).toString('base64');
     return Array.from({ length: cantidad }, (_, i) => [texto.slice(i * 200, (i + 1) * 200)]);
   };
-  const comprimidas = (filas) => gzipSync(Buffer.from(JSON.stringify({ filas, cortado: false }))).length;
+  // Lo que se guarda comprimido, como lo arma guardarArchivo
+  const guardado = (filas) => JSON.stringify({
+    version: 2, filas, cortado_filas: false, cortado_columnas: false, fuentes: [{ nombre: null, columnas: [0] }]
+  });
+  const comprimidas = (filas) => gzipSync(Buffer.from(guardado(filas))).length;
 
   it('el tope de lo comprimido es 4 MB: por encima no manda nada a la base', async () => {
     assert.equal(datos.TOPE_DE_LA_CACHE, 4 * 1024 * 1024);
     const filas = filasAlAzar(35000);
     assert.ok(comprimidas(filas) > datos.TOPE_DE_LA_CACHE, `comprimidas: ${comprimidas(filas)}`);
-    assert.equal(await datos.guardarArchivo('rec-1', URL, { columnas: ['Dato'], filas, cortado: false }, AHORA), false);
+    assert.equal(await datos.guardarArchivo('rec-1', URL, tablaDe(['Dato'], filas), AHORA), false);
     assert.deepEqual(await query('SELECT * FROM datito_archivos'), []);
   });
 
@@ -623,34 +740,45 @@ describe('la caché de los archivos', () => {
     const filas = filasAlAzar(25000);
     const tamano = comprimidas(filas);
     assert.ok(tamano > 3.5 * 1024 * 1024 && tamano <= datos.TOPE_DE_LA_CACHE, `comprimidas: ${tamano}`);
-    const tabla = { columnas: ['Dato'], filas, cortado: false };
+    const tabla = tablaDe(['Dato'], filas);
     assert.equal(await datos.guardarArchivo('rec-1', URL, tabla, AHORA), true);
     assert.deepEqual(await datos.leerArchivoGuardado('rec-1', AHORA), tabla);
   });
 
   // Celdas iguales: lo comprimido es chico, lo que pesa es el JSON (Ruling 60). Cada fila ocupa 205 bytes con su coma
   const filasDeJson = (bytes) => Array.from({ length: Math.floor(bytes / 205) }, () => ['x'.repeat(200)]);
-  const json = (filas) => Buffer.byteLength(JSON.stringify({ filas, cortado: false }));
+  const json = (filas) => Buffer.byteLength(guardado(filas));
 
   it('una tabla de más de 16 MB en JSON no se guarda ni se usa: TablaMuyGrande, sin escribir (Ruling 60)', async () => {
     assert.equal(datos.TOPE_DE_LA_TABLA, 16 * 1024 * 1024);
     const filas = filasDeJson(datos.TOPE_DE_LA_TABLA + 1024);
     assert.ok(json(filas) > datos.TOPE_DE_LA_TABLA && comprimidas(filas) < datos.TOPE_DE_LA_CACHE);
-    await assert.rejects(datos.guardarArchivo('rec-1', URL, { columnas: ['Dato'], filas, cortado: false }, AHORA), datos.TablaMuyGrande);
+    await assert.rejects(datos.guardarArchivo('rec-1', URL, tablaDe(['Dato'], filas), AHORA), datos.TablaMuyGrande);
     // Aunque el recurso o la URL no entren en la tabla: el tope se mide primero
-    await assert.rejects(datos.guardarArchivo('x'.repeat(65), URL, { columnas: ['Dato'], filas, cortado: false }, AHORA), datos.TablaMuyGrande);
+    await assert.rejects(datos.guardarArchivo('x'.repeat(65), URL, tablaDe(['Dato'], filas), AHORA), datos.TablaMuyGrande);
     assert.deepEqual(await query('SELECT * FROM datito_archivos'), []);
     // Justo en el tope, sí
     const justas = filasDeJson(datos.TOPE_DE_LA_TABLA - 4096);
     assert.ok(json(justas) <= datos.TOPE_DE_LA_TABLA);
-    assert.equal(await datos.guardarArchivo('rec-1', URL, { columnas: ['Dato'], filas: justas, cortado: false }, AHORA), true);
+    assert.equal(await datos.guardarArchivo('rec-1', URL, tablaDe(['Dato'], justas), AHORA), true);
+  });
+
+  it('las fuentes no repiten los nombres de las columnas: un libro de 7.000 hojas con los mismos 29 encabezados largos se guarda', async () => {
+    // Un XLSX así ocupa menos de 3 MB (los encabezados son textos compartidos); con los nombres en cada fuente, el JSON pasaría
+    // los 16 MB y el archivo no se podría usar
+    const columnas = ['hoja', ...Array.from({ length: 29 }, (_, i) => `${i} ${'x'.repeat(190)}`)];
+    const fuentes = Array.from({ length: 7000 }, (_, i) => ({ nombre: `Hoja ${i + 1}`, columnas: columnas.slice(1) }));
+    assert.ok(Buffer.byteLength(JSON.stringify(fuentes)) > datos.TOPE_DE_LA_TABLA);
+    const tabla = { columnas, filas: [], cortado: false, cortado_filas: false, cortado_columnas: false, fuentes };
+    assert.equal(await datos.guardarArchivo('rec-1', URL, tabla, AHORA), true);
+    assert.deepEqual(await datos.leerArchivoGuardado('rec-1', AHORA), tabla);
   });
 
   it('una fila guardada que pasa los 16 MB al descomprimirla se lee como si no estuviera (Ruling 60)', async () => {
     const filas = filasDeJson(datos.TOPE_DE_LA_TABLA + 1024);
     await query(
       "INSERT INTO datito_archivos (recurso_id, url, columnas, filas, bytes, leido_at) VALUES ('rec-grande', ?, '[\"Dato\"]', ?, 1, ?)",
-      [URL, gzipSync(Buffer.from(JSON.stringify({ filas, cortado: false }))), AHORA]
+      [URL, gzipSync(Buffer.from(guardado(filas))), AHORA]
     );
     assert.equal(await datos.leerArchivoGuardado('rec-grande', AHORA), null);
   });
@@ -788,5 +916,375 @@ describe('conCandado', () => {
     await assert.rejects(datos.conCandado(candado, 0, async () => { throw new Error('se cayó la lectura'); }),
       /se cayó la lectura/);
     assert.equal(await libre(candado), true);
+  });
+});
+
+// =====================================================
+// Las fichas (spec 2026-12-01-datito-fichas-y-cuentas, 2.3, 2.4 y 6): datito_fichas
+// =====================================================
+
+// Una forma y una ficha inventadas, con la forma de las de services/datitoFichas.js (esta capa no las valida: guarda lo que llega)
+const FORMA = Object.freeze({ hojas: [{ nombre: null, columnas: ['anio', 'barrio', 'pasajeros'] }] });
+const FICHA = Object.freeze({ version: 1, entran: [0], tablas: [{ hojas: [0], aclaracion: 'Las cifras son inventadas.' }] });
+const OTRA_FORMA = Object.freeze({ hojas: [{ nombre: 'Datos', columnas: ['anio', 'barrio', 'pasajeros', 'linea'] }] });
+const OTRA_FICHA = Object.freeze({ version: 1, entran: [0], tablas: [{ hojas: [0], aclaracion: 'Otra aclaración inventada.' }] });
+const COPIADA = 'Copiada de Pasajeros inventados 2025: revisala y marcala';
+// Lo que no entra (Ruling 6): una forma de 31 hojas, una de más de 60.000 bytes en JSON y una ficha de más de lo que entra en
+// un MEDIUMTEXT (16 MB)
+const FORMA_DE_31_HOJAS = Object.freeze({ hojas: Array.from({ length: 31 }, (_, i) => ({ nombre: `Hoja ${i + 1}`, columnas: ['a'] })) });
+const FORMA_LARGA = Object.freeze({ hojas: [{ nombre: null, columnas: ['x'.repeat(60001)] }] });
+const FICHA_ENORME = Object.freeze({ version: 1, entran: [0], tablas: [], relleno: 'x'.repeat(16 * 1024 * 1024) });
+
+describe('las fichas', () => {
+  let dataset;
+  beforeEach(async () => {
+    dataset = await crearDataset({ titulo: 'Pasajeros inventados' });
+  });
+
+  const RECURSO = 'rec-pasajeros-2026';
+  const crear = (cambios = {}, ahora = AHORA) => datos.crearFicha(
+    { recursoId: RECURSO, datasetId: dataset, ficha: FICHA, forma: FORMA, ...cambios }, ahora
+  );
+  // Lo que devuelve leerFicha de un borrador recién creado
+  const borrador = (cambios = {}) => ({
+    recurso_id: RECURSO, dataset_id: dataset, estado: 'sin_revisar', motivo: null, ficha: FICHA, forma: FORMA, propuesta_ia: false,
+    copiada_de: null, revisada_por: null, revisada_por_nombre: null, revisada_at: null, cambiada_por: null, cambiada_at: null,
+    ...cambios
+  });
+  const cambiadaPor = async (recursoId = RECURSO) => (await query('SELECT cambiada_por FROM datito_fichas WHERE recurso_id = ?',
+    [recursoId]))[0].cambiada_por;
+  const cantidad = async () => Number((await query('SELECT COUNT(*) AS n FROM datito_fichas'))[0].n);
+
+  it('crearFicha: un borrador sin revisar, con su hora; leerFicha lo devuelve entero, con los JSON leídos', async () => {
+    assert.equal(await crear(), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador());
+    const [fila] = await query(
+      "SELECT DATE_FORMAT(creada_at, '%Y-%m-%d %H:%i:%s') AS creada_at, cambiada_por, ficha, forma FROM datito_fichas"
+    );
+    assert.deepEqual({ ...fila }, {
+      creada_at: AHORA, cambiada_por: null, ficha: JSON.stringify(FICHA), forma: JSON.stringify(FORMA)
+    });
+  });
+
+  it('crearFicha dos veces: la segunda resuelve false y no pisa la primera', async () => {
+    assert.equal(await crear(), true);
+    assert.equal(await crear({ ficha: OTRA_FICHA, forma: OTRA_FORMA, estado: 'para_revisar', motivo: COPIADA, copiadaDe: 'rec-2025' },
+      '2026-11-30 13:00:00'), false);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador());
+    assert.equal(await cantidad(), 1);
+  });
+
+  it('crearFicha de un dataset que ya no está: false, sin escribir (INSERT IGNORE también saltea la clave foránea)', async () => {
+    const [{ maximo }] = await query('SELECT MAX(id) AS maximo FROM datasets');
+    assert.equal(await crear({ datasetId: Number(maximo) + 1000 }), false);
+    assert.equal(await cantidad(), 0);
+  });
+
+  it('crearFicha copiada de un hermano: «Para revisar», con su motivo y de dónde se copió', async () => {
+    assert.equal(await crear({ estado: 'para_revisar', motivo: COPIADA, copiadaDe: 'rec-pasajeros-2025' }), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'para_revisar', motivo: COPIADA, copiada_de: 'rec-pasajeros-2025'
+    }));
+  });
+
+  it('crearFicha: lo que la API no deja pasar es TypeError, sin escribir (tampoco una ficha que nace revisada)', async () => {
+    const malos = [
+      { recursoId: '' }, { recursoId: 'x'.repeat(65) }, { recursoId: 5 },
+      { datasetId: 0 }, { datasetId: String(dataset) }, { datasetId: null },
+      { ficha: null }, { ficha: [] }, { ficha: 'ficha' },
+      { forma: null }, { forma: {} }, { forma: { hojas: 'x' } },
+      // Revisada solo con quién y cuándo: la marca guardarFicha
+      { estado: 'revisada' }, { estado: 'otro' }, { estado: null },
+      // «Para revisar» siempre con su motivo; «Sin revisar», sin
+      { estado: 'para_revisar' }, { estado: 'para_revisar', motivo: '' }, { estado: 'sin_revisar', motivo: COPIADA },
+      { estado: 'para_revisar', motivo: 'x'.repeat(301) }, { estado: 'para_revisar', motivo: 5 },
+      { copiadaDe: '' }, { copiadaDe: 'x'.repeat(65) }, { copiadaDe: 7 }
+    ];
+    for (const cambios of malos) await assert.rejects(crear(cambios), TypeError, JSON.stringify(cambios));
+    await assert.rejects(crear({}, '30/11/2026'), TypeError);
+    assert.equal(await cantidad(), 0);
+  });
+
+  it('crearFicha: una forma que no entra (Ruling 6) o una ficha de más de 16 MB no se guardan: false, sin escribir', async () => {
+    assert.equal(await crear({ forma: FORMA_DE_31_HOJAS }), false);
+    assert.equal(await crear({ forma: FORMA_LARGA }), false);
+    // Una hoja mal armada tampoco es una forma que entre
+    assert.equal(await crear({ forma: { hojas: [null] } }), false);
+    assert.equal(await crear({ ficha: FICHA_ENORME }), false);
+    assert.equal(await cantidad(), 0);
+  });
+
+  it('guardarFicha marcando revisada: quién y cuándo, sin el motivo; la ficha y la forma nuevas', async () => {
+    const una = await crearUsuario('Una Inventada');
+    await crear({ estado: 'para_revisar', motivo: COPIADA, copiadaDe: 'rec-pasajeros-2025' });
+    assert.equal(await datos.guardarFicha(
+      { recursoId: RECURSO, ficha: OTRA_FICHA, forma: OTRA_FORMA, revisada: true, usuarioId: una }, '2026-11-30 13:00:00'
+    ), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'revisada', ficha: OTRA_FICHA, forma: OTRA_FORMA, copiada_de: 'rec-pasajeros-2025', revisada_por: una,
+      revisada_por_nombre: 'Una Inventada', revisada_at: '2026-11-30 13:00:00', cambiada_por: una, cambiada_at: '2026-11-30 13:00:00'
+    }));
+    assert.equal(await cambiadaPor(), una);
+  });
+
+  it('guardarFicha sin marcar: queda sin revisar, también si estaba revisada; quién y cuándo la revisó no cambian', async () => {
+    const una = await crearUsuario('Una Inventada');
+    const otra = await crearUsuario('Otra Ficticia');
+    await crear();
+    await datos.guardarFicha({ recursoId: RECURSO, ficha: FICHA, forma: FORMA, revisada: true, usuarioId: una }, '2026-11-30 13:00:00');
+    assert.equal(await datos.guardarFicha(
+      { recursoId: RECURSO, ficha: OTRA_FICHA, forma: OTRA_FORMA, revisada: false, usuarioId: otra }, '2026-11-30 14:00:00'
+    ), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      ficha: OTRA_FICHA, forma: OTRA_FORMA, revisada_por: una, revisada_por_nombre: 'Una Inventada', revisada_at: '2026-11-30 13:00:00',
+      cambiada_por: otra, cambiada_at: '2026-11-30 14:00:00'
+    }));
+    assert.equal(await cambiadaPor(), otra);
+
+    // Solo el true literal la marca revisada; y guardar sin marcar también borra el motivo de una para revisar
+    await datos.marcarParaRevisar(RECURSO, 'Cambió: columna nueva linea', '2026-11-30 15:00:00', OTRA_FORMA);
+    for (const revisada of ['true', 1, undefined, null]) {
+      await datos.guardarFicha({ recursoId: RECURSO, ficha: FICHA, forma: FORMA, revisada, usuarioId: otra }, '2026-11-30 16:00:00');
+      const leida = await datos.leerFicha(RECURSO);
+      assert.deepEqual([leida.estado, leida.motivo, leida.revisada_at], ['sin_revisar', null, '2026-11-30 13:00:00'], String(revisada));
+    }
+  });
+
+  it('guardarFicha de un archivo sin ficha resuelve false y no la crea', async () => {
+    const una = await crearUsuario();
+    assert.equal(await datos.guardarFicha({ recursoId: RECURSO, ficha: FICHA, forma: FORMA, revisada: true, usuarioId: una }, AHORA),
+      false);
+    assert.equal(await cantidad(), 0);
+  });
+
+  it('guardarFicha: una forma que no entra, una ficha de más de 16 MB o un argumento mal: TypeError, sin escribir', async () => {
+    const una = await crearUsuario();
+    await crear();
+    const guardar = (cambios, ahora = AHORA) => datos.guardarFicha(
+      { recursoId: RECURSO, ficha: OTRA_FICHA, forma: OTRA_FORMA, revisada: true, usuarioId: una, ...cambios }, ahora
+    );
+    const malos = [
+      { forma: FORMA_DE_31_HOJAS }, { forma: FORMA_LARGA }, { forma: null }, { forma: { hojas: [null] } }, { ficha: FICHA_ENORME },
+      { ficha: null }, { ficha: [] }, { usuarioId: null }, { usuarioId: 0 }, { usuarioId: String(una) },
+      { recursoId: '' }, { recursoId: 'x'.repeat(65) }
+    ];
+    for (const cambios of malos) await assert.rejects(guardar(cambios), TypeError, JSON.stringify(cambios).slice(0, 80));
+    await assert.rejects(guardar({}, '2026-11-30'), TypeError);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador());
+  });
+
+  it('marcarParaRevisar: una sin revisar o revisada pasa a «Para revisar» con su motivo; una que ya estaba no cambia', async () => {
+    const una = await crearUsuario('Una Inventada');
+    await crear();
+    assert.equal(await datos.marcarParaRevisar(RECURSO, 'Cambió: columna nueva linea', '2026-11-30 13:00:00', FORMA), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'para_revisar', motivo: 'Cambió: columna nueva linea', cambiada_at: '2026-11-30 13:00:00'
+    }));
+    // La que ya estaba para revisar conserva su primer motivo
+    assert.equal(await datos.marcarParaRevisar(RECURSO, 'Muchas filas de pasajeros no se leen como número', '2026-11-30 14:00:00',
+      FORMA), false);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'para_revisar', motivo: 'Cambió: columna nueva linea', cambiada_at: '2026-11-30 13:00:00'
+    }));
+
+    // Una revisada deja de sumar; quién y cuándo la revisó quedan, y quién la cambió por última vez también (Ruling 20, M1): así una
+    // propuesta de la IA que llega tarde sigue sin pisar lo que guardó una persona
+    await datos.guardarFicha({ recursoId: RECURSO, ficha: FICHA, forma: FORMA, revisada: true, usuarioId: una }, '2026-11-30 15:00:00');
+    assert.equal(await cambiadaPor(), una);
+    const motivo = '😀'.repeat(300);
+    assert.equal(await datos.marcarParaRevisar(RECURSO, motivo, '2026-11-30 16:00:00', FORMA), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'para_revisar', motivo, revisada_por: una, revisada_por_nombre: 'Una Inventada', revisada_at: '2026-11-30 15:00:00',
+      cambiada_por: una, cambiada_at: '2026-11-30 16:00:00'
+    }));
+    assert.equal(await cambiadaPor(), una);
+
+    assert.equal(await datos.marcarParaRevisar('rec-sin-ficha', 'Cambió: hoja nueva Notas', AHORA, FORMA), false);
+    assert.equal(await cantidad(), 1);
+  });
+
+  it('marcarParaRevisar: un motivo o una forma que no sirven (ni una forma ni null), TypeError sin escribir', async () => {
+    await crear();
+    for (const motivo of ['', 'x'.repeat(301), null, undefined, 5]) {
+      await assert.rejects(datos.marcarParaRevisar(RECURSO, motivo, AHORA, FORMA), TypeError, String(motivo));
+    }
+    await assert.rejects(datos.marcarParaRevisar(RECURSO, 'Cambió: hoja nueva Notas', '30/11/2026', FORMA), TypeError);
+    await assert.rejects(datos.marcarParaRevisar('', 'Cambió: hoja nueva Notas', AHORA, FORMA), TypeError);
+    for (const forma of [undefined, 'forma', {}, [], { hojas: 'x' }]) {
+      await assert.rejects(datos.marcarParaRevisar(RECURSO, 'Cambió: hoja nueva Notas', AHORA, forma), TypeError, JSON.stringify(forma));
+    }
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador());
+  });
+
+  it('marcarParaRevisar con la forma que se leyó: si la guardada ya es otra (la guardó una persona), no la toca (Ruling 31, 6)', async () => {
+    const una = await crearUsuario('Una Inventada');
+    await crear();
+    // Mientras una pregunta comparaba con FORMA, alguien la marcó revisada con la forma nueva
+    await datos.guardarFicha(
+      { recursoId: RECURSO, ficha: OTRA_FICHA, forma: OTRA_FORMA, revisada: true, usuarioId: una }, '2026-11-30 13:00:00'
+    );
+    const revisada = await datos.leerFicha(RECURSO);
+    assert.equal(await datos.marcarParaRevisar(RECURSO, 'Cambió: ya no está linea', '2026-11-30 13:00:05', FORMA), false);
+    assert.deepEqual(await datos.leerFicha(RECURSO), revisada);
+    // La misma forma, con otras mayúsculas o tildes en una columna, es otra forma (se compara byte por byte)
+    const conMayusculas = { hojas: [{ nombre: 'Datos', columnas: ['anio', 'barrio', 'pasajeros', 'Línea'] }] };
+    await datos.guardarFicha(
+      { recursoId: RECURSO, ficha: OTRA_FICHA, forma: conMayusculas, revisada: true, usuarioId: una }, '2026-11-30 14:00:00'
+    );
+    assert.equal(await datos.marcarParaRevisar(RECURSO, 'Cambió: columna nueva linea', '2026-11-30 14:00:05', OTRA_FORMA), false);
+    assert.equal((await datos.leerFicha(RECURSO)).estado, 'revisada');
+    // Con la forma guardada, sí; y con null (la guardada no se pudo leer) no se compara
+    assert.equal(await datos.marcarParaRevisar(RECURSO, 'Cambió: columna nueva Línea', '2026-11-30 15:00:00', conMayusculas), true);
+    await crear({ recursoId: 'rec-otro' });
+    assert.equal(await datos.marcarParaRevisar('rec-otro', 'Cambió: hoja nueva Notas', '2026-11-30 15:00:00', null), true);
+  });
+
+  it('guardarPropuesta: la ficha con lo que propuso la IA, sin tocar el estado ni quién la cambió', async () => {
+    await crear({ estado: 'para_revisar', motivo: COPIADA });
+    assert.equal(await datos.guardarPropuesta(RECURSO, OTRA_FICHA), true);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'para_revisar', motivo: COPIADA, ficha: OTRA_FICHA, propuesta_ia: true
+    }));
+    assert.equal(await datos.guardarPropuesta('rec-sin-ficha', OTRA_FICHA), false);
+    for (const [recursoId, ficha] of [[RECURSO, null], [RECURSO, []], [RECURSO, FICHA_ENORME], ['', OTRA_FICHA], [5, OTRA_FICHA]]) {
+      await assert.rejects(datos.guardarPropuesta(recursoId, ficha), TypeError);
+    }
+    assert.equal((await datos.leerFicha(RECURSO)).ficha.tablas[0].aclaracion, 'Otra aclaración inventada.');
+    assert.equal(await cantidad(), 1);
+  });
+
+  it('guardarPropuesta: una sola vez, y nunca sobre una revisada (la marcaron mientras se esperaba al modelo)', async () => {
+    const una = await crearUsuario();
+    await crear();
+    assert.equal(await datos.guardarPropuesta(RECURSO, OTRA_FICHA), true);
+    // Una segunda propuesta (dos pestañas que abrieron la ficha a la vez) no pisa la primera
+    assert.equal(await datos.guardarPropuesta(RECURSO, FICHA), false);
+    assert.deepEqual((await datos.leerFicha(RECURSO)).ficha, OTRA_FICHA);
+
+    await crear({ recursoId: 'rec-revisada' });
+    await datos.guardarFicha({ recursoId: 'rec-revisada', ficha: FICHA, forma: FORMA, revisada: true, usuarioId: una }, AHORA);
+    assert.equal(await datos.guardarPropuesta('rec-revisada', OTRA_FICHA), false);
+    const revisada = await datos.leerFicha('rec-revisada');
+    assert.deepEqual([revisada.estado, revisada.propuesta_ia, revisada.ficha], ['revisada', false, FICHA]);
+  });
+
+  it('guardarPropuesta: nunca después de un «Guardar» de una persona, tampoco si después pasó a «Para revisar» (Ruling 20, M1)', async () => {
+    const una = await crearUsuario();
+    await crear();
+    await datos.guardarFicha({ recursoId: RECURSO, ficha: FICHA, forma: FORMA, revisada: false, usuarioId: una }, AHORA);
+    assert.equal(await datos.guardarPropuesta(RECURSO, OTRA_FICHA), false);
+    await datos.marcarParaRevisar(RECURSO, 'Cambió: columna nueva linea', '2026-11-30 13:00:00', FORMA);
+    assert.equal(await datos.guardarPropuesta(RECURSO, OTRA_FICHA), false);
+    const leida = await datos.leerFicha(RECURSO);
+    assert.deepEqual([leida.estado, leida.propuesta_ia, leida.ficha, leida.cambiada_por], ['para_revisar', false, FICHA, una]);
+  });
+
+  it('guardarPropuesta: nunca sobre una ficha copiada de un hermano (Ruling 20, M2)', async () => {
+    await crear({ estado: 'para_revisar', motivo: COPIADA, copiadaDe: 'rec-pasajeros-2025' });
+    assert.equal(await datos.guardarPropuesta(RECURSO, OTRA_FICHA), false);
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({
+      estado: 'para_revisar', motivo: COPIADA, copiada_de: 'rec-pasajeros-2025'
+    }));
+  });
+
+  it('leerFicha: un archivo sin ficha o un id que no sirve, null', async () => {
+    await crear();
+    for (const recursoId of ['rec-sin-ficha', '', 'x'.repeat(65), null, undefined, 5]) {
+      assert.equal(await datos.leerFicha(recursoId), null, String(recursoId));
+    }
+  });
+
+  it('leerFicha: un JSON roto, o que no es un objeto, es null; lo demás se lee igual', async () => {
+    await crear();
+    await query("UPDATE datito_fichas SET ficha = '{roto', forma = '[1, 2]'");
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({ ficha: null, forma: null }));
+    await query("UPDATE datito_fichas SET ficha = '5', forma = 'null'");
+    assert.deepEqual(await datos.leerFicha(RECURSO), borrador({ ficha: null, forma: null }));
+  });
+
+  it('leerFicha: un estado que la base guardó vacío (sin modo estricto) es sin revisar: no suma', async () => {
+    await crear();
+    const conexion = await db().getConnection();
+    try {
+      await conexion.query("SET SESSION sql_mode = ''");
+      await conexion.query("UPDATE datito_fichas SET estado = 'aprobada'");
+    } finally {
+      conexion.destroy();
+    }
+    assert.deepEqual(await query('SELECT estado FROM datito_fichas'), [{ estado: '' }]);
+    assert.equal((await datos.leerFicha(RECURSO)).estado, 'sin_revisar');
+    assert.equal((await datos.fichasDelDataset(dataset))[0].estado, 'sin_revisar');
+    assert.equal((await datos.estadosDeLasFichas()).get(RECURSO).estado, 'sin_revisar');
+  });
+
+  it('leerFicha: si se borra la persona que la revisó, queda sin quién (la FK pasa a NULL) y con cuándo', async () => {
+    const una = await crearUsuario('Una Inventada');
+    await crear();
+    await datos.guardarFicha({ recursoId: RECURSO, ficha: FICHA, forma: FORMA, revisada: true, usuarioId: una }, AHORA);
+    await query('DELETE FROM usuarios WHERE id = ?', [una]);
+    const leida = await datos.leerFicha(RECURSO);
+    assert.deepEqual([leida.estado, leida.revisada_por, leida.revisada_por_nombre, leida.revisada_at], ['revisada', null, null, AHORA]);
+  });
+
+  it('fichasDelDataset: las de ese dataset, por recurso, con los JSON leídos (uno roto, null)', async () => {
+    const otro = await crearDataset({ titulo: 'Paradas inventadas' });
+    await crear({ recursoId: 'rec-b' });
+    await crear({ recursoId: 'rec-a', ficha: OTRA_FICHA, forma: OTRA_FORMA, estado: 'para_revisar', motivo: COPIADA });
+    await crear({ recursoId: 'rec-de-otro', datasetId: otro });
+    await query("UPDATE datito_fichas SET forma = '{roto' WHERE recurso_id = 'rec-b'");
+    assert.deepEqual(await datos.fichasDelDataset(dataset), [
+      { recurso_id: 'rec-a', estado: 'para_revisar', ficha: OTRA_FICHA, forma: OTRA_FORMA },
+      { recurso_id: 'rec-b', estado: 'sin_revisar', ficha: FICHA, forma: null }
+    ]);
+    assert.deepEqual(await datos.fichasDelDataset(otro), [{ recurso_id: 'rec-de-otro', estado: 'sin_revisar', ficha: FICHA, forma: FORMA }]);
+    for (const malo of [0, -1, 1.5, '1', null, undefined]) assert.deepEqual(await datos.fichasDelDataset(malo), [], String(malo));
+  });
+
+  it('estadosDeLasFichas: de cada archivo con ficha, el estado, el motivo y cuándo se revisó', async () => {
+    const una = await crearUsuario();
+    assert.deepEqual(await datos.estadosDeLasFichas(), new Map());
+    await crear({ recursoId: 'rec-a' });
+    await crear({ recursoId: 'rec-b', estado: 'para_revisar', motivo: COPIADA });
+    await crear({ recursoId: 'rec-c' });
+    await datos.guardarFicha({ recursoId: 'rec-c', ficha: FICHA, forma: FORMA, revisada: true, usuarioId: una }, '2026-11-28 09:30:00');
+    assert.deepEqual(await datos.estadosDeLasFichas(), new Map([
+      ['rec-a', { estado: 'sin_revisar', motivo: null, revisada_at: null }],
+      ['rec-b', { estado: 'para_revisar', motivo: COPIADA, revisada_at: null }],
+      ['rec-c', { estado: 'revisada', motivo: null, revisada_at: '2026-11-28 09:30:00' }]
+    ]));
+  });
+});
+
+describe('las pedidas por archivo (spec 2026-12-01, 4.1)', () => {
+  const fallida = (creada, motivo, recursoId) => query(
+    "INSERT INTO datito_fallidas (creada_at, pregunta, motivo, recurso_id) VALUES (?, '¿Cuántos pasajeros hubo?', ?, ?)",
+    [creada, motivo, recursoId]
+  ).then((r) => r.insertId);
+
+  it('las cuentas que fallaron de cada archivo en los 90 días de «Lo que falló», medidos en la base', async () => {
+    await fallida('2026-11-30 11:00:00', 'cuenta', 'rec-a');
+    // El día de hace 90 días entra entero; el de hace 91 y lo de mañana, no
+    await fallida('2026-09-01 00:00:00', 'cuenta', 'rec-a');
+    await fallida('2026-08-31 23:59:59', 'cuenta', 'rec-a');
+    await fallida('2026-12-01 00:00:00', 'cuenta', 'rec-a');
+    await fallida('2026-11-15 10:00:00', 'cuenta', 'rec-b');
+    await fallida('2026-11-16 10:00:00', 'cuenta', 'rec-b');
+    // Otro motivo o una cuenta sin archivo (de antes de las fichas) no cuentan
+    await fallida('2026-11-15 10:00:00', 'no_sirvio', 'rec-b');
+    await fallida('2026-11-15 10:00:00', 'cuenta', null);
+    const pedidas = await datos.pedidasPorArchivo(AHORA);
+    assert.ok(pedidas instanceof Map);
+    assert.deepEqual(pedidas, new Map([['rec-a', 2], ['rec-b', 2]]));
+  });
+
+  it('una que se borra de «Lo que falló» deja de contar; sin ninguna, nada; un ahora mal, TypeError', async () => {
+    const id = await fallida('2026-11-30 11:00:00', 'cuenta', 'rec-a');
+    await fallida('2026-11-29 11:00:00', 'cuenta', 'rec-a');
+    assert.deepEqual(await datos.pedidasPorArchivo(AHORA), new Map([['rec-a', 2]]));
+    await datos.borrarFallida(id);
+    assert.deepEqual(await datos.pedidasPorArchivo(AHORA), new Map([['rec-a', 1]]));
+    await query('DELETE FROM datito_fallidas');
+    assert.deepEqual(await datos.pedidasPorArchivo(AHORA), new Map());
+    await assert.rejects(datos.pedidasPorArchivo('2026-11-30'), TypeError);
   });
 });

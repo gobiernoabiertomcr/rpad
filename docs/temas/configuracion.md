@@ -12,20 +12,20 @@ Historia y motivos, en las specs:
 
 areasReglas (la validación de un área y sus mensajes, los datos de contacto que solo ve administración y por qué no se puede borrar, puro);
 licenciasOficialesService (el alta, la edición y la anulación de una licencia de Configuración → Licencias con sus reglas, dentro de una transacción ajena: las comparten Configuración y Mi espacio);
-configuracion.html # Configuración: pestañas Usuarios, Licencias, Áreas, Feriados y Datito (usuarios.js, areas.js, feriados.js y datito-config.js); reemplaza a usuarios.html y areas.html
+configuracion.html # Configuración: pestañas Usuarios, Licencias, Áreas, Feriados, Datito y Fichas de Datito (usuarios.js, areas.js, feriados.js, datito-config.js y datito-fichas.js); reemplaza a usuarios.html y areas.html
 usuariosController (el panel de usuarios), licenciasController (las licencias de Configuración), areasController (las áreas) y authController (login y contraseña).
 usuariosReglas (roles y la cadena de «Depende de», puro), usuariosAuditoriaService (el historial de cambios sobre usuarios), accesoService (los links de un solo uso), licenciasReglas (puro) y licenciasService (lecturas).
 
 ## Configuración: Usuarios, Licencias, Áreas y Feriados (spec 2026-10-24-configuracion)
 
 - Qué es:
-  Administración → Configuración (`configuracion.html` + `usuarios.js` + `areas.js` + `feriados.js`), con cinco pestañas:
-  Usuarios (la inicial), Licencias, Áreas, Feriados y Datito (`#pagina-pestanas`, `data-vista`; la de Feriados, ver `docs/temas/feriados.md`, y la de Datito, `docs/temas/datito.md`: el estado, los límites, el gasto y lo que falló, con `datito-config.js`).
+  Administración → Configuración (`configuracion.html` + `usuarios.js` + `areas.js` + `feriados.js`), con seis pestañas:
+  Usuarios (la inicial), Licencias, Áreas, Feriados, Datito y Fichas de Datito (`#pagina-pestanas`, `data-vista`; la de Feriados, ver `docs/temas/feriados.md`; la de Datito, `docs/temas/datito.md`: el estado, los límites, el gasto y lo que falló, con `datito-config.js`; y la de Fichas de Datito, `docs/temas/datito-cuentas.md`: la revisión de la ficha de cada archivo, con `datito-fichas.js`).
   Solo administración (`Auth.isAdmin()`); sin sesión, al login, y el lector y el colaborador, a la portada.
-  La pestaña viaja en la dirección (`#usuarios`, `#licencias`, `#areas`, `#feriados`, `#datito`):
+  La pestaña viaja en la dirección (`#usuarios`, `#licencias`, `#areas`, `#feriados`, `#datito`, `#fichas`):
   `usuarios.js` la lee al abrir (`vistaDeLaDireccion`; un fragmento desconocido abre Usuarios) y la escribe al cambiar con `history.replaceState` (no suma pasos al botón Atrás; sin `hashchange`; en el `vm` de los tests no hay `history`).
-  `VISTAS` y `mostrarVista` conocen las cinco vistas y los tres botones del encabezado ("Nuevo usuario" en Usuarios, "Nueva área" en Áreas, "Nuevo feriado" en Feriados;
-  Licencias no tiene, "Nueva licencia" está en su tarjeta), y al mostrar Áreas, Feriados o Datito llaman a `cargarAreas` de `areas.js`, a `cargarFeriados` de `feriados.js` o a `cargarDatito` de `datito-config.js` (Datito no tiene botón en el encabezado).
+  `VISTAS` y `mostrarVista` conocen las seis vistas y los tres botones del encabezado ("Nuevo usuario" en Usuarios, "Nueva área" en Áreas, "Nuevo feriado" en Feriados;
+  Licencias no tiene, "Nueva licencia" está en su tarjeta), y al mostrar Áreas, Feriados, Datito o Fichas de Datito llaman a `cargarAreas` de `areas.js`, a `cargarFeriados` de `feriados.js`, a `cargarDatito` de `datito-config.js` o a `cargarFichas` de `datito-fichas.js` (Datito y Fichas de Datito no tienen botón en el encabezado).
   La pestaña Áreas se ve distinta de Usuarios y Licencias (decisión del usuario); la ayuda del editor dice "en Usuarios".
   El alta, la edición y la anulación con sus reglas (`cargarLicencia`, `cambiarLicencia`, `anularLicenciaDe`, `rechazoDeLaBase`, `bloquearUsuarios`, `firmanteTitular`, `autorizables`, `conSusLicencias`, `COLUMNAS_LICENCIA`) están en `services/licenciasOficialesService.js`, que la pestaña Licencias comparte con Mi espacio: reciben la conexión de una transacción abierta y al actor (nunca `req`), no la abren ni la cierran y, si algo no se puede, devuelven `{ rechazo:
   { status, error, campo, motivo } }` sin escribir (`licenciasController.js` responde el status, el mensaje y el campo del rechazo; el `motivo` es para Mi espacio).

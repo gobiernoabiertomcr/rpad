@@ -4,16 +4,22 @@
  *
  * - El pedido de POST /api/datito/preguntar (2.2) y el cambio de PUT /api/datito/config (7): `{ ok: true, … }` o el primer
  *   error, `{ ok: false, campo, mensaje }`, con un mensaje fijo que no repite lo que llegó. No tiran con ninguna entrada.
- * - Cuándo está disponible (2.1), tapar los datos personales (5), las ventanas de los cupos y la hora de vuelta (4), los
- *   hashes y la marca firmada de «¿Te sirvió?» (6), el gasto estimado (4) y los textos fijos del servidor (1 y 2.4).
+ * - Cuándo está disponible (2.1) y cuándo lo están las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, 3.1), tapar los
+ *   datos personales (5), las ventanas de los cupos y la hora de vuelta (4), los hashes y la marca firmada de «¿Te sirvió?»
+ *   (6), el gasto estimado (4) y los textos fijos del servidor (1 y 2.4).
  * - El buscador y los candidatos (2.3, paso 4), el archivo legible (3), la búsqueda en las filas (2.3, paso 6) y los esquemas
  *   y la validación de las dos salidas del modelo (2.3, pasos 5 y 7). Las fechas de carga son texto 'AAAA-MM-DD'.
+ * - De la entrega 2 (spec 2026-12-01-datito-fichas-y-cuentas, 3.5): el esquema y la validación de la propuesta de `proponer`,
+ *   con los largos de la ficha (TOPES_DE_LA_FICHA). El plan de `plantear` se valida en datitoCuentas.js.
  *
  * Los textos de TEXTOS están copiados tal cual de la spec: si cambian, cambian acá y en sus tests.
  */
 import crypto from 'node:crypto';
 
 export const ESTADOS = Object.freeze(['apagado', 'piloto', 'publico']);
+// El interruptor propio de las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, 3.1), en el orden del enum de la base. Nace
+// apagado
+export const ESTADOS_DE_CUENTAS = Object.freeze(['apagadas', 'piloto', 'publicas']);
 export const LIMITES_POR_DEFECTO = Object.freeze({ persona_hora: 10, conexion_hora: 60, sitio_dia: 500 });
 // Los rangos de cada límite, en el orden en que se validan (Configuración → Datito los copia, atados por un test de paridad)
 export const RANGOS = Object.freeze({
@@ -39,6 +45,7 @@ const conMiles = (numero) => String(numero).replace(/\B(?=(\d{3})+(?!\d))/g, '.'
 
 export const MENSAJES_DE_LA_CONFIG = Object.freeze({
   estado: 'El estado tiene que ser Apagado, Piloto o Público.',
+  cuentas: 'Las cuentas tienen que ser Apagadas, Piloto o Públicas.',
   limites: 'Los límites no tienen un formato válido.',
   ...Object.fromEntries(Object.entries(RANGOS).map(([clave, [desde, hasta]]) =>
     [clave, `El límite tiene que ser un número entero entre ${conMiles(desde)} y ${conMiles(hasta)}.`]))
@@ -104,11 +111,12 @@ export const validarPedido = (cuerpo) => {
 };
 
 /**
- * El cuerpo de PUT /api/datito/config (spec 7): `{ estado?, limites?: { persona_hora?, conexion_hora?, sitio_dia? } }`, con
- * la misma forma que devuelve el GET. Una clave que no llega no se cambia (tampoco cada límite por separado); una que llega
- * con null u otro tipo es un error. Devuelve `{ ok: true, cambios }` con solo lo que llegó: `cambios.estado`, de ESTADOS, y
+ * El cuerpo de PUT /api/datito/config (spec 7): `{ estado?, cuentas?, limites?: { persona_hora?, conexion_hora?, sitio_dia? } }`,
+ * con la misma forma que devuelve el GET. Una clave que no llega no se cambia (tampoco cada límite por separado); una que llega
+ * con null u otro tipo es un error. Devuelve `{ ok: true, cambios }` con solo lo que llegó: `cambios.estado`, de ESTADOS;
+ * `cambios.cuentas`, de ESTADOS_DE_CUENTAS (spec 2026-12-01, 4.2: la pestaña de la entrega 1 no las manda y no las toca); y
  * `cambios.limites`, enteros en RANGOS (sin la clave si no llegó ninguno). Lo que no es un objeto, o las claves de más, no
- * cambian nada. El campo de un límite mal es su clave ('persona_hora').
+ * cambian nada. Valida en ese orden; el campo de un límite mal es su clave ('persona_hora').
  */
 export const validarCambioDeConfig = (cuerpo) => {
   const cambios = {};
@@ -116,6 +124,11 @@ export const validarCambioDeConfig = (cuerpo) => {
     const estado = leer(cuerpo, 'estado');
     if (!ESTADOS.includes(estado)) return rechazo('estado', MENSAJES_DE_LA_CONFIG.estado);
     cambios.estado = estado;
+  }
+  if (leer(cuerpo, 'cuentas') !== undefined) {
+    const cuentas = leer(cuerpo, 'cuentas');
+    if (!ESTADOS_DE_CUENTAS.includes(cuentas)) return rechazo('cuentas', MENSAJES_DE_LA_CONFIG.cuentas);
+    cambios.cuentas = cuentas;
   }
   if (leer(cuerpo, 'limites') !== undefined) {
     const limitesRecibidos = leer(cuerpo, 'limites');
@@ -140,6 +153,17 @@ export const disponible = ({ estado, hayClave, esAdmin } = {}) => {
   if (hayClave !== true) return false;
   if (estado === 'publico') return true;
   return estado === 'piloto' && esAdmin === true;
+};
+
+/**
+ * Si las cuentas están disponibles para quien mira (spec 2026-12-01-datito-fichas-y-cuentas, 3.1): solo si Datito lo está
+ * (`disponible`) y, además, las cuentas están en `publicas`, o en `piloto` con una sesión de administración. Con Datito en
+ * piloto y las cuentas en públicas valen como piloto: Datito ya es solo para administración. Unas cuentas desconocidas son
+ * apagadas; solo el true literal cuenta.
+ */
+export const cuentasDisponibles = ({ estado, cuentas, hayClave, esAdmin } = {}) => {
+  if (disponible({ estado, hayClave, esAdmin }) !== true) return false;
+  return cuentas === 'publicas' || (cuentas === 'piloto' && esAdmin === true);
 };
 
 // Datos personales (spec 5)
@@ -332,6 +356,8 @@ export const gastoEstimado = (uso) => (tokens(uso, 'tokens_entrada') * PRECIOS_P
 
 // 'a las 16:00', pero 'a la 01:00'
 const aLaHora = (hora) => `${String(hora).startsWith('01:') ? 'a la' : 'a las'} ${hora}`;
+// 'A', 'A o B', 'A, B o C'
+const listaConO = (lista) => (lista.length < 2 ? lista.join('') : `${lista.slice(0, -1).join(', ')} o ${lista.at(-1)}`);
 
 // Cada texto, tal cual la spec. Los que llevan datos son funciones: el singular de una pregunta y de la una lo arma el servidor
 export const TEXTOS = Object.freeze({
@@ -358,12 +384,23 @@ export const TEXTOS = Object.freeze({
     + `de esta hora. Datito vuelve ${aLaHora(hora)}. Mientras tanto, el buscador de Datasets sigue andando.`,
   cupo_conexion: ({ hora }) => `Desde esta conexión ya se hicieron muchas preguntas en esta hora. Probá ${aLaHora(hora)}.`,
   cupo_sitio: 'Datito ya respondió muchas preguntas hoy. Volvé mañana.',
-  quedan: ({ n }) => (Number(n) === 1 ? 'Te queda 1 pregunta en esta hora.' : `Te quedan ${n} preguntas en esta hora.`)
+  quedan: ({ n }) => (Number(n) === 1 ? 'Te queda 1 pregunta en esta hora.' : `Te quedan ${n} preguntas en esta hora.`),
+  // Las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, sección 1): sin ficha revisada, ninguna fila que cumpla, un archivo
+  // cortado por filas y una columna que «se filtra siempre» sin un valor en la pregunta (los valores los da la cuenta)
+  sin_ficha: 'Todavía no puedo hacer cuentas con este archivo: falta revisarlo. Te muestro el dataset y su archivo.',
+  ninguna_fila: 'No encontré filas que cumplan eso en este archivo.',
+  archivo_grande: 'Este archivo es más grande de lo que puedo sumar entero. Te muestro el dataset y su archivo.',
+  falta_filtro: ({ columna, valores }) => {
+    const lista = (Array.isArray(valores) ? valores : []).map(String);
+    const nombrados = lista.length > 5 ? `${lista.slice(0, 5).join(', ')}, entre otros` : listaConO(lista);
+    return `Para esa cuenta necesito saber ${columna ?? ''}.${nombrados === '' ? '' : ` Puede ser: ${nombrados}.`}`;
+  }
 });
 
 /**
  * El texto fijo de una clave de TEXTOS, con sus datos: `archivo_no_legible` ({ nombre }), `cupo_persona` ({ limite, hora }),
- * `cupo_conexion` ({ hora }) y `quedan` ({ n }). Una clave que no existe tira: es un error del código, no de quien pregunta.
+ * `cupo_conexion` ({ hora }), `quedan` ({ n }) y `falta_filtro` ({ columna, valores }: nombra hasta 5 valores y, con más,
+ * «entre otros»). Una clave que no existe tira: es un error del código, no de quien pregunta.
  */
 export const textoDe = (clave, datos = {}) => {
   if (!Object.hasOwn(TEXTOS, clave)) throw new Error(`Datito no tiene el texto «${clave}»`);
@@ -572,8 +609,46 @@ export const esLegible = (recurso) => esObjeto(recurso)
   && FORMATOS_LEGIBLES.includes(String(recurso.formato ?? '').trim().toUpperCase());
 
 /**
+ * El nombre de un archivo del catálogo para mostrarlo (la pestaña de las fichas, «Lo que falló»): el del portal o, si no
+ * tiene (Ruling 44 de la entrega 1), su formato («CSV»); null si no tiene ninguno de los dos.
+ */
+export const nombreDelArchivo = (recurso) => {
+  if (!esObjeto(recurso)) return null;
+  const deTexto = (valor) => (typeof valor === 'string' ? valor.trim() : '');
+  return deTexto(recurso.nombre) || deTexto(recurso.formato) || null;
+};
+
+// Un año en el nombre de un archivo: 19xx o 20xx, sin otra cifra pegada (el «2025» de «120250» no es un año)
+const ANIOS_DEL_NOMBRE = /(?<!\d)(19|20)\d\d(?!\d)/g;
+
+/** El año más nuevo que dice el nombre de un archivo («Elecciones 1995 y 2023», 2023), o null si no dice ninguno. */
+export const anioDelNombre = (nombre) => {
+  if (typeof nombre !== 'string') return null;
+  let mayor = null;
+  for (const [anio] of nombre.matchAll(ANIOS_DEL_NOMBRE)) mayor = Math.max(mayor ?? 0, Number(anio));
+  return mayor;
+};
+
+// La fecha de carga para ordenar: sin fecha, la más vieja
+const fechaDeCarga = (recurso) => (typeof recurso.cargado === 'string' ? recurso.cargado : '');
+
+/**
+ * El orden de los archivos de un dataset, el más nuevo primero (spec 2026-12-01-datito-fichas-y-cuentas, sección 7), para
+ * `sort` (que es estable): por el día de carga en el portal (`cargado`, 'AAAA-MM-DD', comparado como texto; sin fecha, el más
+ * viejo); con el mismo día, por el año más nuevo que dice el nombre (sin año, el más viejo); con el mismo, 0: el orden del
+ * portal. La hora de carga no sirve: el portal sube el CSV gemelo segundos después del XLSX, y una tarde subió el listado 2021
+ * de Consulados después del de 2025.
+ */
+export const masNuevoPrimero = (a, b) => {
+  const cargaA = fechaDeCarga(a);
+  const cargaB = fechaDeCarga(b);
+  if (cargaA !== cargaB) return cargaA > cargaB ? -1 : 1;
+  return (anioDelNombre(b.nombre) ?? 0) - (anioDelNombre(a.nombre) ?? 0);
+};
+
+/**
  * El archivo que se lee de un dataset (spec 3): con `recursoId`, ese, si está entre los recursos y es legible; si no, el
- * legible de carga más nueva (`cargado`, 'AAAA-MM-DD', comparado como texto; sin fecha, el más viejo; a igual fecha, el
+ * legible más nuevo según masNuevoPrimero (el día de carga y, con el mismo día, el año del nombre; con el mismo, el
  * primero). Sin legibles, null: no se prueba con otro.
  */
 export const elegirArchivo = (recursos, recursoId = null) => {
@@ -582,17 +657,17 @@ export const elegirArchivo = (recursos, recursoId = null) => {
     const pedido = legibles.find((r) => r.id === recursoId);
     if (pedido) return pedido;
   }
-  const fecha = (r) => (typeof r.cargado === 'string' ? r.cargado : '');
-  return legibles.reduce((elegido, r) => (elegido === null || fecha(r) > fecha(elegido) ? r : elegido), null);
+  return legibles.reduce((elegido, r) => (elegido === null || masNuevoPrimero(r, elegido) < 0 ? r : elegido), null);
 };
 
 // Las filas (spec 2.3, paso 6)
 
 // Para comparar: sin tildes, en minúsculas y con los espacios juntados. Se hace con cada celda de hasta 20.000 filas por 30
-// columnas en cada pregunta: lo que ya está en ASCII y sin espacios de más se saltea la normalización, que es lo caro
+// columnas en cada pregunta: lo que ya está en ASCII y sin espacios de más se saltea la normalización, que es lo caro. Las
+// fichas (datitoFichas.js) lo usan para juntar los valores y comparar nombres
 const CON_TILDES = /[^\x00-\x7f]/;
 const ESPACIOS_DE_MAS = /\s\s|[^\S ]|^ | $/;
-const paraComparar = (texto) => {
+export const paraComparar = (texto) => {
   const minusculas = String(texto ?? '').toLowerCase();
   const sinMarcas = CON_TILDES.test(minusculas) ? minusculas.normalize('NFD').replace(MARCAS, '') : minusculas;
   return ESPACIOS_DE_MAS.test(sinMarcas) ? sinMarcas.replace(/\s+/g, ' ').trim() : sinMarcas;
@@ -681,6 +756,78 @@ export const ESQUEMA_REDACTAR = congelar({
   additionalProperties: false
 });
 
+// Los largos de los textos de una ficha, en caracteres (Array.from, como la pestaña), y las reglas de «Filas que no entran» por
+// tabla (spec 2026-12-01-datito-fichas-y-cuentas, 6.2). Viven acá y datitoFichas.js los vuelve a exportar: validarPropuesta
+// los usa, y este archivo no importa de datitoFichas.js, que importa de acá (sin un import circular)
+export const TOPES_DE_LA_FICHA = Object.freeze({ texto: 120, que_es: 200, aclaracion: 300, reglas: 10 });
+
+// El singular y el plural de «Cada fila es» o de «Qué se cuenta» (spec 2.1, puntos 2 y 3)
+const nombresDelEsquema = (description) => ({
+  type: 'object',
+  properties: {
+    una: {
+      type: 'string',
+      description: `En singular y con el artículo («una línea de colectivo»), de hasta ${TOPES_DE_LA_FICHA.texto} caracteres.`
+    },
+    varias: {
+      type: 'string',
+      description: `En plural y sin artículo («líneas de colectivo»), de hasta ${TOPES_DE_LA_FICHA.texto} caracteres.`
+    }
+  },
+  required: ['una', 'varias'],
+  additionalProperties: false,
+  description
+});
+
+// La propuesta de `proponer` (spec 2026-12-01-datito-fichas-y-cuentas, 3.5, por tablas: Ruling 1), en el orden de las tablas
+// de la ficha. Solo los nombres: los tipos, las reglas y las hojas los deduce el código
+export const ESQUEMA_PROPONER = congelar({
+  type: 'object',
+  properties: {
+    tablas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          cada_fila: nombresDelEsquema('Qué es cada fila de la tabla.'),
+          se_cuenta: nombresDelEsquema('Lo que se cuenta al contar las filas de la tabla.'),
+          columnas: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                nombre: { type: 'string', description: 'El nombre exacto de una columna de la tabla.' },
+                que_es: {
+                  anyOf: [{ type: 'string' }, { type: 'null' }],
+                  description: `Qué dato tiene la columna, en una sola línea de hasta ${TOPES_DE_LA_FICHA.que_es} caracteres, `
+                    + 'o null si no se puede saber.'
+                },
+                unidad: {
+                  anyOf: [{ type: 'string' }, { type: 'null' }],
+                  description: `La unidad de una columna de números («pesos», «pasajeros»), de hasta ${TOPES_DE_LA_FICHA.texto} `
+                    + 'caracteres, o null si no es una columna de números o los datos no la dejan clara.'
+                }
+              },
+              required: ['nombre', 'que_es', 'unidad'],
+              additionalProperties: false
+            },
+            description: 'Las columnas de la tabla, cada una una sola vez.'
+          }
+        },
+        required: ['cada_fila', 'se_cuenta', 'columnas'],
+        additionalProperties: false
+      },
+      description: 'Una por cada tabla de la ficha, en el mismo orden.'
+    }
+  },
+  required: ['tablas'],
+  additionalProperties: false
+});
+
+// Un objeto con exactamente esas claves, propias
+const conClaves = (valor, claves) => esObjeto(valor) && Object.keys(valor).length === claves.length
+  && claves.every((clave) => Object.hasOwn(valor, clave));
+
 // La salida como objeto: la ya leída, o el texto JSON leído acá. Con las claves exactas del esquema (cerrado), o null
 const salidaCon = (salida, claves) => {
   let valor = salida;
@@ -691,9 +838,7 @@ const salidaCon = (salida, claves) => {
       return null;
     }
   }
-  if (!esObjeto(valor)) return null;
-  const propias = Object.keys(valor);
-  return propias.length === claves.length && claves.every((clave) => Object.hasOwn(valor, clave)) ? valor : null;
+  return conClaves(valor, claves) ? valor : null;
 };
 
 // Los textos de buscar, recortados y sin los vacíos, o null si no es una lista de hasta 5 textos de hasta 60 caracteres
@@ -767,4 +912,74 @@ export const validarRedaccion = (salida, cantidadDeFilas) => {
   if (!Array.isArray(filas) || filas.length > TOPES_DE_LAS_SALIDAS.filas) return noSirve();
   if (!filas.every((i) => Number.isSafeInteger(i) && i >= 0 && i < cantidad)) return noSirve();
   return { ok: true, texto, filas: [...new Set(filas)] };
+};
+
+// La propuesta de `proponer` (spec 2026-12-01-datito-fichas-y-cuentas, 3.5)
+
+// Un texto de la propuesta en una línea (los espacios y los saltos juntados en uno) y sin los espacios de los extremos: vacío
+// es null. undefined si no es un texto (o null, donde puede serlo) o pasa de `tope` caracteres (Array.from)
+const textoDeLaPropuesta = (valor, tope, puedeSerNull) => {
+  if (valor === null && puedeSerNull) return null;
+  if (typeof valor !== 'string') return undefined;
+  const enUnaLinea = valor.replace(/\s+/g, ' ').trim();
+  if (Array.from(enUnaLinea).length > tope) return undefined;
+  return enUnaLinea === '' ? null : enUnaLinea;
+};
+
+// El singular y el plural, o undefined
+const nombresDeLaPropuesta = (valor) => {
+  if (!conClaves(valor, ESQUEMA_PROPONER.properties.tablas.items.properties.cada_fila.required)) return undefined;
+  const una = textoDeLaPropuesta(valor.una, TOPES_DE_LA_FICHA.texto, false);
+  const varias = textoDeLaPropuesta(valor.varias, TOPES_DE_LA_FICHA.texto, false);
+  return una === undefined || varias === undefined ? undefined : { una, varias };
+};
+
+// Los nombres de las columnas de una tabla de la ficha (la guardada o la de fichaParaProponer); una tabla rara no tiene
+const columnasDeLaTabla = (tabla) => new Set((esObjeto(tabla) && Array.isArray(tabla.columnas) ? tabla.columnas : [])
+  .filter((columna) => esObjeto(columna) && typeof columna.nombre === 'string')
+  .map((columna) => columna.nombre));
+
+// Las columnas propuestas para una tabla, o undefined: cada una de la tabla, con su nombre exacto, una sola vez
+const columnasPropuestas = (columnas, deLaTabla) => {
+  if (!Array.isArray(columnas)) return undefined;
+  const claves = ESQUEMA_PROPONER.properties.tablas.items.properties.columnas.items.required;
+  const puestas = new Set();
+  const validadas = [];
+  for (const columna of columnas) {
+    if (!conClaves(columna, claves) || typeof columna.nombre !== 'string') return undefined;
+    if (!deLaTabla.has(columna.nombre) || puestas.has(columna.nombre)) return undefined;
+    puestas.add(columna.nombre);
+    const queEs = textoDeLaPropuesta(columna.que_es, TOPES_DE_LA_FICHA.que_es, true);
+    const unidad = textoDeLaPropuesta(columna.unidad, TOPES_DE_LA_FICHA.texto, true);
+    if (queEs === undefined || unidad === undefined) return undefined;
+    validadas.push({ nombre: columna.nombre, que_es: queEs, unidad });
+  }
+  return validadas;
+};
+
+/**
+ * La salida de `proponer` (spec 2026-12-01-datito-fichas-y-cuentas, 3.5, y Ruling 1), ya leída o como texto JSON, contra la
+ * ficha a la que se le propone: la guardada o la de `fichaParaProponer` (de las dos se leen solo sus `tablas` y, de cada
+ * una, los nombres de sus `columnas`). No se usa (`{ ok: false }`) si no tiene exactamente la forma de ESQUEMA_PROPONER, en
+ * todos sus niveles; si no trae una tabla por cada tabla de la ficha; si nombra una columna que no está en su tabla, con su
+ * nombre exacto, o la repite; o si un texto pasa de su largo (TOPES_DE_LA_FICHA: los nombres y la unidad, 120 caracteres;
+ * «Qué es», 200; con Array.from, en una línea y sin los espacios de los extremos). Una columna que no viene queda como está.
+ * Devuelve `{ ok: true, propuesta }`, una copia con esa forma, los textos en una línea y recortados, y un texto vacío como
+ * null (aplicarPropuesta no copia un vacío). Nunca tira.
+ */
+export const validarPropuesta = (salida, ficha) => {
+  const valor = salidaCon(salida, ESQUEMA_PROPONER.required);
+  if (valor === null || !Array.isArray(valor.tablas) || !esObjeto(ficha) || !Array.isArray(ficha.tablas)) return noSirve();
+  if (valor.tablas.length !== ficha.tablas.length) return noSirve();
+  const claves = ESQUEMA_PROPONER.properties.tablas.items.required;
+  const tablas = [];
+  for (const [t, tabla] of valor.tablas.entries()) {
+    if (!conClaves(tabla, claves)) return noSirve();
+    const cadaFila = nombresDeLaPropuesta(tabla.cada_fila);
+    const seCuenta = nombresDeLaPropuesta(tabla.se_cuenta);
+    const columnas = columnasPropuestas(tabla.columnas, columnasDeLaTabla(ficha.tablas[t]));
+    if (cadaFila === undefined || seCuenta === undefined || columnas === undefined) return noSirve();
+    tablas.push({ cada_fila: cadaFila, se_cuenta: seCuenta, columnas });
+  }
+  return { ok: true, propuesta: { tablas } };
 };

@@ -1,15 +1,22 @@
 // Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 2.3, pasos 4 a 7, y 3): las reglas puras del
 // buscador (BM25 con palabras vacías, recorte, prefijo de rescate y sinónimos, el de la maqueta), los candidatos, el archivo
-// legible, la búsqueda en las filas y la validación de las dos salidas del modelo. Puro: sin base ni Date local.
+// legible, la búsqueda en las filas y la validación de las dos salidas del modelo; y, de la entrega 2 (spec
+// 2026-12-01-datito-fichas-y-cuentas, 3.4 y 3.5), los esquemas de plantear y de proponer y la validación de la propuesta.
+// Puro: sin base ni Date local.
 // El catálogo (tests/fixtures/datito/catalogo.json) y las filas son inventados: ningún nombre ni cifra de producción.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   SINONIMOS, UMBRAL, armarIndice, buscar, palabrasQueFaltan, candidatos, TOPES_DE_LA_BUSQUEDA,
-  FORMATOS_LEGIBLES, esLegible, elegirArchivo, buscarFilas,
-  TIPOS_DE_ELECCION, TOPES_DE_LAS_SALIDAS, ESQUEMA_ELEGIR, ESQUEMA_REDACTAR, validarEleccion, validarRedaccion
+  FORMATOS_LEGIBLES, esLegible, elegirArchivo, anioDelNombre, masNuevoPrimero, buscarFilas,
+  TIPOS_DE_ELECCION, TOPES_DE_LAS_SALIDAS, ESQUEMA_ELEGIR, ESQUEMA_REDACTAR, validarEleccion, validarRedaccion,
+  ESQUEMA_PROPONER, validarPropuesta, TOPES_DE_LA_FICHA
 } from '../services/datitoReglas.js';
+import { ESQUEMA_PLANTEAR } from '../services/datitoCuentas.js';
+import {
+  aplicarPropuesta, TOPES_DE_LA_FICHA as TOPES_DE_DATITO_FICHAS, formaDe, armarBorrador, fichaParaProponer, validarFicha
+} from '../services/datitoFichas.js';
 
 const CATALOGO = JSON.parse(fs.readFileSync(new URL('./fixtures/datito/catalogo.json', import.meta.url), 'utf8'));
 const INDICE = armarIndice(CATALOGO);
@@ -239,6 +246,53 @@ describe('elegirArchivo', () => {
     assert.equal(elegirArchivo([{ id: 'a', formato: 'CSV', cargado: null }, { id: 'b', formato: 'CSV', cargado: '2020-01-01' }]).id, 'b');
   });
 
+  // El desempate de la entrega 2 (spec 2026-12-01-datito-fichas-y-cuentas, sección 7): un Consulados inventado, con el listado
+  // más viejo primero en el portal, y los gemelos CSV y XLSX
+  const r = (id, nombre, cargado, formato = 'XLSX') => ({ id, nombre, cargado, formato, url: 'u', columnas: [] });
+
+  it('a igual fecha, el año más nuevo del nombre; con el mismo año, el orden del portal; el día manda', () => {
+    assert.equal(elegirArchivo([r('a', 'Consulados 2021 - Listado', '2025-03-10'), r('b', 'Consulados 2025 - Listado', '2025-03-10')]).id, 'b');
+    assert.equal(elegirArchivo([r('x', 'Paradas 2023', '2025-09-28', 'XLSX'), r('c', 'Paradas 2023', '2025-09-28', 'CSV')]).id, 'x');
+    assert.equal(elegirArchivo([r('c', 'Paradas 2023', '2025-09-28', 'CSV'), r('x', 'Paradas 2023', '2025-09-28', 'XLSX')]).id, 'c');
+    assert.equal(elegirArchivo([r('v', 'Listado 2026', '2025-01-01'), r('n', 'Listado 2020', '2025-06-01')]).id, 'n'); // el día manda
+    // Sin año, como el más viejo; y el pedido sigue mandando
+    assert.equal(elegirArchivo([r('s', 'Listado', '2025-03-10'), r('a', 'Listado 1999', '2025-03-10')]).id, 'a');
+    assert.equal(elegirArchivo([r('s', 'Listado', '2025-03-10'), r('t', 'Listado de nuevo', '2025-03-10')]).id, 's');
+    assert.equal(elegirArchivo([r('a', 'Consulados 2021 - Listado', '2025-03-10'), r('b', 'Consulados 2025 - Listado', '2025-03-10')], 'a').id, 'a');
+    // Un nombre que no es un texto, sin año
+    assert.equal(elegirArchivo([r('s', null, '2025-03-10'), r('a', 'Listado 2001', '2025-03-10')]).id, 'a');
+  });
+
+  it('masNuevoPrimero ordena como elige elegirArchivo, y a igual fecha y año deja el orden del portal', () => {
+    const recursos = [
+      r('rec-2021', 'Consulados 2021 - Listado', '2025-03-10'),
+      r('rec-sin-anio', 'Consulados', '2025-03-10', 'CSV'),
+      r('rec-2025', 'Consulados 2025 - Listado', '2025-03-10'),
+      r('rec-2025-csv', 'Consulados 2025 - Listado', '2025-03-10', 'CSV'),
+      r('rec-viejo', 'Consulados 2026', '2024-01-01', 'CSV'),
+      r('rec-sin-fecha', 'Consulados 2027', null, 'CSV'),
+      r('rec-nuevo', 'Consulados', '2025-11-30', 'CSV')
+    ];
+    assert.deepEqual([...recursos].sort(masNuevoPrimero).map((recurso) => recurso.id),
+      ['rec-nuevo', 'rec-2025', 'rec-2025-csv', 'rec-2021', 'rec-sin-anio', 'rec-viejo', 'rec-sin-fecha']);
+    assert.equal(elegirArchivo(recursos).id, 'rec-nuevo');
+    assert.equal(elegirArchivo(recursos.filter((recurso) => recurso.id !== 'rec-nuevo')).id, 'rec-2025');
+  });
+
+  it('anioDelNombre: el año más nuevo, 19xx o 20xx, sin cifras pegadas; sin año, null', () => {
+    assert.equal(anioDelNombre('Elecciones 1995 y 2023'), 2023);
+    assert.equal(anioDelNombre('Código 120250'), null);
+    assert.equal(anioDelNombre('Consulados 2025 - Listado'), 2025);
+    assert.equal(anioDelNombre('Presupuesto2026_v2'), 2026);
+    assert.equal(anioDelNombre('Temporada 2019-2020'), 2020);
+    assert.equal(anioDelNombre('Datos al 31/12/2024'), 2024);
+    assert.equal(anioDelNombre('2023 primero, 1999 después'), 2023);
+    for (const sinAnio of ['Listado', '', 'Expediente 20251', 'Año 1899', 'Año 2100', '19 y 20', 'v19999.1']) {
+      assert.equal(anioDelNombre(sinAnio), null, sinAnio);
+    }
+    for (const nada of [null, undefined, 2025, {}, ['2025']]) assert.equal(anioDelNombre(nada), null, String(nada));
+  });
+
   it('el pedido, si es del dataset y legible, aunque sea más viejo', () => {
     assert.equal(elegirArchivo(datasetDe(101).recursos, 'rec-101-csv').id, 'rec-101-csv');
     assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-104-2025').id, 'rec-104-2025');
@@ -364,6 +418,33 @@ describe('los esquemas de las salidas del modelo', () => {
     assert.match(ESQUEMA_REDACTAR.properties.filas.description, /10/);
     assert.ok(Object.isFrozen(ESQUEMA_ELEGIR) && Object.isFrozen(ESQUEMA_ELEGIR.properties.tipo.enum));
     assert.ok(Object.isFrozen(ESQUEMA_REDACTAR.properties.filas.items));
+  });
+
+  it('plantear (el de datitoCuentas.js), cerrado y sin palabras que la API no acepta', () => {
+    assert.deepEqual(problemasDelEsquema(ESQUEMA_PLANTEAR), []);
+    assert.ok(ESQUEMA_PLANTEAR.required.includes('operacion') && !ESQUEMA_PLANTEAR.required.includes('tipo'));
+  });
+
+  it('proponer: { tablas: [{ cada_fila, se_cuenta, columnas: [{ nombre, que_es, unidad }] }] }, cerrado, con los largos de la ficha', () => {
+    assert.deepEqual(problemasDelEsquema(ESQUEMA_PROPONER), []);
+    assert.deepEqual(Object.keys(ESQUEMA_PROPONER.properties), ['tablas']);
+    assert.equal(ESQUEMA_PROPONER.properties.tablas.type, 'array');
+    const tabla = ESQUEMA_PROPONER.properties.tablas.items;
+    assert.deepEqual(Object.keys(tabla.properties), ['cada_fila', 'se_cuenta', 'columnas']);
+    for (const campo of ['cada_fila', 'se_cuenta']) {
+      assert.deepEqual(Object.keys(tabla.properties[campo].properties), ['una', 'varias'], campo);
+      for (const forma of ['una', 'varias']) {
+        assert.equal(tabla.properties[campo].properties[forma].type, 'string');
+        assert.match(tabla.properties[campo].properties[forma].description, /120/);
+      }
+    }
+    const columna = tabla.properties.columnas.items;
+    assert.deepEqual(Object.keys(columna.properties), ['nombre', 'que_es', 'unidad']);
+    assert.equal(columna.properties.nombre.type, 'string');
+    for (const campo of ['que_es', 'unidad']) assert.deepEqual(columna.properties[campo].anyOf.map((s) => s.type), ['string', 'null']);
+    assert.match(columna.properties.que_es.description, /200/);
+    assert.match(columna.properties.unidad.description, /120/);
+    assert.ok(Object.isFrozen(ESQUEMA_PROPONER) && Object.isFrozen(columna.properties.que_es.anyOf));
   });
 
   it('el detector de los tests encuentra lo que la API no acepta', () => {
@@ -515,5 +596,203 @@ describe('validarRedaccion', () => {
     assert.deepEqual(validarRedaccion({ ...salida(), extra: true }, 3), { ok: false });
     assert.deepEqual(validarRedaccion(salida({ filas: null }), 3), { ok: false });
     for (const rara of [null, undefined, 7, []]) assert.deepEqual(validarRedaccion(rara, 3), { ok: false });
+  });
+});
+
+describe('validarPropuesta (la salida de proponer, spec 2026-12-01, 3.5 y Ruling 1)', () => {
+  // Una ficha guardada (la del borrador: version, entran y las tablas con todo) de dos tablas
+  const columnaDeLaFicha = (nombre, tipo) => ({
+    nombre, tipo, se_suma: tipo === 'numero' ? 'si' : null, unidad: null, unidad_origen: null, formato: tipo === 'numero' ? 'coma' : null,
+    se_filtra_siempre: false, que_es: null, que_es_origen: null
+  });
+  const tablaDeLaFicha = (hojas, columnas) => ({
+    hojas,
+    cada_fila: { una: 'una fila', varias: 'filas', origen: null },
+    se_cuenta: { tipo: 'filas', columna: null, una: 'una fila', varias: 'filas', origen: null },
+    columna_nombre: null, fecha: null, reglas: [], columnas, aclaracion: null
+  });
+  const FICHA = Object.freeze({
+    version: 1,
+    entran: [0, 1],
+    tablas: [
+      tablaDeLaFicha([0], [columnaDeLaFicha('linea', 'categoria'), columnaDeLaFicha('pasajeros', 'numero')]),
+      tablaDeLaFicha([1], [columnaDeLaFicha('parada', 'texto')])
+    ]
+  });
+  // La misma, como la arma fichaParaProponer: por tabla, sus hojas y sus columnas con el tipo y los ejemplos
+  const PARA_PROPONER = Object.freeze({
+    tablas: [
+      { hojas: ['Viajes'], columnas: [{ nombre: 'linea', tipo: 'categoria', ejemplos: ['1'] }, { nombre: 'pasajeros', tipo: 'numero', ejemplos: ['12'] }] },
+      { hojas: ['Paradas'], columnas: [{ nombre: 'parada', tipo: 'texto', ejemplos: ['Parada Inventada'] }] }
+    ]
+  });
+  const nombres = (una, varias) => ({ una, varias });
+  const propuesta = ({ columnas = null, tablas = null } = {}) => ({
+    tablas: tablas ?? [
+      {
+        cada_fila: nombres(' un viaje inventado ', 'viajes inventados'),
+        se_cuenta: nombres('un viaje inventado', 'viajes inventados'),
+        columnas: columnas ?? [
+          { nombre: 'pasajeros', que_es: '  Los pasajeros\n del viaje. ', unidad: ' pasajeros ' },
+          { nombre: 'linea', que_es: '', unidad: null }
+        ]
+      },
+      { cada_fila: nombres('una parada inventada', 'paradas inventadas'), se_cuenta: nombres('una parada', 'paradas'), columnas: [] }
+    ]
+  });
+
+  it('una propuesta buena: los textos recortados y en una línea, un vacío como null, con la ficha guardada o la de proponer', () => {
+    const esperada = {
+      tablas: [
+        {
+          cada_fila: { una: 'un viaje inventado', varias: 'viajes inventados' },
+          se_cuenta: { una: 'un viaje inventado', varias: 'viajes inventados' },
+          columnas: [
+            { nombre: 'pasajeros', que_es: 'Los pasajeros del viaje.', unidad: 'pasajeros' },
+            { nombre: 'linea', que_es: null, unidad: null }
+          ]
+        },
+        { cada_fila: { una: 'una parada inventada', varias: 'paradas inventadas' }, se_cuenta: { una: 'una parada', varias: 'paradas' }, columnas: [] }
+      ]
+    };
+    assert.deepEqual(validarPropuesta(propuesta(), FICHA), { ok: true, propuesta: esperada });
+    assert.deepEqual(validarPropuesta(propuesta(), PARA_PROPONER), { ok: true, propuesta: esperada });
+    // Un nombre vacío queda null: aplicarPropuesta no lo copia
+    const sinNombre = propuesta();
+    sinNombre.tablas[1].cada_fila = nombres('   ', 'paradas');
+    assert.deepEqual(validarPropuesta(sinNombre, FICHA).propuesta.tablas[1].cada_fila, { una: null, varias: 'paradas' });
+  });
+
+  it('acepta el JSON como texto; uno roto, incompleto o con claves de más, en cualquier nivel, no', () => {
+    assert.equal(validarPropuesta(JSON.stringify(propuesta()), FICHA).ok, true);
+    assert.deepEqual(validarPropuesta('{"tablas": [', FICHA), { ok: false });
+    assert.deepEqual(validarPropuesta({ ...propuesta(), extra: 1 }, FICHA), { ok: false });
+    const conDeMas = (cambiar) => {
+      const rara = propuesta();
+      cambiar(rara.tablas[0]);
+      return validarPropuesta(rara, FICHA);
+    };
+    assert.deepEqual(conDeMas((tabla) => { tabla.hojas = ['Viajes']; }), { ok: false }, 'una tabla con una clave de más');
+    assert.deepEqual(conDeMas((tabla) => { delete tabla.se_cuenta; }), { ok: false }, 'una tabla sin se_cuenta');
+    assert.deepEqual(conDeMas((tabla) => { tabla.cada_fila.origen = 'ia'; }), { ok: false }, 'los nombres con una clave de más');
+    assert.deepEqual(conDeMas((tabla) => { delete tabla.cada_fila.varias; }), { ok: false }, 'los nombres sin el plural');
+    assert.deepEqual(conDeMas((tabla) => { tabla.columnas[0].tipo = 'numero'; }), { ok: false }, 'una columna con una clave de más');
+    assert.deepEqual(conDeMas((tabla) => { delete tabla.columnas[0].unidad; }), { ok: false }, 'una columna sin unidad');
+    for (const rara of [null, undefined, 7, [], 'null', '[]', { tablas: null }, { tablas: {} }]) {
+      assert.deepEqual(validarPropuesta(rara, FICHA), { ok: false }, JSON.stringify(rara));
+    }
+  });
+
+  it('una tabla por cada tabla de la ficha, en su orden: ni una más ni una menos', () => {
+    const [primera, segunda] = propuesta().tablas;
+    assert.deepEqual(validarPropuesta({ tablas: [primera] }, FICHA), { ok: false });
+    assert.deepEqual(validarPropuesta({ tablas: [primera, segunda, segunda] }, FICHA), { ok: false });
+    assert.deepEqual(validarPropuesta({ tablas: [] }, FICHA), { ok: false });
+    // En otro orden, las columnas de la primera no están en la segunda tabla de la ficha
+    assert.deepEqual(validarPropuesta({ tablas: [segunda, primera] }, FICHA), { ok: false });
+  });
+
+  it('una columna que no está en su tabla (de otra tabla, con otras mayúsculas o inventada), o repetida, no se usa; una que falta, sí', () => {
+    const conColumna = (columna) => validarPropuesta(propuesta({ columnas: [columna] }), FICHA);
+    assert.deepEqual(conColumna({ nombre: 'parada', que_es: 'La parada.', unidad: null }), { ok: false }, 'de la otra tabla');
+    assert.deepEqual(conColumna({ nombre: 'Pasajeros', que_es: 'Los pasajeros.', unidad: null }), { ok: false }, 'otras mayúsculas');
+    assert.deepEqual(conColumna({ nombre: 'boletos', que_es: 'Los boletos.', unidad: null }), { ok: false }, 'inventada');
+    assert.deepEqual(conColumna({ nombre: 'hoja', que_es: 'La hoja.', unidad: null }), { ok: false }, 'la columna fija no es de la ficha');
+    assert.deepEqual(validarPropuesta(propuesta({ columnas: [
+      { nombre: 'linea', que_es: 'La línea.', unidad: null }, { nombre: 'linea', que_es: 'Otra vez.', unidad: null }
+    ] }), FICHA), { ok: false }, 'repetida');
+    assert.equal(conColumna({ nombre: 'pasajeros', que_es: 'Los pasajeros.', unidad: null }).ok, true, 'falta linea: queda como está');
+    assert.equal(validarPropuesta(propuesta({ columnas: [] }), FICHA).ok, true);
+  });
+
+  it('los largos de la ficha, con Array.from: hasta 120 caracteres los nombres y la unidad, 200 «Qué es»', () => {
+    assert.equal(TOPES_DE_LA_FICHA.texto, 120);
+    assert.equal(TOPES_DE_LA_FICHA.que_es, 200);
+    const conNombre = (una) => {
+      const larga = propuesta();
+      larga.tablas[0].cada_fila = nombres(una, 'viajes');
+      return validarPropuesta(larga, FICHA);
+    };
+    assert.deepEqual(conNombre('a'.repeat(121)), { ok: false });
+    assert.equal(conNombre('a'.repeat(120)).ok, true);
+    assert.equal(conNombre(`  ${'🚌'.repeat(120)}  `).ok, true, 'un emoji es un carácter, sin los espacios de los extremos');
+    const conSeCuenta = propuesta();
+    conSeCuenta.tablas[1].se_cuenta = nombres('una parada', 'p'.repeat(121));
+    assert.deepEqual(validarPropuesta(conSeCuenta, FICHA), { ok: false });
+    const conColumna = (columna) => validarPropuesta(propuesta({ columnas: [{ nombre: 'pasajeros', que_es: null, unidad: null, ...columna }] }), FICHA);
+    assert.deepEqual(conColumna({ que_es: 'q'.repeat(201) }), { ok: false });
+    assert.equal(conColumna({ que_es: 'q'.repeat(200) }).ok, true);
+    assert.deepEqual(conColumna({ unidad: 'u'.repeat(121) }), { ok: false });
+    assert.equal(conColumna({ unidad: 'u'.repeat(120) }).ok, true);
+  });
+
+  it('un tipo mal en cualquier campo no se usa, y una ficha rara tampoco: nunca tira', () => {
+    const conColumna = (columna) => validarPropuesta(propuesta({ columnas: [{ nombre: 'pasajeros', que_es: null, unidad: null, ...columna }] }), FICHA);
+    assert.deepEqual(conColumna({ que_es: 7 }), { ok: false });
+    assert.deepEqual(conColumna({ unidad: ['pasajeros'] }), { ok: false });
+    assert.deepEqual(conColumna({ nombre: null }), { ok: false });
+    const conUna = propuesta();
+    conUna.tablas[0].cada_fila = nombres(null, 'viajes');
+    assert.deepEqual(validarPropuesta(conUna, FICHA), { ok: false });
+    assert.deepEqual(validarPropuesta(propuesta({ columnas: 'pasajeros' }), FICHA), { ok: false });
+    for (const ficha of [null, undefined, {}, { tablas: null }, { tablas: [null, 7] }, 'ficha']) {
+      assert.doesNotThrow(() => validarPropuesta(propuesta(), ficha));
+      assert.deepEqual(validarPropuesta(propuesta(), ficha), { ok: false }, JSON.stringify(ficha));
+    }
+    // Una tabla rara de la ficha no tiene columnas: solo se le pueden proponer los nombres
+    const conTablaRara = validarPropuesta(propuesta({ tablas: [propuesta({ columnas: [] }).tablas[0], propuesta().tablas[1]] }), { tablas: [null, {}] });
+    assert.equal(conTablaRara.ok, true);
+  });
+
+  it('cada rechazo es un objeto nuevo y la propuesta validada no comparte nada con la salida', () => {
+    const uno = validarPropuesta(null, FICHA);
+    uno.ok = true;
+    assert.deepEqual(validarPropuesta(null, FICHA), { ok: false });
+    const salida = propuesta();
+    const { propuesta: validada } = validarPropuesta(salida, FICHA);
+    validada.tablas[0].columnas[0].unidad = 'otra';
+    assert.equal(salida.tablas[0].columnas[0].unidad, ' pasajeros ');
+  });
+
+  it('con la ficha que de verdad recibe proponer (fichaParaProponer de un archivo inventado y su borrador): valida, se aplica y la ficha sigue válida', () => {
+    // Ejecución presupuestaria inventada: tres tablas, con Texto, Categoría, Número y Código
+    const tabla = JSON.parse(fs.readFileSync(new URL('./fixtures/datito/fichas/ejecucion.json', import.meta.url), 'utf8'));
+    const forma = formaDe(tabla);
+    const borrador = armarBorrador({ tabla, forma });
+    const paraProponer = fichaParaProponer({ tabla, ficha: borrador });
+    assert.ok(paraProponer.tablas.length > 1);
+    // Lo que respondería el modelo: los nombres de cada tabla y todas sus columnas, con su nombre exacto
+    const salida = {
+      tablas: paraProponer.tablas.map(({ columnas }, t) => ({
+        cada_fila: { una: `una partida inventada ${t}`, varias: `partidas inventadas ${t}` },
+        se_cuenta: { una: `una partida inventada ${t}`, varias: `partidas inventadas ${t}` },
+        columnas: columnas.map(({ nombre, tipo }) => ({ nombre, que_es: `El dato inventado de ${nombre}.`, unidad: tipo === 'numero' ? 'pesos' : null }))
+      }))
+    };
+    const conLaDeProponer = validarPropuesta(salida, paraProponer);
+    assert.equal(conLaDeProponer.ok, true);
+    assert.deepEqual(validarPropuesta(salida, borrador), conLaDeProponer, 'la ficha guardada y la de proponer dan lo mismo');
+    const conPropuesta = aplicarPropuesta(borrador, conLaDeProponer.propuesta);
+    const validada = validarFicha(conPropuesta, forma);
+    assert.ok(validada.ok, JSON.stringify(validada.errores));
+    conPropuesta.tablas.forEach((tablaDeLaFicha, t) => {
+      assert.deepEqual(tablaDeLaFicha.cada_fila, { una: `una partida inventada ${t}`, varias: `partidas inventadas ${t}`, origen: 'ia' });
+      for (const columna of tablaDeLaFicha.columnas) {
+        assert.equal(columna.que_es_origen === 'ia' || columna.que_es_origen === 'diccionario', true, columna.nombre);
+        if (columna.tipo === 'numero') assert.deepEqual([columna.unidad, columna.unidad_origen], ['pesos', 'ia']);
+      }
+    });
+  });
+
+  it('lo validado lo copia aplicarPropuesta (datitoFichas.js) con la marca de la IA, y los topes son los mismos en los dos archivos', () => {
+    assert.equal(TOPES_DE_LA_FICHA, TOPES_DE_DATITO_FICHAS);
+    const { propuesta: validada } = validarPropuesta(propuesta(), FICHA);
+    const conPropuesta = aplicarPropuesta(FICHA, validada);
+    assert.deepEqual(conPropuesta.tablas[0].cada_fila, { una: 'un viaje inventado', varias: 'viajes inventados', origen: 'ia' });
+    const pasajeros = conPropuesta.tablas[0].columnas.find((columna) => columna.nombre === 'pasajeros');
+    assert.deepEqual([pasajeros.que_es, pasajeros.que_es_origen, pasajeros.unidad, pasajeros.unidad_origen],
+      ['Los pasajeros del viaje.', 'ia', 'pasajeros', 'ia']);
+    // «Qué es» vacío no se copia
+    assert.equal(conPropuesta.tablas[0].columnas.find((columna) => columna.nombre === 'linea').que_es, null);
   });
 });

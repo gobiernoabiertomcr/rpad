@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Configuración - RPAD</title>
-    <meta name="description" content="Usuarios, licencias, áreas responsables, feriados y Datito del RPAD">
+    <meta name="description" content="Usuarios, licencias, áreas responsables, feriados, Datito y las fichas de Datito del RPAD">
     <link rel="icon" type="image/png" href="img/icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -276,13 +276,182 @@
         .dc-fallidas .dc-motivo { min-width: 200px; }
         /* El foco visible, como en Áreas y Feriados */
         #vista-datito :focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 5px var(--sol-fuerte); }
+
+        /* ===== Fichas de Datito (spec 2026-12-01-datito-fichas-y-cuentas, 4.1; la dirección B de la maqueta): la lista a la izquierda y la
+           ficha elegida a la derecha. Se ve como Áreas, Feriados y Datito (las tarjetas, los botones, los filtros y las opciones son los
+           .ar-*); acá solo lo propio, con los mismos tokens. Nada se mueve: sin transiciones ni animaciones ===== */
+        #vista-fichas :focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 5px var(--sol-fuerte); }
+        #vista-fichas [tabindex="-1"]:focus { outline: none; box-shadow: none; }
+        /* La lista se queda a la vista (y se desplaza sola) mientras la ficha, larga, se desplaza con la página */
+        .df-marco { display: grid; grid-template-columns: 340px minmax(0, 1fr); align-items: start; gap: 16px; }
+        .df-lado { position: sticky; top: calc(var(--header-height) + 16px); display: flex; flex-direction: column; max-height: calc(100vh - var(--header-height) - 32px); padding: 16px; }
+        .df-lado .ar-cabeza { margin-bottom: 10px; }
+        .df-lado .ar-buscar input { height: 42px; }
+        .df-chips { gap: 5px; }
+        .df-chips .ar-chip { height: 30px; padding: 0 10px; font-size: 0.8rem; }
+        .df-lista { min-height: 0; overflow-y: auto; margin: 4px -8px 0; padding: 4px 8px; }
+        .df-items { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+        .df-item { display: grid; gap: 2px; width: 100%; padding: 10px 12px; border: 1px solid var(--linea); border-radius: 12px; background: #fff; font: inherit; text-align: left; color: var(--texto); cursor: pointer; }
+        .df-item:hover { border-color: var(--borde-control); background: var(--bruma); }
+        /* El elegido: el borde y la barra a la izquierda (una forma, no solo un color) */
+        .df-item[aria-current] { border-color: var(--tinta); background: #EEF5FB; box-shadow: inset 5px 0 0 var(--tinta); }
+        .df-item-nombre { font-size: 0.9rem; font-weight: 700; line-height: 1.3; color: var(--tinta); overflow-wrap: anywhere; }
+        .df-item-dataset { font-size: 0.8rem; line-height: 1.3; color: var(--suave); overflow-wrap: anywhere; }
+        .df-item-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 4px; }
+        .df-item-pedidas { font-size: 0.78rem; font-weight: 700; color: var(--texto); }
+        .df-lista-pie { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; color: var(--suave); font-size: 0.86rem; }
+        /* El estado: el nombre lo dice; el color y el ícono acompañan */
+        .df-etq { display: inline-flex; align-items: center; gap: 5px; font-size: 0.78rem; font-weight: 700; line-height: 1.5; padding: 1px 9px 1px 7px; border-radius: 999px; white-space: nowrap; }
+        .df-etq svg { flex: none; }
+        .df-etq-sin-ficha { background: #fff; color: var(--suave); box-shadow: inset 0 0 0 1px var(--borde-control); }
+        .df-etq-sin-revisar { background: var(--bruma); color: var(--suave); box-shadow: inset 0 0 0 1px var(--linea); }
+        .df-etq-para-revisar { background: var(--sol); color: var(--ar-ambar); }
+        .df-etq-revisada { background: #E6F4F1; color: #0F766E; }
+        .df-formato { display: inline-block; font-family: var(--f-texto); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.03em; line-height: 1.5; padding: 0 6px; border-radius: 6px; background: var(--cielo); color: var(--tinta); vertical-align: 2px; }
+        /* La ficha: «Guardar» y «Marcar revisada» quedan al pie de la tarjeta, a la vista mientras se recorre la ficha */
+        .df-detalle { min-width: 0; padding: 22px 26px 0; }
+        .df-detalle > .ar-vacio { margin: 0 0 22px; }
+        .df-detalle > .aviso { margin: 0 0 22px; }
+        .df-leyendo { display: flex; align-items: center; gap: 4px; padding-bottom: 22px; color: var(--suave); }
+        .df-leyendo .loading { padding: 0 8px 0 0; }
+        .df-leyendo p { margin: 0; }
+        .df-volver { display: none; align-items: center; gap: 6px; margin: 0 0 14px; padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: var(--tinta); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+        .df-ficha { container-type: inline-size; display: grid; gap: 22px; min-width: 0; }
+        .df-cabeza { display: grid; gap: 6px; padding-bottom: 18px; border-bottom: 1px solid var(--linea); }
+        .df-dataset { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--suave); font-size: 0.88rem; font-weight: 600; }
+        .df-dataset svg { flex: none; }
+        .df-titulo { margin: 0; font-family: var(--f-titulo); font-weight: 700; font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.01em; color: var(--tinta); overflow-wrap: anywhere; }
+        .df-datos { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 2px 0 0; color: var(--texto); font-size: 0.88rem; }
+        .df-datos span { overflow-wrap: anywhere; }
+        .df-estado { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 0; font-size: 0.9rem; color: var(--texto); }
+        .df-estado > p, .df-estado > span:not(.df-etq) { flex: 1 1 260px; margin: 0; }
+        .df-estado-aviso { padding: 12px 14px; border-radius: 12px; background: var(--sol); color: var(--ar-ambar); font-weight: 600; }
+        .df-estado-aviso .df-etq-para-revisar { background: #fff; }
+        .df-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--sol); color: var(--ar-ambar); font-weight: 600; font-size: 0.92rem; }
+        .df-aviso svg { flex: none; }
+        .df-ficha > .df-aviso { margin-bottom: 22px; }
+        .df-aviso span { flex: 1 1 260px; }
+        .df-pista { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--cielo); color: var(--tinta); font-size: 0.86rem; line-height: 1.4; }
+        .df-pista svg { flex: none; margin-top: 1px; }
+        .df-errores { padding: 12px 14px; border-radius: 12px; background: var(--ar-rojo-fondo); color: var(--ar-rojo); font-weight: 600; font-size: 0.9rem; }
+        .df-errores p { margin: 0 0 4px; }
+        .df-errores ul { margin: 0; padding-left: 20px; list-style: disc; }
+        .df-formulario { display: grid; gap: 26px; min-width: 0; }
+        .df-panel { display: grid; gap: 26px; min-width: 0; }
+        .df-seccion { display: grid; align-content: start; gap: 8px; min-width: 0; }
+        .df-h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(--f-titulo); font-weight: 650; font-size: 1.02rem; color: var(--tinta); }
+        .df-h3 label { cursor: default; }
+        .df-num { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--tinta); color: #fff; font-family: var(--f-texto); font-size: 0.74rem; font-weight: 700; }
+        .df-opcional { font-family: var(--f-texto); font-weight: 500; font-size: 0.86rem; color: var(--suave); }
+        .df-ayuda { margin: 0; max-width: 80ch; color: var(--suave); font-size: 0.86rem; line-height: 1.4; }
+        .df-sin-reglas { font-style: italic; }
+        .df-par { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .df-par-tres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .df-fila-de-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+        .df-campo { display: grid; align-content: start; gap: 4px; min-width: 0; }
+        .df-campo > label { font-size: 0.82rem; font-weight: 600; color: var(--texto); }
+        .df-formulario input[type="text"], .df-formulario select, .df-formulario textarea { width: 100%; min-width: 0; height: 40px; padding: 0 10px; border: 1px solid var(--borde-control); border-radius: 10px; background: #fff; font: inherit; font-size: 0.92rem; font-weight: 500; color: var(--texto); }
+        .df-formulario textarea { height: auto; min-height: 64px; padding: 8px 10px; resize: vertical; line-height: 1.4; }
+        .df-formulario input::placeholder, .df-formulario textarea::placeholder { color: var(--suave); font-weight: 400; }
+        .df-formulario [aria-invalid="true"] { border-color: var(--ar-rojo); box-shadow: 0 0 0 3px var(--ar-rojo-fondo); }
+        .df-error { margin: 0; color: var(--ar-rojo); font-weight: 600; font-size: 0.82rem; }
+        .df-cuenta { margin: 0; color: var(--suave); font-size: 0.78rem; }
+        .df-cuenta-pasada { color: var(--ar-rojo); font-weight: 700; }
+        /* Las marcas de lo que no escribió una persona: la de la IA (violeta, con su ícono) y la del diccionario del archivo */
+        .df-marca { display: inline-flex; align-items: center; gap: 4px; justify-self: start; width: fit-content; font-size: 0.76rem; font-weight: 600; color: var(--suave); }
+        .df-marca svg { flex: none; }
+        .df-marca-ia { padding: 1px 8px; border-radius: 999px; background: #EEEAF7; color: #5B4691; }
+        .df-opciones { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .df-lectura { margin: 2px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--bruma); border: 1px dashed var(--borde-control); font-size: 0.88rem; color: var(--texto); }
+        .df-lectura span:first-child { display: block; margin-bottom: 1px; font-size: 0.76rem; color: var(--suave); }
+        /* 1 · Las hojas o las capas: una casilla por hoja; con muchas, la grilla se desplaza sola */
+        .df-hojas { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+        .df-hojas-muchas { max-height: 248px; overflow-y: auto; padding: 4px; margin: -4px; }
+        .df-hoja { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 9px 12px; border: 1px solid var(--borde-control); border-radius: 12px; background: #fff; cursor: pointer; }
+        .df-hoja:hover { background: var(--bruma); }
+        .df-hoja input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--tinta); }
+        .df-hoja span { min-width: 0; }
+        .df-hoja b { display: block; font-size: 0.9rem; font-weight: 700; color: var(--texto); overflow-wrap: anywhere; }
+        .df-hoja small { display: block; font-size: 0.78rem; color: var(--suave); }
+        .df-hoja:has(input:checked) { border-color: var(--tinta); background: #EEF5FB; box-shadow: inset 0 0 0 1px var(--tinta); }
+        /* Las pestañas de las tablas: la barra se desplaza de costado si no entran (datito-fichas.js trae la elegida a la vista) */
+        .df-tablas { display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--cielo); }
+        .df-tablas-rotulo { margin: 0; font-size: 0.8rem; font-weight: 700; color: var(--tinta); }
+        .df-pestanas { position: relative; display: flex; gap: 2px; width: fit-content; max-width: 100%; padding: 3px; overflow-x: auto; border: 1px solid var(--borde-control); border-radius: 14px; background: #fff; }
+        .df-pestana { flex: none; display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 0.88rem; font-weight: 600; color: var(--texto); white-space: nowrap; cursor: pointer; }
+        .df-pestana[aria-selected="true"] { background: var(--tinta); color: #fff; }
+        #vista-fichas .df-pestana:focus-visible { outline-offset: -3px; box-shadow: inset 0 0 0 6px var(--sol-fuerte); }
+        .df-pestana-error { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 0.76rem; font-weight: 700; color: var(--ar-rojo); }
+        .df-pestana[aria-selected="true"] .df-pestana-error { color: #fff; }
+        /* 5 · Las reglas: [columna] [condición] [valor] y «Quitar» */
+        .df-reglas { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+        .df-regla { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 1.2fr) 40px; align-items: start; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--bruma); }
+        .df-quitar { grid-column: 4; grid-row: 1; align-self: end; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--ar-rojo); cursor: pointer; }
+        .df-quitar:hover { background: var(--ar-rojo-fondo); }
+        .df-sumar { justify-self: start; }
+        /* 6 · Las columnas: una tarjeta por columna, con el tipo arriba a la derecha */
+        .df-columnas { display: grid; gap: 10px; }
+        .df-columna { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--linea); border-radius: 12px; }
+        .df-columna-cabeza { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); align-items: center; gap: 8px 14px; }
+        .df-columna-cabeza > .df-campo { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; }
+        .df-columna-cabeza > .df-campo > .df-error { grid-column: 1 / -1; }
+        .df-columna-nombre { margin: 0; font-size: 1rem; }
+        .df-columna-nombre code, .df-ejemplo { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+        .df-columna-nombre code { font-size: 0.88rem; font-weight: 700; color: var(--tinta); }
+        .df-rotulo { display: block; margin: 0 0 3px; font-size: 0.76rem; font-weight: 600; color: var(--suave); }
+        .df-ejemplos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+        .df-ejemplos .df-rotulo { flex-basis: 100%; margin: 0; }
+        .df-ejemplo { display: inline-block; max-width: 100%; padding: 1px 7px; border: 1px solid var(--linea); border-radius: 6px; background: var(--bruma); font-size: 0.78rem; color: var(--texto); }
+        .df-sin-dato { color: var(--suave); }
+        .df-uso { display: grid; gap: 8px; min-width: 0; }
+        .df-uso-numero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+        .df-uso-numero > .df-campo:first-child { grid-column: 1 / -1; }
+        .df-uso-texto { margin: 0; font-size: 0.86rem; color: var(--suave); }
+        .df-valores { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+        .df-valor { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 8px; border-radius: 999px; background: var(--cielo); color: var(--tinta); font-size: 0.78rem; font-weight: 500; overflow-wrap: anywhere; }
+        .df-valor b { margin-right: -5px; padding: 0 6px; border-radius: 999px; background: #fff; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .df-mas-valores summary { width: fit-content; margin-top: 6px; font-size: 0.8rem; font-weight: 600; color: var(--tinta); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+        .df-mas-valores .df-valores { margin-top: 6px; }
+        .df-casilla { display: flex; align-items: flex-start; gap: 8px; font-size: 0.86rem; font-weight: 600; color: var(--texto); cursor: pointer; }
+        .df-casilla input { flex: none; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--tinta); }
+        .df-casilla small { display: block; font-weight: 500; color: var(--suave); }
+        /* El pie: «Guardar» y «Marcar revisada», con lo que hace cada uno */
+        .df-acciones { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 -26px; padding: 12px 26px; border-top: 1px solid var(--linea); border-radius: 0 0 16px 16px; background: #fff; box-shadow: 0 -10px 20px -16px rgba(26, 54, 93, 0.45); }
+        .df-acciones-textos { flex: 1 1 320px; display: grid; gap: 4px; }
+        .df-acciones-ayuda { margin: 0; font-size: 0.85rem; color: var(--suave); }
+        .df-acciones-aviso { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 0.85rem; font-weight: 600; color: var(--ar-ambar); }
+        .df-acciones-aviso svg { flex: none; margin-top: 1px; }
+        .df-acciones-botones { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; }
+        /* Lo angosto de la ficha (su propio ancho: la tarjeta de la derecha o el teléfono) */
+        @container (max-width: 640px) {
+            .df-par, .df-par-tres, .df-opciones, .df-uso-numero, .df-columna-cabeza { grid-template-columns: minmax(0, 1fr); }
+            .df-regla { grid-template-columns: minmax(0, 1fr) 40px; }
+            .df-regla > .df-campo { grid-column: 1; }
+            .df-quitar { grid-column: 2; }
+            .df-titulo { font-size: 1.22rem; }
+        }
+        /* En alto contraste los fondos no se ven: el elegido, la pestaña elegida y las insignias llevan su borde */
+        @media (forced-colors: active) {
+            .df-item[aria-current] { border-left: 5px solid Highlight; }
+            .df-pestana[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+            .df-etq, .df-marca-ia, .df-valor { border: 1px solid CanvasText; }
+        }
+
         @media (max-width: 960px) {
             .dc-grilla { grid-template-columns: minmax(0, 1fr); }
+            /* Fichas de Datito: la lista o, al tocar un archivo, la ficha con «Volver a la lista» */
+            .df-marco { grid-template-columns: minmax(0, 1fr); }
+            .df-lado { position: static; max-height: none; }
+            .df-lista { overflow: visible; margin: 4px 0 0; padding: 0; }
+            .df-detalle { display: none; }
+            .df-marco.df-con-ficha .df-lado { display: none; }
+            .df-marco.df-con-ficha .df-detalle { display: block; }
+            .df-volver { display: inline-flex; }
         }
 
         @media (max-width: 768px) {
-            /* Las cinco pestañas entran en un teléfono de 390 px; en uno más angosto, la barra se desplaza sola y la página no se
-               ensancha (el anillo del foco, hacia adentro: la barra recorta lo de afuera) */
+            /* Las seis pestañas no entran en un teléfono de 390 px: la barra se desplaza sola y la página no se ensancha (el anillo del
+               foco, hacia adentro: la barra recorta lo de afuera) */
             .pagina-pestanas { gap: 2px; overflow-x: auto; overflow-y: hidden; }
             .pagina-pestanas .usuario-pestana { flex: none; padding: 10px 7px; }
             .pagina-pestanas .usuario-pestana:focus-visible { outline-offset: -3px; }
@@ -293,6 +462,10 @@
             .ar-ambitos { grid-template-columns: 1fr; }
             .fe-mitad { max-width: none; }
             .ar-modal .modal-footer .botones { width: 100%; justify-content: flex-end; }
+            .df-detalle { padding: 16px 16px 0; }
+            .df-acciones { margin: 0 -16px; padding: 10px 16px; }
+            .df-acciones-botones { width: 100%; }
+            .df-acciones-botones .ar-btn { flex: 1 1 0; }
         }
         @media (prefers-reduced-motion: reduce) {
             .grupo-desactivados summary::before { transition: none; }
@@ -391,6 +564,7 @@
                 <button type="button" class="usuario-pestana" data-vista="areas" role="tab" aria-selected="false">Áreas</button>
                 <button type="button" class="usuario-pestana" data-vista="feriados" role="tab" aria-selected="false">Feriados</button>
                 <button type="button" class="usuario-pestana" data-vista="datito" role="tab" aria-selected="false">Datito</button>
+                <button type="button" class="usuario-pestana" data-vista="fichas" role="tab" aria-selected="false">Fichas de Datito</button>
             </div>
 
             <div id="vista-usuarios">
@@ -517,6 +691,27 @@
                     </section>
                 </div>
                 <p class="sr-only" id="datito-anuncio" role="status"></p>
+            </div>
+
+            <!-- Fichas de Datito (spec 2026-12-01-datito-fichas-y-cuentas, 4.1): datito-fichas.js arma los filtros, la lista y la ficha
+                 elegida. #fichas-anuncio es la única región viva: lo que se vuelve a dibujar no lleva aria-live ni role="status" -->
+            <div id="vista-fichas" hidden>
+                <p class="ar-bajada">Cada archivo del portal tiene una ficha que arma el sistema y revisa una persona de administración. Sin ficha revisada, Datito no hace cuentas con ese archivo: muestra el dataset y el archivo para bajar.</p>
+                <div class="df-marco" id="fichas-marco">
+                    <section class="ar-tarjeta df-lado" aria-labelledby="titulo-fichas">
+                        <div class="ar-cabeza"><h2 id="titulo-fichas" tabindex="-1">Archivos</h2><span id="fichas-cuenta"></span></div>
+                        <div class="ar-buscar">
+                            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                            <input type="search" id="buscar-ficha" placeholder="Buscá por archivo o dataset" aria-label="Buscar un archivo por su nombre o el de su dataset" autocomplete="off">
+                        </div>
+                        <div class="ar-chips df-chips" id="fichas-filtros" role="group" aria-label="Filtrar los archivos"></div>
+                        <div class="df-lista" id="fichas-lista"><div class="loading"><div class="spinner"></div></div></div>
+                    </section>
+                    <section class="ar-tarjeta df-detalle" id="fichas-detalle" aria-label="La ficha del archivo elegido">
+                        <p class="ar-vacio">Elegí un archivo de la lista para ver su ficha.</p>
+                    </section>
+                </div>
+                <p class="sr-only" id="fichas-anuncio" role="status"></p>
             </div>
 
             <!-- Footer -->
@@ -904,9 +1099,10 @@
     <script src="js/auth.js?v=20261204"></script>
     <script src="js/main.js?v=20261204"></script>
     <script src="js/api.js?v=20261204"></script>
-    <script src="js/usuarios.js?v=20261241"></script>
+    <script src="js/usuarios.js?v=20261242"></script>
     <script src="js/areas.js?v=20261205"></script>
     <script src="js/feriados.js?v=20261216"></script>
-    <script src="js/datito-config.js?v=20261241"></script>
+    <script src="js/datito-config.js?v=20261242"></script>
+    <script src="js/datito-fichas.js?v=20261242"></script>
 </body>
 </html>

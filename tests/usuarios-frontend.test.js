@@ -1206,12 +1206,13 @@ describe('días sin auditor (spec 2026-10-15-dias-habiles-licencias-auditoria, 9
 });
 
 // Configuración (spec 2026-10-24-configuracion, 1 y 6; la cuarta pestaña, spec 2026-10-26-feriados, 4; la quinta, spec
-// 2026-11-30-datito-en-datasets, 7): las pestañas Usuarios, Licencias, Áreas, Feriados y Datito, y la pestaña en la dirección
-// (#usuarios, #licencias, #areas, #feriados y #datito; Review Focus 4). En este vm window.location es {} y no hay history,
-// cargarAreas, cargarFeriados ni cargarDatito (areas.js, feriados.js y datito-config.js no se cargan): nada de eso tira
-describe('Configuración: las cinco pestañas y la pestaña en la dirección (spec 2026-10-24-configuracion, 1 y 6; 2026-10-26-feriados, 4; 2026-11-30-datito-en-datasets, 7)', () => {
+// 2026-11-30-datito-en-datasets, 7; la sexta, spec 2026-12-01-datito-fichas-y-cuentas, 4.1): las pestañas Usuarios, Licencias,
+// Áreas, Feriados, Datito y Fichas de Datito, y la pestaña en la dirección (#usuarios, #licencias, #areas, #feriados, #datito y
+// #fichas; Review Focus 4). En este vm window.location es {} y no hay history, cargarAreas, cargarFeriados, cargarDatito ni
+// cargarFichas (areas.js, feriados.js, datito-config.js y datito-fichas.js no se cargan): nada de eso tira
+describe('Configuración: las seis pestañas y la pestaña en la dirección (spec 2026-10-24-configuracion, 1 y 6; 2026-10-26-feriados, 4; 2026-11-30-datito-en-datasets, 7; 2026-12-01-datito-fichas-y-cuentas, 4.1)', () => {
   const evaluar = (contexto, expresion) => vm.runInContext(expresion, contexto);
-  const VISTAS = ['usuarios', 'licencias', 'areas', 'feriados', 'datito'];
+  const VISTAS = ['usuarios', 'licencias', 'areas', 'feriados', 'datito', 'fichas'];
   // Lo que se ve: las vistas y los botones del encabezado que no están ocultos (Licencias no tiene botón: "Nueva licencia" va en
   // su tarjeta)
   const visibles = (panel) => ({
@@ -1233,9 +1234,14 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     panel.contexto.cargarDatito = (...argumentos) => panel.llamadas.push(['cargarDatito', ...argumentos].join(':'));
     return panel;
   };
-  const conLasDos = (panel) => conCargarDatito(conCargarFeriados(conCargarAreas(panel)));
+  // Registra cada llamada con sus argumentos: 'cargarFichas' sin ninguno (datito-fichas.js pide la lista cada vez)
+  const conCargarFichas = (panel) => {
+    panel.contexto.cargarFichas = (...argumentos) => panel.llamadas.push(['cargarFichas', ...argumentos].join(':'));
+    return panel;
+  };
+  const conLasDos = (panel) => conCargarFichas(conCargarDatito(conCargarFeriados(conCargarAreas(panel))));
 
-  it('VISTAS son las cinco pestañas, en el orden de la página', () => {
+  it('VISTAS son las seis pestañas, en el orden de la página', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(evaluar(cargarPanel().contexto, 'VISTAS'))), VISTAS);
   });
 
@@ -1245,8 +1251,9 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     assert.equal(contexto.vistaDeLaDireccion('#areas'), 'areas');
     assert.equal(contexto.vistaDeLaDireccion('#feriados'), 'feriados');
     assert.equal(contexto.vistaDeLaDireccion('#datito'), 'datito');
+    assert.equal(contexto.vistaDeLaDireccion('#fichas'), 'fichas');
     assert.equal(contexto.vistaDeLaDireccion('#usuarios'), 'usuarios');
-    for (const hash of ['#foo', '', '#', undefined, null, '#areas/x', '#feriados/2027', '#Feriados', '#Datito', '#datito-config',
+    for (const hash of ['#foo', '', '#', undefined, null, '#areas/x', '#feriados/2027', '#Feriados', '#Datito', '#datito-config', '#Fichas', '#fichas/1',
       '#constructor', '#__proto__', '#toString']) {
       assert.equal(contexto.vistaDeLaDireccion(hash), 'usuarios', String(hash));
     }
@@ -1270,16 +1277,17 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     assert.ok(!panel.llamadas.includes('getLicencias'), 'Feriados no pide las licencias');
   });
 
-  it('cada pestaña muestra solo su vista y su botón: Usuarios, "Nuevo usuario"; Licencias y Datito, ninguno; Áreas, "Nueva área"; Feriados, "Nuevo feriado"', () => {
+  it('cada pestaña muestra solo su vista y su botón: Usuarios, "Nuevo usuario"; Licencias, Datito y Fichas de Datito, ninguno; Áreas, "Nueva área"; Feriados, "Nuevo feriado"', () => {
     const panel = cargarPanel();
     const esperado = {
       usuarios: { vistas: ['usuarios'], botones: ['btn-nuevo-usuario'] },
       licencias: { vistas: ['licencias'], botones: [] },
       areas: { vistas: ['areas'], botones: ['btn-nueva-area'] },
       feriados: { vistas: ['feriados'], botones: ['btn-nuevo-feriado'] },
-      datito: { vistas: ['datito'], botones: [] }
+      datito: { vistas: ['datito'], botones: [] },
+      fichas: { vistas: ['fichas'], botones: [] }
     };
-    for (const nombre of ['areas', 'feriados', 'datito', 'licencias', 'usuarios', 'feriados', 'datito', 'areas', 'usuarios']) {
+    for (const nombre of ['areas', 'feriados', 'datito', 'fichas', 'licencias', 'usuarios', 'feriados', 'fichas', 'datito', 'areas', 'usuarios']) {
       panel.contexto.mostrarVista(nombre);
       assert.deepEqual(visibles(panel), esperado[nombre], nombre);
     }
@@ -1316,10 +1324,50 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     const panel = conLasDos(cargarPanel());
     panel.contexto.mostrarVista('datito');
     assert.equal(cuantas(panel, 'cargarDatito'), 1, 'sin argumentos');
-    for (const otra of ['usuarios', 'licencias', 'areas', 'feriados']) panel.contexto.mostrarVista(otra);
+    for (const otra of ['usuarios', 'licencias', 'areas', 'feriados', 'fichas']) panel.contexto.mostrarVista(otra);
     assert.equal(cuantas(panel, 'cargarDatito'), 1);
     panel.contexto.mostrarVista('datito');
     assert.equal(cuantas(panel, 'cargarDatito'), 2);
+  });
+
+  it('mostrarVista("fichas"): su vista, sin botón en el encabezado; llama a cargarFichas (de datito-fichas.js) una vez por apertura; las otras no la llaman; sin cargarFichas no tira', () => {
+    const sola = cargarPanel();
+    assert.doesNotThrow(() => sola.contexto.mostrarVista('fichas'));
+    assert.deepEqual(visibles(sola), { vistas: ['fichas'], botones: [] });
+    assert.ok(!sola.llamadas.includes('getLicencias'), 'Fichas de Datito no pide las licencias');
+
+    const panel = conLasDos(cargarPanel());
+    panel.contexto.mostrarVista('fichas');
+    assert.equal(cuantas(panel, 'cargarFichas'), 1, 'sin argumentos');
+    assert.equal(cuantas(panel, 'cargarDatito'), 0, 'no carga la pestaña Datito');
+    for (const otra of ['usuarios', 'licencias', 'areas', 'feriados', 'datito']) panel.contexto.mostrarVista(otra);
+    assert.equal(cuantas(panel, 'cargarFichas'), 1);
+    panel.contexto.mostrarVista('fichas');
+    assert.equal(cuantas(panel, 'cargarFichas'), 2);
+  });
+
+  // Con seis pestañas, en el teléfono la barra se desplaza de costado (spec 2026-12-01-datito-fichas-y-cuentas, decisiones de la
+  // sesión): la pestaña activa se trae a la vista dentro de la barra, sin mover la página
+  it('mostrarVista trae la pestaña activa a la vista dentro de su barra; sin medidas (el vm) no tira', () => {
+    const panel = cargarPanel();
+    const barra = { scrollLeft: 0, getBoundingClientRect: () => ({ left: 0, right: 390 }) };
+    const lugares = { usuarios: [0, 84], datito: [300, 360], fichas: [370, 500] };
+    const botones = Object.entries(lugares).map(([vista, [left, right]]) => ({
+      dataset: { vista }, parentElement: barra, atributos: {},
+      classList: { toggle() {} }, setAttribute(nombre, valor) { this.atributos[nombre] = valor; },
+      getBoundingClientRect: () => ({ left: left - barra.scrollLeft, right: right - barra.scrollLeft })
+    }));
+    panel.contexto.document.querySelectorAll = (selector) => (selector === '#pagina-pestanas [data-vista]' ? botones : []);
+    panel.contexto.mostrarVista('fichas');
+    assert.equal(barra.scrollLeft, 500 - 390 + 8, 'la de la derecha, entera y con un margen');
+    assert.equal(botones[2].atributos['aria-selected'], 'true');
+    panel.contexto.mostrarVista('datito');
+    assert.equal(barra.scrollLeft, 118, 'una que ya se ve no mueve la barra');
+    panel.contexto.mostrarVista('usuarios');
+    assert.equal(barra.scrollLeft, 0, 'la de la izquierda, hasta el principio');
+    const sinMedidas = cargarPanel();
+    sinMedidas.contexto.document.querySelectorAll = () => [{ dataset: { vista: 'fichas' }, parentElement: {}, classList: { toggle() {} }, setAttribute() {} }];
+    assert.doesNotThrow(() => sinMedidas.contexto.mostrarVista('fichas'));
   });
 
   it('escribe la pestaña en la dirección con history.replaceState (no suma pasos al botón Atrás); sin history no tira', () => {
@@ -1334,11 +1382,12 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     panel.contexto.mostrarVista('areas');
     panel.contexto.mostrarVista('feriados');
     panel.contexto.mostrarVista('datito');
+    panel.contexto.mostrarVista('fichas');
     panel.contexto.mostrarVista('usuarios');
-    assert.deepEqual(registro.slice(1), [[null, '', '#areas'], [null, '', '#feriados'], [null, '', '#datito'], [null, '', '#usuarios']]);
+    assert.deepEqual(registro.slice(1), [[null, '', '#areas'], [null, '', '#feriados'], [null, '', '#datito'], [null, '', '#fichas'], [null, '', '#usuarios']]);
   });
 
-  it('al abrir la página lee el fragmento: #areas abre Áreas (y la pide una vez), #feriados abre Feriados (ídem), #datito abre Datito (ídem) y #licencias, Licencias', () => {
+  it('al abrir la página lee el fragmento: #areas abre Áreas (y la pide una vez), #feriados abre Feriados (ídem), #datito abre Datito (ídem), #fichas abre Fichas de Datito (ídem) y #licencias, Licencias', () => {
     const areas = conLasDos(cargarPanel());
     areas.contexto.window.location.hash = '#areas';
     areas.alCargar();
@@ -1365,6 +1414,14 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     assert.ok(datito.llamadas.includes('getUsuarios'), 'la lista de usuarios se pide igual');
     assert.ok(!datito.llamadas.includes('getLicencias'));
 
+    const fichas = conLasDos(cargarPanel());
+    fichas.contexto.window.location.hash = '#fichas';
+    fichas.alCargar();
+    assert.deepEqual(visibles(fichas), { vistas: ['fichas'], botones: [] });
+    assert.equal(cuantas(fichas, 'cargarFichas'), 1);
+    assert.equal(cuantas(fichas, 'cargarDatito') + cuantas(fichas, 'cargarAreas') + cuantas(fichas, 'cargarFeriados'), 0);
+    assert.ok(fichas.llamadas.includes('getUsuarios'), 'la lista de usuarios se pide igual');
+
     const licencias = conLasDos(cargarPanel());
     licencias.contexto.window.location.hash = '#licencias';
     licencias.alCargar();
@@ -1373,6 +1430,7 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
     assert.equal(cuantas(licencias, 'cargarAreas'), 0);
     assert.equal(cuantas(licencias, 'cargarFeriados'), 0);
     assert.equal(cuantas(licencias, 'cargarDatito'), 0);
+    assert.equal(cuantas(licencias, 'cargarFichas'), 0);
   });
 
   it('sin fragmento, con #usuarios o con uno desconocido abre en Usuarios: no cambia de pestaña ni reescribe la dirección', () => {
@@ -1388,9 +1446,11 @@ describe('Configuración: las cinco pestañas y la pestaña en la dirección (sp
       assert.equal(cuantas(panel, 'cargarAreas'), 0, String(hash));
       assert.equal(cuantas(panel, 'cargarFeriados'), 0, String(hash));
       assert.equal(cuantas(panel, 'cargarDatito'), 0, String(hash));
+      assert.equal(cuantas(panel, 'cargarFichas'), 0, String(hash));
       assert.equal(panel.elemento('vista-areas').hidden, true, String(hash));
       assert.equal(panel.elemento('vista-feriados').hidden, true, String(hash));
       assert.equal(panel.elemento('vista-datito').hidden, true, String(hash));
+      assert.equal(panel.elemento('vista-fichas').hidden, true, String(hash));
     }
   });
 });

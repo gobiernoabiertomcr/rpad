@@ -1,12 +1,18 @@
 /**
  * Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, sección 3): bajar un archivo del portal y leer sus filas.
+ * Entrega 2 (spec 2026-12-01-datito-fichas-y-cuentas, sección 7): los dos cortes por separado, las fuentes y la columna `capa`.
  *
  * - `bajarArchivo(url, { base, fetch })`: solo del esquema y el host de la base del portal, con las redirecciones seguidas a
  *   mano (hasta 3, sin salir de ese host), un tiempo límite para todo el pedido y los bytes contados mientras llegan.
  * - `leerArchivo({ formato }, buffer)`: CSV, XLSX o GeoJSON (suelto o en un zip), según el formato del portal, en una tabla
- *   `{ columnas, filas, cortado }` de textos. Encabezados vacíos o repetidos, `columna_N` (N, su posición); celdas sin los
- *   espacios de los extremos y cortadas en 200 caracteres; hasta 30 columnas (las que el modelo puede recibir y en las que se
- *   busca) y 20.000 filas: lo que sigue no se lee y no es un error, pero `cortado` lo dice.
+ *   `{ columnas, filas, cortado, cortado_filas, cortado_columnas, fuentes }` de textos. Encabezados vacíos o repetidos,
+ *   `columna_N` (N, su posición); celdas sin los espacios de los extremos y cortadas en 200 caracteres; hasta 30 columnas (las
+ *   que el modelo puede recibir y en las que se busca) y 20.000 filas: lo que sigue no se lee y no es un error, pero
+ *   `cortado_filas` (pudo quedar una fila afuera) o `cortado_columnas` (quedó una columna con datos afuera) lo dicen, y
+ *   `cortado`, cualquiera de los dos.
+ *   `fuentes` son las hojas de un XLSX o los .geojson de un zip (un CSV o un GeoJSON suelto, una sola, con `nombre: null`):
+ *   `[{ nombre, columnas }]`, con las columnas que cada una sumó a la tabla, sin la fija (`hoja` o `capa`), en el orden en que
+ *   aparecen. Las fichas (la forma de un archivo) salen de ahí.
  * - Lo que no se puede bajar o leer termina en `ArchivoNoLegible`, con su motivo: 'host', 'tamano', 'tiempo', 'formato' o
  *   'roto'. Su mensaje es fijo; el error de abajo va en `cause`, solo para la consola.
  *
@@ -28,6 +34,8 @@
  * - exceljs ocupa unos 30 MB al cargarse: se carga recién con el primer XLSX. jszip, con el primer zip. Ninguno de los dos se
  *   importa al arrancar: este archivo llega a routes/index.js, y un despliegue a medias (sin «Run NPM Install») no puede
  *   tumbar el RPAD (Ruling 61). Si no se pueden cargar, el archivo no se puede leer ('roto').
+ * - `fuentes` no crece con los datos: una por hoja o capa abierta, cada una con a lo sumo las 30 columnas de la tabla, y esos
+ *   nombres son los mismos textos de la tabla (no una copia por fuente).
  */
 import { posix } from 'node:path';
 import { Readable } from 'node:stream';
@@ -212,37 +220,58 @@ const nuevoEncabezado = (celdas, reservados = []) => {
 
 /**
  * La tabla que se arma de a una fila, juntando fuentes por el nombre de la columna (las hojas de un libro, los .geojson de un
- * zip). `fijas` son las columnas del principio (`hoja`). Una columna nueva entra mientras haya lugar (30); sus celdas, si no,
- * se dejan. Una fila sin ningún dato fuera de las fijas no entra, salvo con `siempre` (un elemento de un GeoJSON es una fila
- * aunque no tenga properties).
- * `cortado` queda en true si algo no entró: una fila con dato después de la 20.000, un encabezado o una celda con dato sin
- * lugar entre las 30 columnas, o lo que el lector marque (`marcarCortada`).
+ * zip). `fijas` son las columnas del principio (`hoja`, `capa`). Una columna nueva entra mientras haya lugar (30); sus celdas,
+ * si no, se dejan. Una fila sin ningún dato fuera de las fijas no entra, salvo con `siempre` (un elemento de un GeoJSON es una
+ * fila aunque no tenga properties).
+ * Cada fuente empieza con `nuevaFuente(nombre)`, antes de leerla, y anota las columnas de la tabla que usa (por su encabezado
+ * o por sus celdas), sin las fijas, una vez cada una y en el orden en que aparecen.
+ * Dos cortes, por separado: `cortado_filas`, si pudo quedar una fila afuera (una fila después de la 20.000, o lo que el lector
+ * marque con `marcarCortadaPorFilas`), y `cortado_columnas`, si un encabezado o una celda con dato no tuvo lugar entre las 30
+ * columnas (o lo que marque con `marcarCortadaPorColumnas`). `cortado` es cualquiera de los dos.
  */
 const nuevaTabla = (fijas = []) => {
   const columnas = [...fijas];
   const indices = new Map(columnas.map((nombre, i) => [nombre, i]));
   const esFija = new Set(fijas);
   const filas = [];
-  let cortado = false;
+  const fuentes = [];
+  // La fuente que se está leyendo, con los índices de las columnas que ya anotó
+  let actual = null;
+  let cortadoFilas = false;
+  let cortadoColumnas = false;
   const indiceDe = (nombre) => {
-    if (indices.has(nombre)) return indices.get(nombre);
-    if (columnas.length >= TOPES_DE_LECTURA.columnas) return -1;
-    indices.set(nombre, columnas.length);
-    columnas.push(nombre);
-    return columnas.length - 1;
+    let indice = indices.get(nombre);
+    if (indice === undefined) {
+      if (columnas.length >= TOPES_DE_LECTURA.columnas) return -1;
+      indice = columnas.length;
+      indices.set(nombre, indice);
+      columnas.push(nombre);
+    }
+    // El nombre de la tabla, no el que llegó: las fuentes comparten los textos de la tabla
+    if (actual !== null && !esFija.has(nombre) && !actual.usadas.has(indice)) {
+      actual.usadas.add(indice);
+      actual.fuente.columnas.push(columnas[indice]);
+    }
+    return indice;
   };
   const llena = () => filas.length >= TOPES_DE_LECTURA.filas;
   return {
     llena,
-    marcarCortada: () => { cortado = true; },
+    marcarCortadaPorFilas: () => { cortadoFilas = true; },
+    marcarCortadaPorColumnas: () => { cortadoColumnas = true; },
+    nuevaFuente: (nombre) => {
+      const fuente = { nombre, columnas: [] };
+      fuentes.push(fuente);
+      actual = { fuente, usadas: new Set() };
+    },
     registrar: (nombres) => {
-      for (const nombre of nombres) if (indiceDe(nombre) < 0) cortado = true;
+      for (const nombre of nombres) if (indiceDe(nombre) < 0) cortadoColumnas = true;
     },
     // Suma una fila de pares [nombre, texto] (un iterable: no hace falta armar la lista entera). false si la tabla ya estaba
     // llena: el lector deja de leer
     agregar: (pares, { siempre = false } = {}) => {
       if (llena()) {
-        cortado = true;
+        cortadoFilas = true;
         return false;
       }
       const fila = [];
@@ -250,7 +279,7 @@ const nuevaTabla = (fijas = []) => {
       for (const [nombre, texto] of pares) {
         const indice = nombre === null ? -1 : indiceDe(nombre);
         if (indice < 0) {
-          if (texto !== '') cortado = true;
+          if (texto !== '') cortadoColumnas = true;
           continue;
         }
         fila[indice] = texto;
@@ -263,7 +292,10 @@ const nuevaTabla = (fijas = []) => {
       for (const fila of filas) {
         for (let i = 0; i < columnas.length; i++) fila[i] ??= '';
       }
-      return { columnas, filas, cortado };
+      return {
+        columnas, filas, cortado: cortadoFilas || cortadoColumnas, cortado_filas: cortadoFilas, cortado_columnas: cortadoColumnas,
+        fuentes
+      };
     }
   };
 };
@@ -417,6 +449,7 @@ export const leerCsv = conMotivo(async (entrada) => {
   let desde = 0;
   while (desde < texto.length && (texto[desde] === '\r' || texto[desde] === '\n')) desde++;
   const tabla = nuevaTabla();
+  tabla.nuevaFuente(null);
   let encabezado = null;
   for (const { valores, cortada } of filasCsv(texto, separadorDe(texto, desde), desde)) {
     const celdas = conDato(valores);
@@ -426,7 +459,7 @@ export const leerCsv = conMotivo(async (entrada) => {
     } else if (celdas.length > 0 && !tabla.agregar(celdas.map(([posicion, celda]) => [encabezado.nombre(posicion), celda]))) {
       break;
     }
-    if (cortada) tabla.marcarCortada();
+    if (cortada) tabla.marcarCortadaPorColumnas();
   }
   return tabla.resultado();
 });
@@ -624,7 +657,7 @@ const leerHoja = async (libro, hoja, partes, tabla, fecha1904) => {
       if (posicion <= TOPES_DE_LECTURA.columnas) valores[posicion - 1] = texto;
       else if (!cortada && limpiar(texto) !== '') cortada = true;
     });
-    if (cortada) tabla.marcarCortada();
+    if (cortada) tabla.marcarCortadaPorColumnas();
     const celdas = conDato(valores);
     if (celdas.length > 0 && encabezado === null) {
       encabezado = nuevoEncabezado(celdas, [COLUMNA_HOJA]);
@@ -639,6 +672,7 @@ const leerHoja = async (libro, hoja, partes, tabla, fecha1904) => {
 
 /**
  * Un XLSX: todas las hojas, en el orden de las pestañas, y cada fila con el nombre de su hoja en la primera columna, `hoja`.
+ * Cada hoja que se abre es una fuente, también una vacía (sin columnas); las que quedan sin abrir con la tabla llena, no.
  * Las fechas, como AAAA-MM-DD; los números, como texto, tal cual. Algo que no es un zip (un XLS viejo): 'formato'.
  */
 export const leerXlsx = conMotivo(async (entrada) => {
@@ -668,19 +702,23 @@ export const leerXlsx = conMotivo(async (entrada) => {
   const fecha1904 = Boolean(libro.properties?.model?.date1904);
   const tabla = nuevaTabla([COLUMNA_HOJA]);
   for (const hoja of hojasDe(libro)) {
-    // Llena, con hojas sin leer: puede haber más filas (si esas hojas estuvieran vacías, `cortado` sobra)
+    // Llena, con hojas sin leer: puede haber más filas (si esas hojas estuvieran vacías, `cortado_filas` sobra)
     if (tabla.llena()) {
-      tabla.marcarCortada();
+      tabla.marcarCortadaPorFilas();
       break;
     }
     const archivo = zip.file(hoja.ruta);
-    if (archivo && !(await leerHoja(libro, hoja, textoDe(archivo, presupuesto), tabla, fecha1904))) break;
+    if (!archivo) continue;
+    tabla.nuevaFuente(hoja.nombre);
+    if (!(await leerHoja(libro, hoja, textoDe(archivo, presupuesto), tabla, fecha1904))) break;
   }
   return tabla.resultado();
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // GeoJSON
+
+const COLUMNA_CAPA = 'capa';
 
 const textoDePropiedad = (valor) => {
   if (valor === null || valor === undefined) return '';
@@ -698,20 +736,25 @@ const demasiadasLlaves = (bytes) => {
   return false;
 };
 
-// Los [nombre, texto] de las properties de un elemento, de a uno: un elemento con 400.000 claves no arma 400.000 pares juntos
-function* paresDe(propiedades) {
+// Los [nombre, texto] de las properties de un elemento, de a uno: un elemento con 400.000 claves no arma 400.000 pares juntos.
+// Con `capa` (en un zip), primero la columna fija con su nombre, y una property que se llama como ella pasa a `columna_N`
+// (N, su posición), como `hoja` en un XLSX; una sin nombre, también
+function* paresDe(propiedades, capa) {
+  if (capa !== null) yield [COLUMNA_CAPA, capa];
   if (!esObjeto(propiedades)) return;
   let posicion = 0;
   for (const clave in propiedades) {
     if (!Object.hasOwn(propiedades, clave)) continue;
     posicion++;
-    yield [limpiar(clave) || `columna_${posicion}`, textoDePropiedad(propiedades[clave])];
+    const nombre = limpiar(clave);
+    const reservado = nombre === '' || (capa !== null && nombre === COLUMNA_CAPA);
+    yield [reservado ? `columna_${posicion}` : nombre, textoDePropiedad(propiedades[clave])];
   }
 }
 
-// Las properties de cada elemento de un GeoJSON (FeatureCollection o un Feature solo), sin la geometría. false si la tabla
-// se llenó
-const agregarGeojson = (tabla, bytes) => {
+// Las properties de cada elemento de un GeoJSON (FeatureCollection o un Feature solo), sin la geometría; en un zip, con el
+// nombre de su capa. false si la tabla se llenó
+const agregarGeojson = (tabla, bytes, capa = null) => {
   if (demasiadasLlaves(bytes)) throw new ArchivoNoLegible('tamano');
   let datos;
   try {
@@ -724,7 +767,7 @@ const agregarGeojson = (tabla, bytes) => {
   else if (esObjeto(datos) && datos.type === 'Feature') elementos = [datos];
   if (elementos === null) throw new ArchivoNoLegible('formato');
   for (const elemento of elementos) {
-    if (!tabla.agregar(paresDe(esObjeto(elemento) ? elemento.properties : null), { siempre: true })) return false;
+    if (!tabla.agregar(paresDe(esObjeto(elemento) ? elemento.properties : null, capa), { siempre: true })) return false;
   }
   return true;
 };
@@ -734,29 +777,36 @@ const esCapa = (entrada) => !entrada.dir && /\.geojson$/i.test(entrada.name)
   && !entrada.name.split('/').includes('__MACOSX') && !posix.basename(entrada.name).startsWith('._');
 
 /**
- * Un GeoJSON: las properties de cada elemento, sin la geometría. Si es un zip, junta los .geojson de adentro, de a uno;
- * un zip sin ninguno (un shapefile): 'formato'. Un JSON roto: 'roto'; un JSON que no es un GeoJSON: 'formato'.
+ * Un GeoJSON: las properties de cada elemento, sin la geometría. Si es un zip, junta los .geojson de adentro, de a uno, y
+ * cada fila lleva en la primera columna, `capa`, el nombre de su archivo sin carpetas (como `hoja` en un XLSX); cada uno que
+ * se abre es una fuente. Un GeoJSON suelto no tiene esa columna. Un zip sin ningún .geojson (un shapefile): 'formato'. Un
+ * JSON roto: 'roto'; un JSON que no es un GeoJSON: 'formato'.
  * Hasta 5 MB de GeoJSON (suelto o todos los del zip) y 500.000 { y [ en cada archivo: más, 'tamano'.
  */
 export const leerGeojson = conMotivo(async (entrada) => {
   const bytes = comoBytes(entrada);
   const enZip = esZip(bytes);
   if (bytes.length > (enZip ? TOPES_DE_LECTURA.descomprimido : TOPES_DE_LECTURA.geojson)) throw new ArchivoNoLegible('tamano');
-  const tabla = nuevaTabla();
   if (!enZip) {
+    const tabla = nuevaTabla();
+    tabla.nuevaFuente(null);
     agregarGeojson(tabla, bytes);
     return tabla.resultado();
   }
   const capas = Object.values((await abrirZip(bytes)).files).filter(esCapa);
   if (capas.length === 0) throw new ArchivoNoLegible('formato');
+  const tabla = nuevaTabla([COLUMNA_CAPA]);
   const presupuesto = nuevoPresupuesto(TOPES_DE_LECTURA.geojson);
   for (const capa of capas) {
-    // Llena, con .geojson sin leer: puede haber más filas (si esos archivos estuvieran vacíos, `cortado` sobra)
+    // Llena, con .geojson sin leer: puede haber más filas (si esos archivos estuvieran vacíos, `cortado_filas` sobra)
     if (tabla.llena()) {
-      tabla.marcarCortada();
+      tabla.marcarCortadaPorFilas();
       break;
     }
-    if (!agregarGeojson(tabla, await juntar(partesDe(capa, presupuesto)))) break;
+    // Una sola copia del nombre, que comparten todas las filas de la capa
+    const nombre = limpiar(posix.basename(capa.name));
+    tabla.nuevaFuente(nombre);
+    if (!agregarGeojson(tabla, await juntar(partesDe(capa, presupuesto)), nombre)) break;
   }
   return tabla.resultado();
 });
@@ -767,8 +817,9 @@ const LECTORES = Object.freeze({ CSV: leerCsv, XLSX: leerXlsx, GEOJSON: leerGeoj
 
 /**
  * Lee un archivo bajado según el formato de su recurso en el portal (CSV, XLSX o GEOJSON, sin importar mayúsculas ni
- * espacios): `{ columnas, filas, cortado }`, todo texto. `cortado` es true si se dejó de leer en la fila 20.000 o quedaron
- * columnas con datos fuera de las 30. Otro formato: 'formato'.
+ * espacios): `{ columnas, filas, cortado, cortado_filas, cortado_columnas, fuentes }`, todo texto. `cortado_filas` es true si
+ * se dejó de leer en la fila 20.000 (o quedaron hojas o capas sin abrir), `cortado_columnas` si quedaron columnas con datos
+ * fuera de las 30, y `cortado`, si alguno de los dos. Otro formato: 'formato'.
  */
 export const leerArchivo = async (recurso, buffer) => {
   const formato = String((esObjeto(recurso) ? recurso.formato : '') ?? '').trim().toUpperCase();

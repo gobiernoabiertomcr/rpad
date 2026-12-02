@@ -26,9 +26,10 @@ const VERSION = '20261204';
 // también se borra de ahí, spec 2026-10-28-mi-espacio-licencia-anulada, 2.1; lo que dice de la reiteración una licencia sin persona
 // autorizada, spec 2026-11-03-reiteracion-bimestral, 5; la ayuda del lector nombra El dato de la quincena, spec 2026-11-07-dato-quincena,
 // 11, con el número siguiente al más alto de este archivo; la quinta pestaña, Datito, que al mostrarla llama a cargarDatito de
-// datito-config.js, spec 2026-11-30-datito-en-datasets, 7, otra vez con el número siguiente al más alto): su versión es propia (solo
-// la usa configuracion.html; es independiente de VERSION_FERIADOS)
-const VERSION_PANTALLAS = '20261241';
+// datito-config.js, spec 2026-11-30-datito-en-datasets, 7, otra vez con el número siguiente al más alto; la sexta pestaña, Fichas de
+// Datito, que al mostrarla llama a cargarFichas de datito-fichas.js, spec 2026-12-01-datito-fichas-y-cuentas, 4.1, con el número
+// más alto de este archivo): su versión es propia (solo la usa configuracion.html; es independiente de VERSION_FERIADOS)
+const VERSION_PANTALLAS = '20261242';
 // areas.js (reescrito para la pestaña Áreas de Configuración, spec 2026-10-24-configuracion, 4 y 6), que en areas.html cargaba
 // ?v=20261204: un areas.js viejo en la caché con el HTML nuevo rompería la pestaña. Su versión es propia (solo la usa
 // configuracion.html)
@@ -127,12 +128,18 @@ const VERSION_DATO_QUINCENA = '20261239';
 // datito.js y datito.css (el panel de Datito en Datasets y en el detalle, spec 2026-11-30-datito-en-datasets, 1 y 9): una hoja
 // propia, solo en esas dos páginas, así no sube VERSION_CSS en las 15. El número siguiente al más alto de este archivo cuando se
 // crearon. Sus versiones son propias
-const VERSION_DATITO = '20261240';
-const VERSION_DATITO_CSS = '20261240';
+const VERSION_DATITO = '20261242';
+const VERSION_DATITO_CSS = '20261242';
 // datito-config.js (la pestaña Configuración → Datito, la quinta: el estado, los límites, el mes, los más consultados y lo que
 // falló, spec 2026-11-30-datito-en-datasets, 7): el número siguiente al más alto de este archivo cuando se creó (el mismo que
-// VERSION_PANTALLAS, que subió con ella; son independientes). Su versión es propia (solo la usa configuracion.html)
-const VERSION_DATITO_CONFIG = '20261241';
+// VERSION_PANTALLAS, que subió con ella; son independientes). Cambió después (el renglón «Cuentas», las cuentas hechas y sin ficha en
+// «El mes» y el archivo de una cuenta en «Lo que falló», spec 2026-12-01-datito-fichas-y-cuentas, 4.2). Su versión es propia (solo
+// la usa configuracion.html)
+const VERSION_DATITO_CONFIG = '20261242';
+// datito-fichas.js (la pestaña Configuración → Fichas de Datito, la sexta: la lista de los archivos y la ficha elegida, spec
+// 2026-12-01-datito-fichas-y-cuentas, 2 y 4.1): el número más alto de este archivo cuando se creó (el mismo que VERSION_PANTALLAS,
+// que subió con ella; son independientes). Su versión es propia (solo la usa configuracion.html)
+const VERSION_DATITO_FICHAS = '20261242';
 const DIRECTORIO = new URL('../public/', import.meta.url);
 const paginas = fs.readdirSync(DIRECTORIO).filter(nombre => nombre.endsWith('.html'));
 const leer = (pagina) => fs.readFileSync(new URL(pagina, DIRECTORIO), 'utf8');
@@ -187,7 +194,7 @@ describe('páginas', () => {
     // Todos, en el orden de siempre y a secas (sin defer ni otros atributos)
     assert.deepEqual(scripts, ['js/config.js', `js/auth.js?v=${VERSION}`, `js/main.js?v=${VERSION}`, `js/api.js?v=${VERSION}`,
       `js/usuarios.js?v=${VERSION_PANTALLAS}`, `js/areas.js?v=${VERSION_AREAS}`, `js/feriados.js?v=${VERSION_FERIADOS}`,
-      `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`]);
+      `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`, `js/datito-fichas.js?v=${VERSION_DATITO_FICHAS}`]);
     assert.equal(html.match(/<script\b/g).length, scripts.length, 'ningún <script> con otros atributos');
   });
 
@@ -201,16 +208,28 @@ describe('páginas', () => {
     assert.ok(Number(VERSION_FERIADOS) > Number(VERSION_REPORTES), 'mayor que la más alta cuando se sumó');
   });
 
-  // datito-config.js va al final, después de feriados.js: usuarios.js llama a su cargarDatito al mostrar la pestaña Datito (spec
+  // datito-config.js va después de feriados.js: usuarios.js llama a su cargarDatito al mostrar la pestaña Datito (spec
   // 2026-11-30-datito-en-datasets, 7 y 9)
-  it(`configuracion.html: datito-config.js con la versión ${VERSION_DATITO_CONFIG}, una sola vez, el último (después de feriados.js)`, () => {
+  it(`configuracion.html: datito-config.js con la versión ${VERSION_DATITO_CONFIG}, una sola vez, después de feriados.js`, () => {
     const scripts = [...leer('configuracion.html').matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
     assert.deepEqual(scripts.filter(src => src.startsWith('js/datito-config.js')), [`js/datito-config.js?v=${VERSION_DATITO_CONFIG}`]);
-    assert.equal(scripts.at(-1), `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`);
-    assert.equal(scripts.at(-2), `js/feriados.js?v=${VERSION_FERIADOS}`);
+    assert.equal(scripts.at(-2), `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`);
+    assert.equal(scripts.at(-3), `js/feriados.js?v=${VERSION_FERIADOS}`);
     // Solo Configuración la carga
     for (const pagina of paginas.filter(nombre => nombre !== 'configuracion.html')) {
       assert.doesNotMatch(leer(pagina), /datito-config\.js/, pagina);
+    }
+  });
+
+  // datito-fichas.js va al final, después de datito-config.js: usuarios.js llama a su cargarFichas al mostrar la pestaña Fichas de
+  // Datito (spec 2026-12-01-datito-fichas-y-cuentas, 4.1)
+  it(`configuracion.html: datito-fichas.js con la versión ${VERSION_DATITO_FICHAS}, una sola vez, el último (después de datito-config.js)`, () => {
+    const scripts = [...leer('configuracion.html').matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
+    assert.deepEqual(scripts.filter(src => src.startsWith('js/datito-fichas.js')), [`js/datito-fichas.js?v=${VERSION_DATITO_FICHAS}`]);
+    assert.equal(scripts.at(-1), `js/datito-fichas.js?v=${VERSION_DATITO_FICHAS}`);
+    assert.equal(scripts.at(-2), `js/datito-config.js?v=${VERSION_DATITO_CONFIG}`);
+    for (const pagina of paginas.filter(nombre => nombre !== 'configuracion.html')) {
+      assert.doesNotMatch(leer(pagina), /datito-fichas\.js/, pagina);
     }
   });
 
@@ -228,18 +247,18 @@ describe('páginas', () => {
 
     it('el título, la descripción y el h1 "Configuración" con la ruedita decorativa', () => {
       assert.ok(html().includes('<title>Configuración - RPAD</title>'));
-      assert.ok(html().includes('<meta name="description" content="Usuarios, licencias, áreas responsables, feriados y Datito del RPAD">'));
+      assert.ok(html().includes('<meta name="description" content="Usuarios, licencias, áreas responsables, feriados, Datito y las fichas de Datito del RPAD">'));
       const h1 = bloque(/<h1 class="page-title">[\s\S]*?<\/h1>/);
       assert.match(h1, /<svg aria-hidden="true"[^>]*><path d="M12\.22 2h-\.44/);
       assert.equal(h1.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<[^>]+>/g, '').trim(), 'Configuración');
     });
 
-    it('las pestañas Usuarios, Licencias, Áreas, Feriados y Datito; "Nueva área", oculta, después de "Nuevo usuario"; la vista Áreas, oculta, después de Licencias', () => {
+    it('las pestañas Usuarios, Licencias, Áreas, Feriados, Datito y Fichas de Datito; "Nueva área", oculta, después de "Nuevo usuario"; la vista Áreas, oculta, después de Licencias', () => {
       const pestanas = [...bloque(/<div class="usuario-pestanas pagina-pestanas" id="pagina-pestanas" role="tablist">[\s\S]*?<\/div>/)
         .matchAll(/<button type="button" class="usuario-pestana[^"]*" data-vista="([^"]+)" role="tab" aria-selected="(true|false)">([^<]+)<\/button>/g)]
         .map(([, vista, elegida, texto]) => [vista, elegida, texto]);
       assert.deepEqual(pestanas, [['usuarios', 'true', 'Usuarios'], ['licencias', 'false', 'Licencias'], ['areas', 'false', 'Áreas'],
-        ['feriados', 'false', 'Feriados'], ['datito', 'false', 'Datito']]);
+        ['feriados', 'false', 'Feriados'], ['datito', 'false', 'Datito'], ['fichas', 'false', 'Fichas de Datito']]);
       const posicion = (texto) => html().indexOf(texto);
       assert.match(html(), /<button type="button" class="btn btn-primary" id="btn-nueva-area" hidden>\s*<svg aria-hidden="true"[^>]*>[\s\S]*?<\/svg>\s*Nueva área\s*<\/button>/);
       assert.ok(posicion('id="btn-nuevo-usuario"') < posicion('id="btn-nueva-area"'), '"Nueva área" después de "Nuevo usuario"');
@@ -506,7 +525,8 @@ describe('páginas', () => {
   describe('configuracion.html: la pestaña Datito', () => {
     const html = () => leer('configuracion.html');
     const bloque = (patron) => html().match(patron)?.[0] ?? '';
-    const vista = () => bloque(/<div id="vista-datito" hidden>[\s\S]*?(?=\s*<!-- Footer -->)/);
+    // Hasta lo que sigue: la vista de las fichas (spec 2026-12-01-datito-fichas-y-cuentas, 4.1) y el footer
+    const vista = () => bloque(/<div id="vista-datito" hidden>[\s\S]*?(?=\s*<!-- (?:Fichas|Footer))/);
     const posicion = (texto) => html().indexOf(texto);
     const IDS_DE_DATITO = ['vista-datito', 'datito-aviso', 'datito-tarjetas', 'titulo-datito-estado', 'datito-estado', 'titulo-datito-mes',
       'datito-mes', 'titulo-datito-consultados', 'datito-consultados', 'titulo-datito-fallidas', 'datito-fallidas-cuenta', 'datito-fallidas',
@@ -583,6 +603,82 @@ describe('páginas', () => {
         }
       }
       assert.doesNotMatch(reglasDc.join('\n'), /text-transform:\s*uppercase/);
+    });
+  });
+
+  // La sexta pestaña (spec 2026-12-01-datito-fichas-y-cuentas, 4.1): la vista con los contenedores fijos donde datito-fichas.js arma
+  // la lista y la ficha, sin botón en el encabezado, y una sola región viva (#fichas-anuncio: lo que se vuelve a dibujar no lleva
+  // aria-live ni role="status")
+  describe('configuracion.html: la pestaña Fichas de Datito', () => {
+    const html = () => leer('configuracion.html');
+    const bloque = (patron) => html().match(patron)?.[0] ?? '';
+    const vista = () => bloque(/<div id="vista-fichas" hidden>[\s\S]*?(?=\s*<!-- Footer -->)/);
+    const posicion = (texto) => html().indexOf(texto);
+    const IDS_DE_FICHAS = ['vista-fichas', 'fichas-marco', 'titulo-fichas', 'fichas-cuenta', 'buscar-ficha', 'fichas-filtros',
+      'fichas-lista', 'fichas-detalle', 'fichas-anuncio'];
+
+    it('la vista, oculta, después de la de Datito y antes del footer; sin botón en el encabezado', () => {
+      assert.ok(html().includes('<div id="vista-fichas" hidden>'));
+      assert.ok(posicion('id="vista-datito"') < posicion('id="vista-fichas"'), 'Fichas de Datito después de Datito');
+      assert.ok(posicion('id="vista-fichas"') < posicion('<footer class="footer">'), 'dentro del contenido, antes del footer');
+      assert.ok(vista(), 'la vista se encuentra');
+      const encabezado = bloque(/<div class="page-header">[\s\S]*?(?=<div class="usuario-pestanas)/);
+      assert.doesNotMatch(encabezado, /fichas/i);
+    });
+
+    it('sus ids están una sola vez, dentro de la vista, y ninguno empieza con df- (los que arma datito-fichas.js) ni con dc-', () => {
+      const ids = [...html().matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], 'ningún id repetido');
+      for (const id of IDS_DE_FICHAS) {
+        assert.equal(ids.filter(otro => otro === id).length, 1, id);
+        assert.ok(id === 'vista-fichas' || vista().includes(`id="${id}"`), `${id} dentro de la vista`);
+      }
+      assert.deepEqual(ids.filter(id => id.startsWith('df-') || id.startsWith('dc-')), []);
+    });
+
+    it('la bajada, la lista (con el buscador, los filtros y su título enfocable) y la ficha elegida, una al lado de la otra', () => {
+      assert.ok(vista().includes('<p class="ar-bajada">Cada archivo del portal tiene una ficha que arma el sistema y revisa una persona de '
+        + 'administración. Sin ficha revisada, Datito no hace cuentas con ese archivo: muestra el dataset y el archivo para bajar.</p>'));
+      assert.match(vista(), /<div class="df-marco" id="fichas-marco">\s*<section class="ar-tarjeta df-lado" aria-labelledby="titulo-fichas">/);
+      assert.match(vista(), /<div class="ar-cabeza"><h2 id="titulo-fichas" tabindex="-1">Archivos<\/h2><span id="fichas-cuenta"><\/span><\/div>/);
+      assert.match(vista(), /<input type="search" id="buscar-ficha" placeholder="Buscá por archivo o dataset" aria-label="Buscar un archivo por su nombre o el de su dataset" autocomplete="off">/);
+      assert.match(vista(), /<div class="ar-chips df-chips" id="fichas-filtros" role="group" aria-label="Filtrar los archivos"><\/div>/);
+      assert.match(vista(), /<div class="df-lista" id="fichas-lista"><div class="loading"><div class="spinner"><\/div><\/div><\/div>/);
+      assert.match(vista(), /<section class="ar-tarjeta df-detalle" id="fichas-detalle" aria-label="La ficha del archivo elegido">\s*<p class="ar-vacio">Elegí un archivo de la lista para ver su ficha\.<\/p>\s*<\/section>/);
+    });
+
+    it('#fichas-anuncio es la única región viva de la vista, fuera de la lista y de la ficha', () => {
+      assert.match(vista(), /<p class="sr-only" id="fichas-anuncio" role="status"><\/p>/);
+      assert.equal(vista().match(/role="(status|alert|log)"/g)?.length, 1);
+      assert.doesNotMatch(vista(), /aria-live/);
+      const marco = bloque(/<div class="df-marco" id="fichas-marco">[\s\S]*?(?=\s*<p class="sr-only" id="fichas-anuncio")/);
+      assert.ok(marco && !marco.includes('fichas-anuncio'), 'fuera de la lista y de la ficha');
+    });
+
+    it('el foco visible de la vista, como el de Áreas, Feriados y Datito', () => {
+      const estilo = bloque(/<style>[\s\S]*?<\/style>/);
+      const anillo = 'outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 5px var(--sol-fuerte);';
+      assert.ok(estilo.includes(`#vista-fichas :focus-visible { ${anillo} }`));
+    });
+
+    // Se ve como Áreas, Feriados y Datito: sus estilos van en el mismo <style>, después de los de Datito y antes de las reglas del
+    // teléfono, y toda var() que usan se define en main.css o en este <style>
+    it('los estilos .df-* van después de los .dc-*, con los tokens que ya tiene la página; con movimiento reducido, nada se mueve', () => {
+      const estilo = bloque(/<style>[\s\S]*?<\/style>/);
+      const primeraDf = estilo.indexOf('.df-');
+      assert.ok(primeraDf > estilo.indexOf('#vista-datito :focus-visible'), 'después de los de Datito');
+      assert.ok(primeraDf < estilo.indexOf('@media (max-width: 960px)'), 'antes de las reglas de lo angosto');
+      const reglasDf = estilo.split('\n').filter(linea => linea.includes('.df-') || linea.includes('#vista-fichas') || linea.includes('#fichas-'));
+      assert.ok(reglasDf.length > 20, 'hay reglas .df-*');
+      const css = fs.readFileSync(new URL('../public/css/main.css', import.meta.url), 'utf8') + estilo;
+      for (const linea of reglasDf) {
+        for (const [, variable] of linea.matchAll(/var\((--[\w-]+)\)/g)) {
+          assert.ok(new RegExp(`${variable}\\s*:`).test(css), `${variable} definida`);
+        }
+      }
+      assert.doesNotMatch(reglasDf.join('\n'), /text-transform:\s*uppercase|transition|animation/);
+      // En el teléfono, la lista o la ficha; «Volver a la lista» solo ahí
+      assert.match(estilo, /@media \(max-width: 960px\) \{[\s\S]*?\.df-marco\.df-con-ficha \.df-lado \{ display: none; \}[\s\S]*?\.df-volver \{ display: inline-flex; \}/);
     });
   });
 

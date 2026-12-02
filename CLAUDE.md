@@ -61,7 +61,8 @@ public/                   # Frontend: una página HTML por pantalla
   js/main.js              # Carcasa: encabezado, menú lateral, año del footer
   css/main.css            # Carcasa, fuentes, tokens y estilos de administración (las 15 páginas con carcasa)
   css/publico.css         # Solo las 5 páginas públicas (index, datasets, dataset, calendario, contacto)
-  css/datito.css          # Solo datasets.html y dataset.html: el panel de Datito (js/datito.js; la pestaña de Configuración, js/datito-config.js)
+  css/datito.css          # Solo datasets.html y dataset.html: el panel de Datito (js/datito.js)
+  js/datito-config.js, js/datito-fichas.js  # Las pestañas de Configuración: Datito y Fichas de Datito (sus estilos, en configuracion.html)
   css/styles.css, layout.css, perfil.css  # Sin uso: no los carga ninguna página
 ```
 
@@ -103,6 +104,7 @@ Si tocás esto, leé este documento de `docs/temas/`:
 | Mi espacio: evento Personal (Público) | `mi-espacio-evento-publico.md` |
 | Mi espacio: nota de licencia en Word | `mi-espacio-nota-word.md` |
 | Datito en Datasets: el panel público con IA, sus límites, los archivos que lee y la pestaña Configuración → Datito | `datito.md` |
+| Datito: las cuentas, las fichas de los archivos y la pestaña Fichas de Datito | `datito-cuentas.md` |
 
 `miEspacioReglas.js`, `miEspacioResumen.js` y `mi-espacio.js` tienen todos los subtemas adentro: elegí por lo que vas a cambiar, no por el archivo.
 
