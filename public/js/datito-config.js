@@ -1,16 +1,15 @@
-// Pestaña Datito de Configuración (spec 2026-11-30-datito-en-datasets, 7): el estado (Apagado, Piloto o Público), el interruptor de
-// las cuentas (Apagadas, Piloto o Públicas, spec 2026-12-01-datito-fichas-y-cuentas, 4.2), si está la clave de la API, los tres
-// límites de preguntas, el uso del mes y del mes anterior con el gasto estimado (y las cuentas hechas y sin ficha), los datasets más
-// consultados y lo que falló (una cuenta, con el nombre de su archivo), con «Borrar». Lo que arma HTML y lo que calcula es puro y va
-// primero; lo que toca el DOM o la API, al final. Al cargarse solo declara (tests/datito-config-frontend.test.js lo carga en un vm).
-// En configuracion.html va después de feriados.js: sus nombres de nivel superior no se repiten con los de config.js, auth.js,
-// main.js, api.js, usuarios.js, areas.js ni feriados.js (un let o un const repetido rompe el segundo script entero, y una function
-// repetida pisa la otra). Escucha solo dentro de #vista-datito, con su propio atributo (data-borrar-datito), y los ids que arma
-// empiezan con dc-. #datito-anuncio es la única región viva de la vista: lo que se vuelve a dibujar no lleva aria-live.
+// Pestaña Datito de Configuración (spec 2026-11-30-datito-en-datasets, 7): el estado (Apagado, Piloto o Público), si está la clave
+// de la API, los tres límites de preguntas, el uso del mes y del mes anterior con el gasto estimado, los datasets más consultados y
+// lo que falló, con «Borrar». Lo que arma HTML y lo que calcula es puro y va primero; lo que toca el DOM o la API, al final. Al
+// cargarse solo declara (tests/datito-config-frontend.test.js lo carga en un vm). En configuracion.html va después de feriados.js:
+// sus nombres de nivel superior no se repiten con los de config.js, auth.js, main.js, api.js, usuarios.js, areas.js ni feriados.js
+// (un let o un const repetido rompe el segundo script entero, y una function repetida pisa la otra). Escucha solo dentro de
+// #vista-datito, con su propio atributo (data-borrar-datito), y los ids que arma empiezan con dc-. #datito-anuncio es la única región
+// viva de la vista: lo que se vuelve a dibujar no lleva aria-live.
 // El servidor manda (GET y PUT /api/datito/config, DELETE /api/datito/fallidas/:id): las cifras, el gasto (en USD y sin redondear: acá
-// solo se le da formato, Ruling 3), las fechas (cortadas como texto), el nombre del archivo y los mensajes de error se imprimen tal
-// cual, escapados. Las copias son la de los rangos y los mensajes de los límites (Ruling 14), que avisa antes de mandar (el servidor
-// valida igual), y la de las tres posiciones de las cuentas, atadas por paridad en el test.
+// solo se le da formato, Ruling 3), las fechas (cortadas como texto) y los mensajes de error se imprimen tal cual, escapados. La única
+// copia es la de los rangos y los mensajes de los límites (Ruling 14), atada por paridad en el test: avisa antes de mandar, y el
+// servidor valida igual.
 
 // =====================================================
 // Las constantes
@@ -28,19 +27,13 @@ const MENSAJES_DE_LIMITES_DATITO = Object.freeze({
 });
 // Los tres estados (ESTADOS del servidor), con su nombre
 const ESTADOS_DE_DATITO = Object.freeze([['apagado', 'Apagado'], ['piloto', 'Piloto'], ['publico', 'Público']]);
-// Las tres posiciones del interruptor de las cuentas (ESTADOS_DE_CUENTAS del servidor, spec 2026-12-01-datito-fichas-y-cuentas, 3.1),
-// en su orden y con su nombre (atadas por paridad en el test)
-const CUENTAS_DE_DATITO = Object.freeze([['apagadas', 'Apagadas'], ['piloto', 'Piloto'], ['publicas', 'Públicas']]);
 const ROTULOS_DE_LIMITES_DATITO = Object.freeze({
   persona_hora: 'Por persona, por hora', conexion_hora: 'Por conexión, por hora', sitio_dia: 'En todo el sitio, por día'
 });
-// Las filas del mes (las columnas de datito_uso que nombra la spec; las llamadas al modelo no), y después el gasto. Las dos de las
-// cuentas (spec 2026-12-01-datito-fichas-y-cuentas, 4.2) van con las respuestas: «Respuestas redactadas con IA» no las incluye
+// Las filas del mes (las columnas de datito_uso que nombra la spec; las llamadas al modelo no), y después el gasto
 const FILAS_DEL_MES_DATITO = Object.freeze([
   ['preguntas', 'Preguntas'],
   ['redactadas', 'Respuestas redactadas con IA'],
-  ['cuentas', 'Cuentas hechas'],
-  ['cuentas_sin_ficha', 'Cuentas sin ficha'],
   ['errores', 'Errores'],
   ['archivos_no_leidos', 'Archivos no leídos'],
   ['votos_si', '«Sí» de «¿Te sirvió?»'],
@@ -57,12 +50,9 @@ const MOTIVOS_DE_DATITO = Object.freeze({
   cuenta: Object.freeze(['Pide una cuenta', 'Pide una cuenta sobre ']),
   no_sirvio: Object.freeze(['No le sirvió la respuesta', 'No le sirvió la respuesta sobre '])
 });
-// Los textos de la pestaña. Los de la spec (7, y 4.2 de la de las cuentas) van tal cual
+// Los textos de la pestaña. Los de la spec (7) van tal cual
 const TEXTOS_DE_DATITO_CONFIG = Object.freeze({
   ayuda_del_estado: 'Piloto: solo lo ve administración con la sesión iniciada.',
-  ayuda_de_las_cuentas: 'Piloto: solo administración con la sesión iniciada. Sin ficha revisada, ningún archivo suma.',
-  // Con Datito en Piloto y las cuentas en Públicas (spec 2026-12-01-datito-fichas-y-cuentas, 3.1): lo dice y no traba
-  cuentas_como_piloto: 'Con Datito en Piloto, las cuentas Públicas valen como Piloto: Datito ya es solo para administración.',
   con_clave: 'La clave de la API está cargada',
   sin_clave: 'Falta la clave de la API (variable ANTHROPIC_API_KEY en Setup Node.js App)',
   nota_del_gasto: 'Estimado, sin impuestos. El gasto real está en la Consola de Anthropic.',
@@ -125,13 +115,11 @@ const leerLimites = (valores) => {
   return { ok: true, limites };
 };
 
-// El cuerpo del PUT: solo lo que cambió respecto de la configuración que llegó (`estado`, si es uno de los tres y otro; `cuentas`,
-// lo mismo con las tres de CUENTAS_DE_DATITO; `limites`, solo los distintos). Vacío si no cambió nada (Ruling 12: la página ni lo
-// manda). Sin `cuentas` (ninguna elegida), no van: el servidor no toca lo que no llega
-const cambiosDeDatito = (config, estado, limites, cuentas) => {
+// El cuerpo del PUT: solo lo que cambió respecto de la configuración que llegó (`estado`, si es uno de los tres y otro; `limites`,
+// solo los distintos). Vacío si no cambió nada (Ruling 12: la página ni lo manda)
+const cambiosDeDatito = (config, estado, limites) => {
   const cambios = {};
   if (ESTADOS_DE_DATITO.some(([clave]) => clave === estado) && estado !== config?.estado) cambios.estado = estado;
-  if (CUENTAS_DE_DATITO.some(([clave]) => clave === cuentas) && cuentas !== config?.cuentas) cambios.cuentas = cuentas;
   const distintos = Object.keys(RANGOS_DE_DATITO)
     .filter((clave) => Number.isSafeInteger(limites?.[clave]) && limites[clave] !== config?.limites?.[clave]);
   if (distintos.length > 0) cambios.limites = Object.fromEntries(distintos.map((clave) => [clave, limites[clave]]));
@@ -146,19 +134,13 @@ const textoDelCambioDatito = (config) => {
   return `Último cambio: ${quien}el ${cuando.fecha} a las ${cuando.hora}.`;
 };
 
-// La tarjeta «Estado y límites»: el formulario con los tres estados y su ayuda, las tres posiciones de las cuentas con la suya, la
-// clave (nunca se muestra: solo si está), los tres límites con su rango, quién lo cambió y cuándo, y «Guardar». Solo imprime los
-// campos que conoce de la configuración: el estado y las cuentas que llegan solo eligen una opción (nunca se imprimen), y unos que
-// no se conocen no eligen ninguna. La nota de las cuentas que valen como Piloto sale con lo guardado (Datito en Piloto y las
-// cuentas en Públicas), no con lo elegido sin guardar
+// La tarjeta «Estado y límites»: el formulario con los tres estados y su ayuda, la clave (nunca se muestra: solo si está), los tres
+// límites con su rango, quién lo cambió y cuándo, y «Guardar». Solo imprime los campos que conoce de la configuración
 const htmlDelEstado = (config) => {
   const datos = esObjetoDatito(config) ? config : {};
   const limites = esObjetoDatito(datos.limites) ? datos.limites : {};
   const estados = ESTADOS_DE_DATITO.map(([clave, nombre]) => `
         <label class="ar-ambito"><input type="radio" name="dc-estado" value="${clave}" id="dc-estado-${clave}"${datos.estado === clave ? ' checked' : ''}><b>${nombre}</b></label>`).join('');
-  const cuentas = CUENTAS_DE_DATITO.map(([clave, nombre]) => `
-        <label class="ar-ambito"><input type="radio" name="dc-cuentas" value="${clave}" id="dc-cuentas-${clave}"${datos.cuentas === clave ? ' checked' : ''}><b>${nombre}</b></label>`).join('');
-  const comoPiloto = datos.estado === 'piloto' && datos.cuentas === 'publicas';
   const clave = datos.hay_clave === true
     ? `<p class="dc-clave dc-clave-cargada" id="dc-clave">${ICONOS_DE_DATITO_CONFIG.cargada}<span>${escDatito(TEXTOS_DE_DATITO_CONFIG.con_clave)}</span></p>`
     : `<p class="dc-clave dc-clave-falta" id="dc-clave">${ICONOS_DE_DATITO_CONFIG.falta}<span>${escDatito(TEXTOS_DE_DATITO_CONFIG.sin_clave)}</span></p>`;
@@ -177,13 +159,6 @@ const htmlDelEstado = (config) => {
       <div class="ar-ambitos dc-estados">${estados}
       </div>
       <p class="form-hint" id="dc-estado-ayuda">${escDatito(TEXTOS_DE_DATITO_CONFIG.ayuda_del_estado)}</p>
-    </fieldset>
-    <fieldset class="dc-grupo" aria-describedby="dc-cuentas-ayuda${comoPiloto ? ' dc-cuentas-nota' : ''}">
-      <legend class="form-label">Cuentas</legend>
-      <div class="ar-ambitos dc-estados">${cuentas}
-      </div>
-      <p class="form-hint" id="dc-cuentas-ayuda">${escDatito(TEXTOS_DE_DATITO_CONFIG.ayuda_de_las_cuentas)}</p>${comoPiloto ? `
-      <p class="form-hint" id="dc-cuentas-nota">${escDatito(TEXTOS_DE_DATITO_CONFIG.cuentas_como_piloto)}</p>` : ''}
     </fieldset>
     ${clave}
     <fieldset class="dc-grupo">
@@ -227,17 +202,13 @@ const htmlDeConsultados = (lista) => {
   </table></div>`;
 };
 
-// El motivo de una pregunta guardada, con el título de su dataset si lo tiene; uno que no se conoce, tal cual (texto plano). Una
-// cuenta suma el nombre de su archivo, si la API lo trae (spec 2026-12-01-datito-fichas-y-cuentas, 4.2: `archivo`, del catálogo
-// guardado; sin nombre en el portal, su formato): «Pide una cuenta sobre <dataset> (archivo <nombre>)»
+// El motivo de una pregunta guardada, con el título de su dataset si lo tiene; uno que no se conoce, tal cual (texto plano)
 const motivoDeFallida = (fallida) => {
   const titulo = typeof fallida?.titulo === 'string' && fallida.titulo !== '' ? fallida.titulo : null;
   const motivo = textoDatito(fallida?.motivo);
   if (!Object.hasOwn(MOTIVOS_DE_DATITO, motivo)) return motivo;
   const [sinDataset, conDataset] = MOTIVOS_DE_DATITO[motivo];
-  const texto = titulo === null ? sinDataset : `${conDataset}${titulo}`;
-  const archivo = motivo === 'cuenta' && typeof fallida.archivo === 'string' ? fallida.archivo.trim() : '';
-  return archivo === '' ? texto : `${texto} (archivo ${archivo})`;
+  return titulo === null ? sinDataset : `${conDataset}${titulo}`;
 };
 
 const htmlDeFallidaDatito = (fallida) => {
@@ -420,23 +391,21 @@ function limpiarErrorDatito(campo) {
   error.hidden = true;
 }
 
-// «Guardar»: los límites se controlan antes de mandar (con los mensajes del servidor); se manda solo lo que cambió (el estado, las
-// cuentas y los límites, en el mismo PUT), y sin cambios no se pide nada. El botón queda deshabilitado hasta la respuesta, y un
-// segundo envío mientras tanto no hace nada. Una lectura que salió antes no pisa lo guardado. El 400 del servidor marca su campo
-// con su mensaje, tal cual (uno de los límites; el del estado o el de las cuentas, solo el aviso)
+// «Guardar»: los límites se controlan antes de mandar (con los mensajes del servidor); se manda solo lo que cambió, y sin cambios no
+// se pide nada. El botón queda deshabilitado hasta la respuesta, y un segundo envío mientras tanto no hace nada. Una lectura que salió
+// antes no pisa lo guardado. El 400 del servidor marca su campo con su mensaje, tal cual
 async function guardarDatito(evento) {
   evento?.preventDefault?.();
   if (guardandoDatito || configDeDatito === null) return;
   for (const campo of Object.keys(RANGOS_DE_DATITO)) limpiarErrorDatito(campo);
   const estado = ESTADOS_DE_DATITO.map(([clave]) => clave).find((clave) => porIdDatito(`dc-estado-${clave}`)?.checked === true) ?? null;
-  const cuentas = CUENTAS_DE_DATITO.map(([clave]) => clave).find((clave) => porIdDatito(`dc-cuentas-${clave}`)?.checked === true) ?? null;
   const lectura = leerLimites(Object.fromEntries(Object.keys(RANGOS_DE_DATITO).map((clave) => [clave, porIdDatito(`dc-${clave}`)?.value])));
   if (!lectura.ok) {
     ponerErrorDatito(lectura.campo, lectura.mensaje);
     avisarDatito(lectura.mensaje, 'error');
     return;
   }
-  const cambios = cambiosDeDatito(configDeDatito, estado, lectura.limites, cuentas);
+  const cambios = cambiosDeDatito(configDeDatito, estado, lectura.limites);
   if (Object.keys(cambios).length === 0) {
     avisarDatito(TEXTOS_DE_DATITO_CONFIG.sin_cambios, 'info');
     return;

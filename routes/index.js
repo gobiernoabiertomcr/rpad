@@ -152,8 +152,7 @@ import {
 } from '../controllers/datoQuincenaCorreoController.js';
 import { votar } from '../controllers/datoQuincenaVotacionController.js';
 import {
-  estadoDeDatito, preguntarADatito, votarRespuesta, leerConfigDeDatito, cambiarConfigDeDatito, borrarFallidaDeDatito,
-  verFichasDeDatito, abrirFichaDeDatito, cambiarFichaDeDatito
+  estadoDeDatito, preguntarADatito, votarRespuesta, leerConfigDeDatito, cambiarConfigDeDatito, borrarFallidaDeDatito
 } from '../controllers/datitoController.js';
 
 const router = Router();
@@ -424,11 +423,6 @@ router.post('/datito/sirvio', limiteDatito, votarRespuesta);
 router.get('/datito/config', authMiddleware, adminOnly, leerConfigDeDatito);
 router.put('/datito/config', authMiddleware, adminOnly, cambiarConfigDeDatito);
 router.delete('/datito/fallidas/:id', authMiddleware, adminOnly, borrarFallidaDeDatito);
-// Configuración → «Fichas de Datito» (spec 2026-12-01-datito-fichas-y-cuentas, 4.3): solo administración, también con Datito
-// apagado. Abrir es un POST porque escribe (el borrador, el estado, la propuesta de los nombres)
-router.get('/datito/fichas', authMiddleware, adminOnly, verFichasDeDatito);
-router.post('/datito/fichas/:recurso_id/abrir', authMiddleware, adminOnly, abrirFichaDeDatito);
-router.put('/datito/fichas/:recurso_id', authMiddleware, adminOnly, cambiarFichaDeDatito);
 
 // =====================================================
 // Cron (protegido por clave secreta)

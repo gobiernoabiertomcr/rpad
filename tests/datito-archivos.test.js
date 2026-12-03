@@ -1,6 +1,5 @@
 // Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, sección 3): bajar un archivo del portal y leer sus
-// filas, con los topes; y entrega 2 (spec 2026-12-01-datito-fichas-y-cuentas, sección 7): los dos cortes, las fuentes y la
-// columna `capa`. Sin red ni base: `fetch` falso, con el `AbortSignal.timeout` real y un plazo corto cuando un test
+// filas, con los topes. Sin red ni base: `fetch` falso, con el `AbortSignal.timeout` real y un plazo corto cuando un test
 // necesita que venza (como tests/andino.test.js). Los archivos son inventados: los CSV y el GeoJSON de
 // tests/fixtures/datito/, y los XLSX y los zips se arman acá con exceljs y jszip.
 import { describe, it, before, after, afterEach, mock } from 'node:test';
@@ -248,21 +247,16 @@ describe('bajarArchivo: el tiempo límite', () => {
   });
 });
 
-// La tabla de una sola fuente (un CSV, un GeoJSON suelto), en la forma del lector: su única fuente, sin nombre, tiene las
-// columnas de la tabla
-const deUnaFuente = ({ columnas, filas, cortado_filas = false, cortado_columnas = false }) => ({
-  columnas, filas, cortado: cortado_filas || cortado_columnas, cortado_filas, cortado_columnas, fuentes: [{ nombre: null, columnas }]
-});
-
 // Los cuatro CSV de tests/fixtures/datito/ tienen la misma tabla
-const TABLA_CSV = deUnaFuente({
+const TABLA_CSV = {
   columnas: ['Barrio', 'Dirección', 'Vacantes', 'Observación'],
   filas: [
     ['Centro', 'Av. Siempreviva 742', '12', 'Turno mañana'],
     ['Ñandú Sur', 'Calle Falsa 123, local 4', '1.250', 'Sala "Pingüino"\ncon rampa'],
     ['Villa Ficticia', 'Pasaje Ébano 9', '0', 'Cuota – 5 €']
-  ]
-});
+  ],
+  cortado: false
+};
 
 describe('leerArchivo: el formato', () => {
   it('despacha por el formato del portal, sin importar mayúsculas ni espacios', async () => {
@@ -305,53 +299,55 @@ describe('leerCsv', () => {
     const celda = Buffer.from(bytes);
     const csv = Buffer.concat([Buffer.from('texto\n'), celda, Buffer.from('\n')]);
     const esperado = new TextDecoder('windows-1252').decode(celda).trim();
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({ columnas: ['texto'], filas: [[esperado]] }));
+    assert.deepEqual(await leerCsv(csv), { columnas: ['texto'], filas: [[esperado]], cortado: false });
   });
 
   it('separador tabulación', async () => {
     const csv = Buffer.from('nombre\tcantidad\nPlaza Ñandú\t3\n');
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({ columnas: ['nombre', 'cantidad'], filas: [['Plaza Ñandú', '3']] }));
+    assert.deepEqual(await leerCsv(csv), { columnas: ['nombre', 'cantidad'], filas: [['Plaza Ñandú', '3']], cortado: false });
   });
 
   it('el separador sale de contar en la primera línea, sin lo que está entre comillas', async () => {
     const csv = Buffer.from('"a,b,c";d;e\n1;2;3\n');
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({ columnas: ['a,b,c', 'd', 'e'], filas: [['1', '2', '3']] }));
+    assert.deepEqual(await leerCsv(csv), { columnas: ['a,b,c', 'd', 'e'], filas: [['1', '2', '3']], cortado: false });
   });
 
   it('una sola columna', async () => {
-    assert.deepEqual(await leerCsv(Buffer.from('nombre\nUno\nDos')), deUnaFuente({ columnas: ['nombre'], filas: [['Uno'], ['Dos']] }));
+    assert.deepEqual(await leerCsv(Buffer.from('nombre\nUno\nDos')), { columnas: ['nombre'], filas: [['Uno'], ['Dos']], cortado: false });
   });
 
   it('encabezados vacíos o repetidos pasan a columna_N, con N su posición', async () => {
     const csv = Buffer.from('nombre,,nombre, cantidad ,columna_2\nA,B,C,D,E\n');
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({
+    assert.deepEqual(await leerCsv(csv), {
       columnas: ['nombre', 'columna_2_2', 'columna_3', 'cantidad', 'columna_2'],
-      filas: [['A', 'B', 'C', 'D', 'E']]
-    }));
+      filas: [['A', 'B', 'C', 'D', 'E']],
+      cortado: false
+    });
   });
 
   it('las filas vacías, al principio o en el medio, no cuentan; las cortas se completan y lo de más con dato suma columna', async () => {
     const csv = Buffer.from('\r\n\r\na;b\r\n;\r\n1\r\n\r\n2;3;;\r\n4;5;6\r\n');
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({
+    assert.deepEqual(await leerCsv(csv), {
       columnas: ['a', 'b', 'columna_3'],
-      filas: [['1', '', ''], ['2', '3', ''], ['4', '5', '6']]
-    }));
+      filas: [['1', '', ''], ['2', '3', ''], ['4', '5', '6']],
+      cortado: false
+    });
   });
 
   it('CR solo también corta la fila, y los espacios de los extremos de cada celda se sacan', async () => {
     const csv = Buffer.from('a,b\r  uno  ,  dos\r');
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({ columnas: ['a', 'b'], filas: [['uno', 'dos']] }));
+    assert.deepEqual(await leerCsv(csv), { columnas: ['a', 'b'], filas: [['uno', 'dos']], cortado: false });
   });
 
   it('unas comillas sin cerrar toman lo que queda del archivo', async () => {
     const csv = Buffer.from('a,b\n1,"sin cerrar\n2,3\n');
-    assert.deepEqual(await leerCsv(csv), deUnaFuente({ columnas: ['a', 'b'], filas: [['1', 'sin cerrar\n2,3']] }));
+    assert.deepEqual(await leerCsv(csv), { columnas: ['a', 'b'], filas: [['1', 'sin cerrar\n2,3']], cortado: false });
   });
 
   it('un archivo vacío, o solo con encabezados', async () => {
-    assert.deepEqual(await leerCsv(Buffer.alloc(0)), deUnaFuente({ columnas: [], filas: [] }));
-    assert.deepEqual(await leerCsv(Buffer.from('﻿')), deUnaFuente({ columnas: [], filas: [] }));
-    assert.deepEqual(await leerCsv(Buffer.from('a;b\n')), deUnaFuente({ columnas: ['a', 'b'], filas: [] }));
+    assert.deepEqual(await leerCsv(Buffer.alloc(0)), { columnas: [], filas: [], cortado: false });
+    assert.deepEqual(await leerCsv(Buffer.from('﻿')), { columnas: [], filas: [], cortado: false });
+    assert.deepEqual(await leerCsv(Buffer.from('a;b\n')), { columnas: ['a', 'b'], filas: [], cortado: false });
   });
 
   it('las celdas se cortan en 200 caracteres, contados como letras y no como unidades de UTF-16', async () => {
@@ -369,7 +365,9 @@ describe('leerCsv', () => {
     const encabezados = Array.from({ length: 35 }, (_, i) => `c${i + 1}`);
     const valores = Array.from({ length: 35 }, (_, i) => String(i + 1));
     const tabla = await leerCsv(Buffer.from(`${encabezados.join(',')}\n${valores.join(',')}\n`));
-    assert.deepEqual(tabla, deUnaFuente({ columnas: encabezados.slice(0, 30), filas: [valores.slice(0, 30)], cortado_columnas: true }));
+    assert.deepEqual(tabla.columnas, encabezados.slice(0, 30));
+    assert.deepEqual(tabla.filas, [valores.slice(0, 30)]);
+    assert.equal(tabla.cortado, true);
   });
 
   it('pasada la columna 30, separadores sin nada no cortan la tabla', async () => {
@@ -378,7 +376,6 @@ describe('leerCsv', () => {
     const tabla = await leerCsv(Buffer.from(`${encabezados.join(';')};;;\n${valores.join(';')};;;  ;""\n`));
     assert.deepEqual(tabla.filas, [valores]);
     assert.equal(tabla.cortado, false);
-    assert.equal(tabla.cortado_columnas, false);
   });
 
   it('lo que pasa de la columna 30 se saltea respetando las comillas: un salto de línea adentro no arma otra fila', async () => {
@@ -390,7 +387,6 @@ describe('leerCsv', () => {
     const tabla = await leerCsv(Buffer.from(csv));
     assert.deepEqual(tabla.filas, [primera, segunda]);
     assert.equal(tabla.cortado, true);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [false, true]);
   });
 
   it('una línea de 3 MB con un millón y medio de campos: 30 columnas', async () => {
@@ -400,13 +396,10 @@ describe('leerCsv', () => {
     assert.deepEqual(tabla.columnas.slice(0, 2), ['c1', 'c2']);
     assert.deepEqual(tabla.filas, []);
     assert.equal(tabla.cortado, true);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [false, true]);
-    assert.deepEqual(tabla.fuentes, [{ nombre: null, columnas: tabla.columnas }], 'la fuente, con las 30 que entraron');
     const conFila = await leerCsv(Buffer.from(`a;b\n${'x;'.repeat(1_500_000)}`));
     assert.deepEqual(conFila.columnas, ['a', 'b', ...Array.from({ length: 28 }, (_, i) => `columna_${i + 3}`)]);
     assert.deepEqual(conFila.filas, [Array(30).fill('x')]);
     assert.equal(conFila.cortado, true);
-    assert.deepEqual([conFila.cortado_filas, conFila.cortado_columnas], [false, true]);
   });
 
   it('filasCsv separa hasta 30 campos por fila y guarda hasta 800 caracteres de cada uno', () => {
@@ -425,7 +418,6 @@ describe('leerCsv', () => {
     const tabla = await leerCsv(Buffer.from(`a,b\n"${'""'.repeat(1_450_000)}",2\n`));
     assert.deepEqual(tabla.filas, [['"'.repeat(200), '2']]);
     assert.equal(tabla.cortado, false);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [false, false]);
   });
 
   it('20.001 filas se cortan en 20.000, sin error, y la tabla queda cortada', async () => {
@@ -434,7 +426,6 @@ describe('leerCsv', () => {
     assert.equal(tabla.filas.length, 20000);
     assert.deepEqual(tabla.filas.at(-1), ['fila 20000', '20000']);
     assert.equal(tabla.cortado, true);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [true, false]);
   });
 
   it('20.000 filas justas, con líneas vacías al final: la tabla no queda cortada', async () => {
@@ -442,24 +433,6 @@ describe('leerCsv', () => {
     const tabla = await leerCsv(Buffer.from(lineas.join('\n')));
     assert.equal(tabla.filas.length, 20000);
     assert.equal(tabla.cortado, false);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [false, false]);
-  });
-
-  it('los dos cortes por separado: las filas, las columnas o los dos; `cortado` es la suma', async () => {
-    const fila = (n, columnas) => Array.from({ length: columnas }, (_, i) => `${n}-${i + 1}`).join(',');
-    const encabezados = (columnas) => Array.from({ length: columnas }, (_, i) => `c${i + 1}`).join(',');
-    const csvDe = (filas, columnas) => Buffer.from(
-      [encabezados(columnas), ...Array.from({ length: filas }, (_, n) => fila(n + 1, columnas))].join('\n')
-    );
-    const cortes = ({ cortado, cortado_filas: filas, cortado_columnas: columnas }) => ({ cortado, filas, columnas });
-    assert.deepEqual(cortes(await leerCsv(csvDe(3, 30))), { cortado: false, filas: false, columnas: false });
-    assert.deepEqual(cortes(await leerCsv(csvDe(20001, 30))), { cortado: true, filas: true, columnas: false });
-    assert.deepEqual(cortes(await leerCsv(csvDe(3, 31))), { cortado: true, filas: false, columnas: true });
-    assert.deepEqual(cortes(await leerCsv(csvDe(20001, 31))), { cortado: true, filas: true, columnas: true });
-    // Un encabezado 31 sin ninguna fila también deja afuera una columna
-    assert.deepEqual(cortes(await leerCsv(csvDe(0, 31))), { cortado: true, filas: false, columnas: true });
-    // Una celda 31 con dato en una fila, con 30 encabezados
-    assert.deepEqual(cortes(await leerCsv(Buffer.from(`${encabezados(30)}\n${fila(1, 31)}\n`))), { cortado: true, filas: false, columnas: true });
   });
 
   it('más de 15 MB: \'tamano\'', async () => {
@@ -503,13 +476,7 @@ const TABLA_DOS_HOJAS = {
     ['Escuelas', 'Escuela Pingüino', '2025-12-01', '300', '', '', '', ''],
     ['Jardines 2026', 'Jardín Ébano', '', '45', 'Mañana', 'true', 'Ficha', '90']
   ],
-  cortado: false,
-  cortado_filas: false,
-  cortado_columnas: false,
-  fuentes: [
-    { nombre: 'Escuelas', columnas: ['Nombre', 'Fecha de apertura', 'Matrícula'] },
-    { nombre: 'Jardines 2026', columnas: ['Nombre', 'Matrícula', 'Turno', 'Abierto', 'Sitio', 'Doble'] }
-  ]
+  cortado: false
 };
 
 // Rearma un zip con sus entradas en otro orden (las de `alFinal`, últimas), como lo guarda Excel
@@ -553,26 +520,6 @@ describe('leerXlsx', () => {
     assert.deepEqual(await leerArchivo({ formato: 'xlsx' }, bytes), TABLA_DOS_HOJAS);
   });
 
-  it('cada hoja es una fuente, con su nombre y sus columnas en su orden, sin `hoja`; una hoja vacía, sin columnas', async () => {
-    const bytes = await xlsxDe((libro) => {
-      DOS_HOJAS(libro);
-      libro.addWorksheet('Vacía');
-      const repetida = libro.addWorksheet('Otra vez');
-      repetida.addRow(['Turno', 'Nombre', '', 'hoja']);
-      repetida.addRow(['Tarde', 'Escuela Ñire', 'sin título', 'x']);
-    });
-    const tabla = await leerXlsx(bytes);
-    assert.deepEqual(tabla.fuentes, [
-      ...TABLA_DOS_HOJAS.fuentes,
-      { nombre: 'Vacía', columnas: [] },
-      // Como quedaron en la tabla: la 3 sin encabezado y `hoja`, reservada, pasan a columna_N
-      { nombre: 'Otra vez', columnas: ['Turno', 'Nombre', 'columna_3', 'columna_4'] }
-    ]);
-    assert.deepEqual(tabla.columnas, [...TABLA_DOS_HOJAS.columnas, 'columna_3', 'columna_4']);
-    assert.deepEqual(tabla.filas.at(-1), ['Otra vez', 'Escuela Ñire', '', '', 'Tarde', '', '', '', 'sin título', 'x']);
-    assert.deepEqual([tabla.cortado, tabla.cortado_filas, tabla.cortado_columnas], [false, false, false]);
-  });
-
   it('con la primera fila vacía, los encabezados son los de la primera fila con algo; vacíos o repetidos, columna_N', async () => {
     const bytes = await xlsxDe((libro) => {
       const hoja = libro.addWorksheet('Datos');
@@ -588,17 +535,13 @@ describe('leerXlsx', () => {
       hoja.getCell('G3').value = 'más allá';
       hoja.getCell('A5').value = 'Plaza Ñire';
     });
-    const columnas = ['Nombre', 'columna_2', 'columna_3', 'Monto', 'columna_5', 'columna_7'];
     assert.deepEqual(await leerXlsx(bytes), {
-      columnas: ['hoja', ...columnas],
+      columnas: ['hoja', 'Nombre', 'columna_2', 'columna_3', 'Monto', 'columna_5', 'columna_7'],
       filas: [
         ['Datos', 'Plaza Ñandú', 'Plaza Ébano', 'sin título', '100', 'x', 'más allá'],
         ['Datos', 'Plaza Ñire', '', '', '', '', '']
       ],
-      cortado: false,
-      cortado_filas: false,
-      cortado_columnas: false,
-      fuentes: [{ nombre: 'Datos', columnas }]
+      cortado: false
     });
   });
 
@@ -613,10 +556,7 @@ describe('leerXlsx', () => {
     assert.deepEqual(await leerXlsx(bytes), {
       columnas: ['hoja', 'Inicio', 'Fin', 'Hora'],
       filas: [['Fechas', '2026-01-31', '2026-02-01', '12:00']],
-      cortado: false,
-      cortado_filas: false,
-      cortado_columnas: false,
-      fuentes: [{ nombre: 'Fechas', columnas: ['Inicio', 'Fin', 'Hora'] }]
+      cortado: false
     });
   });
 
@@ -650,8 +590,6 @@ describe('leerXlsx', () => {
     assert.equal(tabla.columnas.at(-1), 'c29');
     assert.deepEqual(tabla.filas[0].slice(0, 3), ['Ancha', '1', '2']);
     assert.equal(tabla.cortado, true);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [false, true]);
-    assert.deepEqual(tabla.fuentes, [{ nombre: 'Ancha', columnas: tabla.columnas.slice(1) }]);
   });
 
   it('20.001 filas se cortan en 20.000 y no se abre la hoja que sigue', async () => {
@@ -665,19 +603,6 @@ describe('leerXlsx', () => {
     assert.equal(tabla.filas.length, 20000);
     assert.deepEqual(tabla.filas.at(-1), ['Muchas', '20000']);
     assert.equal(tabla.cortado, true);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [true, false]);
-    assert.deepEqual(tabla.fuentes, [{ nombre: 'Muchas', columnas: ['numero'] }], 'la hoja sin abrir no es una fuente');
-  });
-
-  it('llena justo al terminar una hoja, con otra sin abrir: faltan filas', async () => {
-    const tabla = await leerXlsx(await xlsxDe((libro) => {
-      const hoja = libro.addWorksheet('Justas');
-      hoja.addRow(['numero']);
-      for (let i = 1; i <= 20000; i++) hoja.addRow([i]);
-      libro.addWorksheet('Siguiente').addRow(['otra']);
-    }));
-    assert.equal(tabla.filas.length, 20000);
-    assert.deepEqual([tabla.cortado, tabla.cortado_filas, tabla.cortado_columnas], [true, true, false]);
   });
 
   it('una hoja que declara más de 15 MB descomprimidos: \'tamano\' antes de descomprimirla', async () => {
@@ -719,14 +644,15 @@ describe('leerXlsx', () => {
   });
 });
 
-const TABLA_PARADAS = deUnaFuente({
+const TABLA_PARADAS = {
   columnas: ['nombre', 'linea', 'numero', 'techada', 'nota'],
   filas: [
     ['Parada Ñandú', 'A', '101', 'true', ''],
     ['Parada Pingüino', 'B', '102.5', 'false', 'Frente a la plaza'],
     ['Parada Ébano', 'A', '103', 'false', '{"tipo":"obra"}']
-  ]
-});
+  ],
+  cortado: false
+};
 
 const RECORRIDOS = {
   type: 'FeatureCollection',
@@ -754,12 +680,12 @@ describe('leerGeojson', () => {
 
   it('un Feature solo, y uno sin properties, cuentan como filas', async () => {
     const uno = { type: 'Feature', properties: { nombre: 'Único' }, geometry: null };
-    assert.deepEqual(await leerGeojson(Buffer.from(JSON.stringify(uno))), deUnaFuente({ columnas: ['nombre'], filas: [['Único']] }));
+    assert.deepEqual(await leerGeojson(Buffer.from(JSON.stringify(uno))), { columnas: ['nombre'], filas: [['Único']], cortado: false });
     const coleccion = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { a: 1 } }, { type: 'Feature', properties: null }] };
-    assert.deepEqual(await leerGeojson(Buffer.from(JSON.stringify(coleccion))), deUnaFuente({ columnas: ['a'], filas: [['1'], ['']] }));
+    assert.deepEqual(await leerGeojson(Buffer.from(JSON.stringify(coleccion))), { columnas: ['a'], filas: [['1'], ['']], cortado: false });
   });
 
-  it('dentro de un zip, junta los .geojson de adentro, cada fila con su capa (el nombre sin carpetas), y deja lo demás', async () => {
+  it('dentro de un zip, junta los .geojson de adentro y deja lo demás', async () => {
     const bytes = await zipDe([
       ['paradas.geojson', fixture('paradas.geojson')],
       ['LEEME.txt', 'Capas inventadas'],
@@ -767,43 +693,16 @@ describe('leerGeojson', () => {
       ['capas/recorridos.GeoJSON', JSON.stringify(RECORRIDOS)]
     ]);
     const esperado = {
-      columnas: ['capa', 'nombre', 'linea', 'numero', 'techada', 'nota', 'recorrido', 'largo_km'],
+      columnas: ['nombre', 'linea', 'numero', 'techada', 'nota', 'recorrido', 'largo_km'],
       filas: [
-        ...TABLA_PARADAS.filas.map((fila) => ['paradas.geojson', ...fila, '', '']),
-        ['recorridos.GeoJSON', '', 'A', '', '', '', 'Ida', '12.5'],
-        ['recorridos.GeoJSON', '', 'B', '', '', '', 'Vuelta', '9']
+        ...TABLA_PARADAS.filas.map((fila) => [...fila, '', '']),
+        ['', 'A', '', '', '', 'Ida', '12.5'],
+        ['', 'B', '', '', '', 'Vuelta', '9']
       ],
-      cortado: false,
-      cortado_filas: false,
-      cortado_columnas: false,
-      // Una fuente por capa, con sus columnas en el orden en que aparecen (linea ya estaba en la tabla), sin `capa`
-      fuentes: [
-        { nombre: 'paradas.geojson', columnas: TABLA_PARADAS.columnas },
-        { nombre: 'recorridos.GeoJSON', columnas: ['linea', 'recorrido', 'largo_km'] }
-      ]
+      cortado: false
     };
     assert.deepEqual(await leerGeojson(bytes), esperado);
     assert.deepEqual(await leerArchivo({ formato: 'GEOJSON' }, bytes), esperado);
-  });
-
-  it('en un zip, una property llamada `capa` pasa a columna_N, con N su posición; suelto, queda como está', async () => {
-    const limites = {
-      type: 'FeatureCollection',
-      features: [{ type: 'Feature', properties: { nombre: 'Barrio Ñandú', capa: 'Límites', area_km2: 3.5 }, geometry: null }]
-    };
-    const tabla = await leerGeojson(await zipDe([['barrios/limites.geojson', JSON.stringify(limites)]]));
-    assert.deepEqual(tabla, {
-      columnas: ['capa', 'nombre', 'columna_2', 'area_km2'],
-      filas: [['limites.geojson', 'Barrio Ñandú', 'Límites', '3.5']],
-      cortado: false,
-      cortado_filas: false,
-      cortado_columnas: false,
-      fuentes: [{ nombre: 'limites.geojson', columnas: ['nombre', 'columna_2', 'area_km2'] }]
-    });
-    // Un GeoJSON suelto no tiene la columna fija: `capa` es una property más
-    assert.deepEqual(await leerGeojson(Buffer.from(JSON.stringify(limites))), deUnaFuente({
-      columnas: ['nombre', 'capa', 'area_km2'], filas: [['Barrio Ñandú', 'Límites', '3.5']]
-    }));
   });
 
   it('un zip de shapefile, sin .geojson adentro: \'formato\'', async () => {
@@ -821,14 +720,10 @@ describe('leerGeojson', () => {
     assert.equal(suelto.filas.length, 20000);
     assert.deepEqual(suelto.filas.at(-1), ['20000']);
     assert.equal(suelto.cortado, true);
-    assert.deepEqual([suelto.cortado_filas, suelto.cortado_columnas], [true, false]);
     const bytes = await zipDe([['a.geojson', geojsonDe(20000)], ['b.geojson', '{ esto no es JSON']]);
     const enZip = await leerGeojson(bytes);
     assert.equal(enZip.filas.length, 20000);
-    assert.deepEqual(enZip.filas.at(-1), ['a.geojson', '20000']);
     assert.equal(enZip.cortado, true);
-    assert.deepEqual([enZip.cortado_filas, enZip.cortado_columnas], [true, false]);
-    assert.deepEqual(enZip.fuentes, [{ nombre: 'a.geojson', columnas: ['numero'] }], 'la capa sin abrir no es una fuente');
     assert.equal((await leerGeojson(Buffer.from(geojsonDe(20000)))).cortado, false);
   });
 
@@ -838,12 +733,6 @@ describe('leerGeojson', () => {
     assert.equal(tabla.columnas.length, 30);
     assert.equal(tabla.columnas.at(-1), 'p30');
     assert.equal(tabla.cortado, true);
-    assert.deepEqual([tabla.cortado_filas, tabla.cortado_columnas], [false, true]);
-    // En un zip, la capa ocupa una de las 30
-    const enZip = await leerGeojson(await zipDe([['ancha.geojson', JSON.stringify({ type: 'Feature', properties: propiedades })]]));
-    assert.deepEqual(enZip.columnas, ['capa', ...tabla.columnas.slice(0, 29)]);
-    assert.deepEqual(enZip.fuentes, [{ nombre: 'ancha.geojson', columnas: tabla.columnas.slice(0, 29) }]);
-    assert.deepEqual([enZip.cortado_filas, enZip.cortado_columnas], [false, true]);
   });
 
   it('un .geojson del zip que declara más de 5 MB: \'tamano\' antes de descomprimirlo', async () => {
@@ -879,11 +768,10 @@ describe('leerGeojson', () => {
     const justas = await leerGeojson(Buffer.from(objetos(499_998)));
     assert.equal(justas.filas.length, 20000);
     assert.equal(justas.cortado, true);
-    assert.deepEqual([justas.cortado_filas, justas.cortado_columnas], [true, false]);
     await rechazaPor(leerGeojson(Buffer.from(objetos(499_999))), 'tamano');
     // El elemento, sus properties, su geometría y la lista de coordenadas suman 4, más una [ por punto
     const puntos = (n) => JSON.stringify({ type: 'Feature', properties: { a: 1 }, geometry: { type: 'MultiPoint', coordinates: Array(n).fill([0]) } });
-    assert.deepEqual(await leerGeojson(Buffer.from(puntos(499_996))), deUnaFuente({ columnas: ['a'], filas: [['1']] }));
+    assert.deepEqual(await leerGeojson(Buffer.from(puntos(499_996))), { columnas: ['a'], filas: [['1']], cortado: false });
     await rechazaPor(leerGeojson(Buffer.from(puntos(499_997))), 'tamano');
     const bytes = await zipDe([['puntos.geojson', puntos(499_997)]]);
     await rechazaPor(leerGeojson(bytes), 'tamano');

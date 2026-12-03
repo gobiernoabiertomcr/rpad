@@ -1,14 +1,13 @@
-// La pestaña Configuración → Datito (spec 2026-11-30-datito-en-datasets, 7; y el interruptor de las cuentas, «El mes» y el archivo
-// de «Lo que falló», spec 2026-12-01-datito-fichas-y-cuentas, 4.2), ejecutada en Node: lo puro de public/js/datito-config.js (el
-// estado, las cuentas y los límites, el mes, los más consultados, lo que falló, la copia de los rangos y lo que se manda al guardar)
-// y, con un DOM falso, la carga, «Guardar» y «Borrar». Como feriados.js, el script al cargarse solo declara: se carga en un vm con el
-// api.js de verdad (Utils.escapeHtml y API.pedirJson, con un fetch falso). Los nombres, las preguntas, los datasets y los archivos
-// son inventados.
+// La pestaña Configuración → Datito (spec 2026-11-30-datito-en-datasets, 7), ejecutada en Node: lo puro de
+// public/js/datito-config.js (el estado y los límites, el mes, los más consultados, lo que falló, la copia de los rangos y lo que
+// se manda al guardar) y, con un DOM falso, la carga, «Guardar» y «Borrar». Como feriados.js, el script al cargarse solo declara: se
+// carga en un vm con el api.js de verdad (Utils.escapeHtml y API.pedirJson, con un fetch falso). Los nombres, las preguntas y los
+// datasets son inventados.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import vm from 'vm';
-import { ESTADOS_DE_CUENTAS, RANGOS, MENSAJES_DE_LA_CONFIG, validarCambioDeConfig } from '../services/datitoReglas.js';
+import { RANGOS, MENSAJES_DE_LA_CONFIG, validarCambioDeConfig } from '../services/datitoReglas.js';
 
 const leer = (ruta) => fs.readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
 
@@ -50,31 +49,23 @@ const filasDe = (html) => [...(html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? 
   .map(([, fila]) => [...fila.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, celda]) => textoDe(celda)));
 
 const USO = Object.freeze({
-  preguntas: 1234, llamadas: 2100, redactadas: 980, errores: 3, archivos_no_leidos: 7, votos_si: 41, cuentas: 1520,
-  cuentas_sin_ficha: 4, tokens_entrada: 1250000, tokens_salida: 320000, tokens_cache_escritura: 5000, tokens_cache_lectura: 0,
-  gasto: 0.2852
+  preguntas: 1234, llamadas: 2100, redactadas: 980, errores: 3, archivos_no_leidos: 7, votos_si: 41,
+  tokens_entrada: 1250000, tokens_salida: 320000, tokens_cache_escritura: 5000, tokens_cache_lectura: 0, gasto: 0.2852
 });
 const USO_ANTERIOR = Object.freeze({
-  preguntas: 0, llamadas: 0, redactadas: 0, errores: 0, archivos_no_leidos: 0, votos_si: 0, cuentas: 0, cuentas_sin_ficha: 0,
+  preguntas: 0, llamadas: 0, redactadas: 0, errores: 0, archivos_no_leidos: 0, votos_si: 0,
   tokens_entrada: 0, tokens_salida: 0, tokens_cache_escritura: 0, tokens_cache_lectura: 0, gasto: 0
 });
 const FALLIDA_SIN_DATASET = Object.freeze({
-  id: 7, creada: '2026-12-01 10:32:05', pregunta: '¿Dónde hay ferias inventadas?', motivo: 'no_esta', dataset_id: null,
-  recurso_id: null, titulo: null, archivo: null
+  id: 7, creada: '2026-12-01 10:32:05', pregunta: '¿Dónde hay ferias inventadas?', motivo: 'no_esta', dataset_id: null, titulo: null
 });
 const FALLIDA_EN_EL_DETALLE = Object.freeze({
   id: 8, creada: '2026-11-30 09:05:00', pregunta: '¿Quién figura en Plazas Inventadas?', motivo: 'no_esta', dataset_id: 3,
-  recurso_id: null, titulo: 'Directores generales inventados', archivo: null
+  titulo: 'Directores generales inventados'
 });
-// Una cuenta sin ficha revisada: con su archivo (el recurso y su nombre, del catálogo guardado: spec 2026-12-01, 4.2)
-const FALLIDA_DE_CUENTA = Object.freeze({
-  id: 9, creada: '2026-11-29 16:40:12', pregunta: '¿Cuántas plazas inventadas hay?', motivo: 'cuenta', dataset_id: 5,
-  recurso_id: 'a1b2c3d4-inventado', titulo: 'Plazas inventadas', archivo: 'plazas-inventadas-2026.csv'
-});
-// GET /api/datito/config, como lo manda la API (task-7-report, «HTTP contract»; las cuentas, spec 2026-12-01, 4.2)
+// GET /api/datito/config, como lo manda la API (task-7-report, «HTTP contract»)
 const CONFIG = Object.freeze({
   estado: 'publico',
-  cuentas: 'apagadas',
   limites: Object.freeze({ persona_hora: 10, conexion_hora: 60, sitio_dia: 500 }),
   hay_clave: true,
   cambiado_por: 'Persona Inventada',
@@ -237,51 +228,6 @@ describe('cambiosDeDatito: solo lo que cambió', () => {
   it('un estado que no es de los tres no va (lo decide el servidor)', () => {
     assert.deepEqual(cambios('prendido'), {});
   });
-
-  // Las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, 4.2): van solo si cambiaron. Sin el cuarto argumento (una llamada de antes),
-  // no van
-  const conCuentas = (cuentas, estado = 'publico', limites = {}) => plano(D.cambiosDeDatito(CONFIG, estado, { ...LIMITES, ...limites }, cuentas));
-
-  it('las cuentas, solo si cambiaron: las mismas, sin elegir o sin el argumento no van', () => {
-    assert.deepEqual(conCuentas('apagadas'), {});
-    assert.deepEqual(conCuentas(null), {});
-    assert.deepEqual(conCuentas(undefined), {});
-    assert.deepEqual(cambios('publico'), {});
-    assert.deepEqual(conCuentas('piloto'), { cuentas: 'piloto' });
-    assert.deepEqual(conCuentas('publicas'), { cuentas: 'publicas' });
-  });
-
-  it('las cuentas junto con el estado y los límites, cada uno solo si cambió', () => {
-    assert.deepEqual(conCuentas('piloto', 'piloto'), { estado: 'piloto', cuentas: 'piloto' });
-    assert.deepEqual(conCuentas('publicas', 'publico', { sitio_dia: 1000 }), { cuentas: 'publicas', limites: { sitio_dia: 1000 } });
-    assert.deepEqual(conCuentas('apagadas', 'apagado', { persona_hora: 20 }), { estado: 'apagado', limites: { persona_hora: 20 } });
-  });
-
-  it('unas cuentas que no son de las tres no van (lo decide el servidor), ni con la configuración sin cuentas cambian las que no están', () => {
-    for (const cuentas of ['publico', 'Publicas', 'públicas', 'prendidas', '', 0, true]) {
-      assert.deepEqual(conCuentas(cuentas), {}, JSON.stringify(cuentas));
-    }
-    // Una configuración que no trae las cuentas (un servidor de antes): lo elegido es un cambio
-    const { cuentas: _sinCuentas, ...anterior } = CONFIG;
-    assert.deepEqual(plano(D.cambiosDeDatito(anterior, 'publico', LIMITES, 'apagadas')), { cuentas: 'apagadas' });
-    assert.deepEqual(plano(D.cambiosDeDatito(anterior, 'publico', LIMITES, null)), {});
-  });
-
-  it('lo que manda, el servidor lo acepta tal cual (validarCambioDeConfig)', () => {
-    for (const cuentas of ESTADOS_DE_CUENTAS) {
-      const cuerpo = plano(D.cambiosDeDatito({ ...CONFIG, cuentas: 'otra' }, 'piloto', { ...LIMITES, conexion_hora: 90 }, cuentas));
-      assert.deepEqual(validarCambioDeConfig(cuerpo), { ok: true, cambios: cuerpo }, cuentas);
-    }
-  });
-});
-
-// La copia de las tres posiciones del interruptor de las cuentas, atada al servidor
-describe('CUENTAS_DE_DATITO: las tres posiciones de las cuentas, atadas por paridad con services/datitoReglas.js', () => {
-  it('las claves son ESTADOS_DE_CUENTAS, en su orden, con su nombre', () => {
-    assert.deepEqual(plano(D.CUENTAS_DE_DATITO), [['apagadas', 'Apagadas'], ['piloto', 'Piloto'], ['publicas', 'Públicas']]);
-    assert.deepEqual(plano(D.CUENTAS_DE_DATITO).map(([clave]) => clave), [...ESTADOS_DE_CUENTAS]);
-    assert.ok(Object.isFrozen(D.CUENTAS_DE_DATITO));
-  });
 });
 
 describe('htmlDelEstado: el estado, la clave y los límites', () => {
@@ -342,82 +288,12 @@ describe('htmlDelEstado: el estado, la clave y los límites', () => {
   });
 });
 
-// El renglón «Cuentas» (spec 2026-12-01-datito-fichas-y-cuentas, 4.2 y 3.1): el interruptor propio de las cuentas, en la misma
-// tarjeta y con el mismo «Guardar»
-describe('htmlDelEstado: el renglón «Cuentas»', () => {
-  const html = (cambios = {}) => D.htmlDelEstado(config(cambios));
-  const radios = (pedazo) => [...pedazo.matchAll(/<label class="ar-ambito"><input type="radio" name="dc-cuentas" value="([^"]+)" id="dc-cuentas-\1"( checked)?><b>([^<]+)<\/b><\/label>/g)]
-    .map(([, valor, elegido, nombre]) => [valor, nombre, Boolean(elegido)]);
-  const AYUDA = 'Piloto: solo administración con la sesión iniciada. Sin ficha revisada, ningún archivo suma.';
-  const NOTA = 'Con Datito en Piloto, las cuentas Públicas valen como Piloto: Datito ya es solo para administración.';
-  // El fieldset de las cuentas, entero
-  const grupo = (pedazo) => pedazo.match(/<fieldset class="dc-grupo"[^>]*>\s*<legend class="form-label">Cuentas<\/legend>[\s\S]*?<\/fieldset>/)?.[0] ?? '';
-
-  it('Apagadas, Piloto y Públicas, con las de la configuración elegidas; unas que no se conocen, ninguna', () => {
-    assert.deepEqual(radios(html()), [['apagadas', 'Apagadas', true], ['piloto', 'Piloto', false], ['publicas', 'Públicas', false]]);
-    assert.deepEqual(radios(html({ cuentas: 'piloto' })), [['apagadas', 'Apagadas', false], ['piloto', 'Piloto', true], ['publicas', 'Públicas', false]]);
-    assert.deepEqual(radios(html({ cuentas: 'publicas' })), [['apagadas', 'Apagadas', false], ['piloto', 'Piloto', false], ['publicas', 'Públicas', true]]);
-    for (const cuentas of ['publico', 'otra', null, undefined, 0, true]) {
-      assert.deepEqual(radios(html({ cuentas })).map(([, , elegido]) => elegido), [false, false, false], String(cuentas));
-    }
-    // Un servidor de antes, sin las cuentas: el renglón está, sin ninguna elegida
-    const { cuentas: _sinCuentas, ...anterior } = CONFIG;
-    assert.deepEqual(radios(D.htmlDelEstado(anterior)).map(([, , elegido]) => elegido), [false, false, false]);
-  });
-
-  it('un fieldset con su leyenda «Cuentas» y la ayuda de la spec, que lo describe; con los mismos estilos que el estado', () => {
-    const pedazo = grupo(html());
-    assert.match(pedazo, /^<fieldset class="dc-grupo" aria-describedby="dc-cuentas-ayuda">\s*<legend class="form-label">Cuentas<\/legend>\s*<div class="ar-ambitos dc-estados">/);
-    assert.match(pedazo, new RegExp(`<p class="form-hint" id="dc-cuentas-ayuda">${AYUDA.replace(/\./g, '\\.')}</p>\\s*</fieldset>$`));
-    assert.equal(radios(pedazo).length, 3);
-  });
-
-  it('va después del estado y antes de la clave y de los límites, dentro del mismo formulario', () => {
-    const pedazo = html();
-    const donde = (texto) => pedazo.indexOf(texto);
-    assert.ok(donde('<form id="dc-form"') < donde('<legend class="form-label">Estado</legend>'));
-    assert.ok(donde('<legend class="form-label">Estado</legend>') < donde('<legend class="form-label">Cuentas</legend>'));
-    assert.ok(donde('<legend class="form-label">Cuentas</legend>') < donde('id="dc-clave"'));
-    assert.ok(donde('id="dc-clave"') < donde('<legend class="form-label">Límites de preguntas</legend>'));
-    assert.ok(donde('<legend class="form-label">Límites de preguntas</legend>') < donde('id="dc-guardar"'));
-    // Los nombres de los dos grupos de opciones no se cruzan
-    assert.equal(pedazo.match(/name="dc-estado"/g).length, 3);
-    assert.equal(pedazo.match(/name="dc-cuentas"/g).length, 3);
-  });
-
-  it('con Datito en Piloto y las cuentas Públicas, la nota «valen como Piloto», que también describe el grupo; si no, nada', () => {
-    const conNota = grupo(html({ estado: 'piloto', cuentas: 'publicas' }));
-    assert.match(conNota, /^<fieldset class="dc-grupo" aria-describedby="dc-cuentas-ayuda dc-cuentas-nota">/);
-    assert.match(conNota, new RegExp(`<p class="form-hint" id="dc-cuentas-ayuda">[^<]+</p>\\s*<p class="form-hint" id="dc-cuentas-nota">${NOTA.replace(/\./g, '\\.')}</p>\\s*</fieldset>$`));
-    for (const [estado, cuentas] of [['publico', 'publicas'], ['apagado', 'publicas'], ['piloto', 'piloto'], ['piloto', 'apagadas'],
-      ['piloto', 'otra'], ['otro', 'publicas'], ['publico', 'piloto']]) {
-      const pedazo = html({ estado, cuentas });
-      assert.doesNotMatch(pedazo, /dc-cuentas-nota/, `${estado} y ${cuentas}`);
-      assert.doesNotMatch(pedazo, /valen como Piloto/, `${estado} y ${cuentas}`);
-    }
-  });
-
-  it('el valor de las cuentas que llega del servidor nunca se imprime: solo elige una de las tres', () => {
-    const pedazo = html({ cuentas: '"><img src=x onerror=alert(1)>' });
-    assert.doesNotMatch(pedazo, /<img|onerror/);
-    assert.deepEqual(radios(pedazo).map(([, , elegido]) => elegido), [false, false, false]);
-  });
-
-  it('los textos nuevos están en TEXTOS_DE_DATITO_CONFIG y en lenguaje neutro', () => {
-    assert.equal(D.TEXTOS_DE_DATITO_CONFIG.ayuda_de_las_cuentas, AYUDA);
-    assert.equal(D.TEXTOS_DE_DATITO_CONFIG.cuentas_como_piloto, NOTA);
-    for (const texto of [AYUDA, NOTA]) assert.doesNotMatch(texto, /tardanza|demora|atraso|sin respuesta|sin entregar|no mandó/i);
-  });
-});
-
 describe('htmlDelResumen: el mes y el mes anterior', () => {
   it('cada dato de la spec, con el punto de miles, el gasto con dos decimales en USD y la aclaración', () => {
     const pedazo = D.htmlDelResumen(resumen());
     assert.deepEqual(filasDe(pedazo), [
       ['Preguntas', '1.234', '0'],
       ['Respuestas redactadas con IA', '980', '0'],
-      ['Cuentas hechas', '1.520', '0'],
-      ['Cuentas sin ficha', '4', '0'],
       ['Errores', '3', '0'],
       ['Archivos no leídos', '7', '0'],
       ['«Sí» de «¿Te sirvió?»', '41', '0'],
@@ -440,21 +316,6 @@ describe('htmlDelResumen: el mes y el mes anterior', () => {
     const pedazo = D.htmlDelResumen(resumen({ mes: { preguntas: '5' }, mes_anterior: null }));
     assert.deepEqual(filasDe(pedazo)[0], ['Preguntas', '—', '—']);
     assert.deepEqual(filasDe(pedazo).at(-1), ['Gasto estimado', '—', '—']);
-  });
-
-  // Las dos filas de las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, 4.2): las columnas `cuentas` y `cuentas_sin_ficha` de
-  // datito_uso, con el mismo formato que las demás
-  it('«Cuentas hechas» y «Cuentas sin ficha», con el punto de miles; un servidor de antes, sin ellas, da «—»', () => {
-    const fila = (pedazo, rotulo) => filasDe(pedazo).find(([primera]) => primera === rotulo);
-    const pedazo = D.htmlDelResumen(resumen({ mes: { ...USO, cuentas: 0, cuentas_sin_ficha: 12345 }, mes_anterior: { ...USO_ANTERIOR, cuentas: 7 } }));
-    assert.deepEqual(fila(pedazo, 'Cuentas hechas'), ['Cuentas hechas', '0', '7']);
-    assert.deepEqual(fila(pedazo, 'Cuentas sin ficha'), ['Cuentas sin ficha', '12.345', '0']);
-    const { cuentas: _c, cuentas_sin_ficha: _s, ...deAntes } = USO;
-    const sinCuentas = D.htmlDelResumen(resumen({ mes: deAntes, mes_anterior: { ...USO_ANTERIOR, cuentas: '3', cuentas_sin_ficha: null } }));
-    assert.deepEqual(fila(sinCuentas, 'Cuentas hechas'), ['Cuentas hechas', '—', '—']);
-    assert.deepEqual(fila(sinCuentas, 'Cuentas sin ficha'), ['Cuentas sin ficha', '—', '—']);
-    assert.deepEqual(plano(D.FILAS_DEL_MES_DATITO).filter(([clave]) => clave.startsWith('cuentas')),
-      [['cuentas', 'Cuentas hechas'], ['cuentas_sin_ficha', 'Cuentas sin ficha']]);
   });
 });
 
@@ -509,39 +370,6 @@ describe('htmlDeFallidas: lo que falló', () => {
     assert.doesNotMatch(pedazo, /<script>/);
     assert.equal(pedazo.match(/data-borrar-datito=/g).length, 1);
     assert.equal(filasDe(pedazo).length, 3);
-  });
-
-  // El archivo de una cuenta (spec 2026-12-01-datito-fichas-y-cuentas, 4.2): el nombre que suma la API del catálogo guardado
-  it('una cuenta con su archivo: «Pide una cuenta sobre <dataset> (archivo <nombre>)»; sin archivo, como siempre', () => {
-    const motivo = (fallida) => D.motivoDeFallida({ ...FALLIDA_DE_CUENTA, ...fallida });
-    assert.equal(motivo({}), 'Pide una cuenta sobre Plazas inventadas (archivo plazas-inventadas-2026.csv)');
-    // Un archivo sin nombre en el portal llega con su formato
-    assert.equal(motivo({ archivo: 'CSV' }), 'Pide una cuenta sobre Plazas inventadas (archivo CSV)');
-    // El dataset que ya no está (dataset_id en null) con el archivo que sigue en el catálogo
-    assert.equal(motivo({ dataset_id: null, titulo: null }), 'Pide una cuenta (archivo plazas-inventadas-2026.csv)');
-    // Sin archivo (una de antes de las fichas, o uno que ya no está en el catálogo), como siempre
-    for (const archivo of [null, undefined, '', '   ', 7, {}]) {
-      assert.equal(motivo({ archivo }), 'Pide una cuenta sobre Plazas inventadas', String(archivo));
-      assert.equal(motivo({ archivo, titulo: null }), 'Pide una cuenta', String(archivo));
-    }
-    // Solo las cuentas llevan el archivo
-    for (const [otro, texto] of [['no_esta', 'No estaba en Plazas inventadas'], ['sin_filas', 'No encontró filas en Plazas inventadas'],
-      ['no_sirvio', 'No le sirvió la respuesta sobre Plazas inventadas'], ['otro_nuevo', 'otro_nuevo']]) {
-      assert.equal(motivo({ motivo: otro }), texto, otro);
-    }
-  });
-
-  it('en la tabla, el archivo va en el motivo de su fila, escapado', () => {
-    const pedazo = D.htmlDeFallidas([FALLIDA_DE_CUENTA, FALLIDA_SIN_DATASET]);
-    assert.deepEqual(filasDe(pedazo), [
-      ['29/11/2026 16:40', '¿Cuántas plazas inventadas hay?', 'Pide una cuenta sobre Plazas inventadas (archivo plazas-inventadas-2026.csv)', 'Borrar'],
-      ['01/12/2026 10:32', '¿Dónde hay ferias inventadas?', 'No está en el portal', 'Borrar']
-    ]);
-    const raro = D.htmlDeFallidas([{ ...FALLIDA_DE_CUENTA, archivo: '<img src=x onerror=alert(1)> & "y"' }]);
-    assert.match(raro, /<td class="dc-motivo">Pide una cuenta sobre Plazas inventadas \(archivo &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;y&quot;\)<\/td>/);
-    assert.doesNotMatch(raro, /<img/);
-    // El recurso del archivo no se imprime: es para la API
-    assert.doesNotMatch(pedazo, /a1b2c3d4-inventado/);
   });
 
   it('un título con HTML va escapado en el motivo', () => {
@@ -634,9 +462,8 @@ const crearPagina = ({ responder = () => ({ body: { success: true, data: config(
   vm.runInContext(leer('js/api.js'), contexto);
   vm.runInContext(leer('js/datito-config.js'), contexto);
   // Lo que se escribiría en el formulario
-  const llenar = ({ estado = 'publico', cuentas = 'apagadas', persona_hora = '10', conexion_hora = '60', sitio_dia = '500' } = {}) => {
+  const llenar = ({ estado = 'publico', persona_hora = '10', conexion_hora = '60', sitio_dia = '500' } = {}) => {
     for (const cada of ['apagado', 'piloto', 'publico']) elemento(`dc-estado-${cada}`).checked = cada === estado;
-    for (const cada of ['apagadas', 'piloto', 'publicas']) elemento(`dc-cuentas-${cada}`).checked = cada === cuentas;
     Object.assign(elemento('dc-persona_hora'), { value: persona_hora });
     Object.assign(elemento('dc-conexion_hora'), { value: conexion_hora });
     Object.assign(elemento('dc-sitio_dia'), { value: sitio_dia });
@@ -757,54 +584,6 @@ describe('datito-config.js con un DOM: «Guardar»', () => {
     await sinCambios.guardar();
     assert.deepEqual(sinCambios.pedidos.map((pedido) => pedido.metodo), ['GET']);
     assert.deepEqual(sinCambios.toasts.at(-1), ['No hay cambios para guardar.', 'info']);
-  });
-
-  // Las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, 4.2): el mismo «Guardar» y el mismo PUT, y solo si cambiaron
-  it('las cuentas van en el PUT solo si cambiaron, solas o con el estado y los límites; lo que responde el servidor se dibuja', async () => {
-    // El servidor falso cambia solo lo que llega, como el de verdad
-    let vigente = config();
-    const pagina = await conCarga({
-      alGuardar: (pedido) => {
-        vigente = { ...vigente, ...pedido.cuerpo, limites: { ...vigente.limites, ...pedido.cuerpo.limites } };
-        return { body: { success: true, data: vigente } };
-      }
-    });
-    pagina.llenar({ cuentas: 'piloto' });
-    await pagina.guardar();
-    assert.equal(pagina.elemento('datito-estado').innerHTML, D.htmlDelEstado(config({ cuentas: 'piloto' })));
-    // Ahora las guardadas son Piloto: elegir Piloto otra vez y cambiar el estado manda solo el estado
-    pagina.llenar({ estado: 'piloto', cuentas: 'piloto' });
-    await pagina.guardar();
-    pagina.llenar({ estado: 'piloto', cuentas: 'publicas', sitio_dia: '700' });
-    await pagina.guardar();
-    const cuerpos = pagina.pedidos.filter((pedido) => pedido.metodo === 'PUT').map((pedido) => pedido.cuerpo);
-    assert.deepEqual(cuerpos, [{ cuentas: 'piloto' }, { estado: 'piloto' }, { cuentas: 'publicas', limites: { sitio_dia: 700 } }]);
-    // Con Datito en Piloto y las cuentas Públicas, la nota: lo dibujado es lo que respondió el servidor
-    assert.match(pagina.elemento('datito-estado').innerHTML, /<p class="form-hint" id="dc-cuentas-nota">Con Datito en Piloto, las cuentas Públicas valen como Piloto/);
-    assert.deepEqual(pagina.toasts.at(-1), ['Cambios guardados', 'success']);
-  });
-
-  it('las mismas cuentas, o ninguna elegida, no son un cambio: sin otro cambio no manda nada', async () => {
-    const pagina = await conCarga({ alGuardar: () => assert.fail('no tenía que pedir') });
-    pagina.llenar({ cuentas: 'apagadas' });
-    await pagina.guardar();
-    pagina.llenar({ cuentas: 'ninguna' });
-    await pagina.guardar();
-    assert.deepEqual(pagina.pedidos.map((pedido) => pedido.metodo), ['GET']);
-    assert.deepEqual(pagina.toasts.at(-1), ['No hay cambios para guardar.', 'info']);
-  });
-
-  it('un 400 de las cuentas: el error del servidor, escapado en el toast y en #datito-anuncio; «Guardar» vuelve a andar', async () => {
-    const pagina = await conCarga({
-      alGuardar: () => ({ status: 400, body: { success: false, error: MENSAJES_DE_LA_CONFIG.cuentas, campo: 'cuentas' } })
-    });
-    const antes = pagina.elemento('datito-estado').innerHTML;
-    pagina.llenar({ cuentas: 'publicas' });
-    await pagina.guardar();
-    assert.deepEqual(pagina.toasts.at(-1), ['Las cuentas tienen que ser Apagadas, Piloto o Públicas.', 'error']);
-    assert.equal(pagina.elemento('datito-anuncio').textContent, 'Las cuentas tienen que ser Apagadas, Piloto o Públicas.');
-    assert.equal(pagina.elemento('datito-estado').innerHTML, antes);
-    assert.equal(pagina.elemento('dc-guardar').disabled, false);
   });
 
   it('un límite fuera de su rango no se manda: marca el campo con el mensaje del servidor, lo enfoca y lo avisa', async () => {

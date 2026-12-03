@@ -1,8 +1,8 @@
 // Panel de usuarios (spec 2026-10-15-usuarios-superadmin, sección 12.2):
 // lista agrupada por rol, alta, edición, acceso (links y activación) e historial. Lo carga configuracion.html, con las pestañas
-// Usuarios, Licencias, Áreas, Feriados, Datito y Fichas de Datito (spec 2026-10-24-configuracion, 6; la de Áreas la arma areas.js;
-// la de Feriados, feriados.js, spec 2026-10-26-feriados, 4; la de Datito, datito-config.js, spec 2026-11-30-datito-en-datasets, 7;
-// y la de las fichas, datito-fichas.js, spec 2026-12-01-datito-fichas-y-cuentas, 4.1, que van después)
+// Usuarios, Licencias, Áreas, Feriados y Datito (spec 2026-10-24-configuracion, 6; la de Áreas la arma areas.js; la de Feriados,
+// feriados.js, spec 2026-10-26-feriados, 4; y la de Datito, datito-config.js, spec 2026-11-30-datito-en-datasets, 7, que van
+// después)
 let usuarios = [];
 let resumen = { aprobadores_activos: 0, minimo: 2 };
 let abierto = null;          // usuario del modal; null = alta
@@ -263,7 +263,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('modal-licencia-cerrar').addEventListener('click', cerrarModalLicencia);
 
   cargarUsuarios();
-  // La pestaña del fragmento de la dirección (configuracion.html#licencias, o recargar en #areas, #feriados, #datito o #fichas); sin
+  // La pestaña del fragmento de la dirección (configuracion.html#licencias, o recargar en #areas, #feriados o #datito); sin
   // fragmento, o con uno desconocido, queda Usuarios, como viene en el HTML (spec 2026-10-24-configuracion, 1)
   const inicial = vistaDeLaDireccion(window.location.hash);
   if (inicial !== 'usuarios') mostrarVista(inicial);
@@ -713,13 +713,12 @@ function renderHistorial(historial) {
 
 // =====================================================
 // PESTAÑAS DE CONFIGURACIÓN (spec 2026-10-24-configuracion, 1 y 6; Feriados, spec 2026-10-26-feriados, 4; Datito, spec
-// 2026-11-30-datito-en-datasets, 7; Fichas de Datito, spec 2026-12-01-datito-fichas-y-cuentas, 4.1) Y LICENCIAS (spec
-// 2026-10-15-dias-habiles-licencias-auditoria, 5.5)
+// 2026-11-30-datito-en-datasets, 7) Y LICENCIAS (spec 2026-10-15-dias-habiles-licencias-auditoria, 5.5)
 // =====================================================
 // Las pestañas de la página, en su orden; cada una tiene su vista (#vista-<nombre>) y viaja en la dirección (#<nombre>)
-const VISTAS = ['usuarios', 'licencias', 'areas', 'feriados', 'datito', 'fichas'];
+const VISTAS = ['usuarios', 'licencias', 'areas', 'feriados', 'datito'];
 
-// La pestaña que pide el fragmento de la dirección (window.location.hash): '#licencias', '#areas', '#feriados', '#datito' o '#fichas'; uno
+// La pestaña que pide el fragmento de la dirección (window.location.hash): '#licencias', '#areas', '#feriados' o '#datito'; uno
 // desconocido, o ninguno, es Usuarios
 function vistaDeLaDireccion(hash) {
   const nombre = String(hash ?? '').replace(/^#/, '');
@@ -727,17 +726,15 @@ function vistaDeLaDireccion(hash) {
 }
 
 // Muestra una pestaña con su vista y el botón del encabezado que le toca ("Nuevo usuario" en Usuarios, "Nueva área" en Áreas,
-// "Nuevo feriado" en Feriados; Licencias, Datito y Fichas de Datito no tienen: "Nueva licencia" va en su tarjeta). Licencias se pide
-// cada vez; Áreas, con cargarAreas (areas.js), que la pide una sola vez hasta que se guarda o se borra; Feriados, con cargarFeriados
-// (feriados.js), que pide cada año una sola vez hasta que se guarda; Datito, con cargarDatito (datito-config.js), que la pide cada
-// vez; Fichas de Datito, con cargarFichas (datito-fichas.js), que pide la lista cada vez. La pestaña se escribe en la dirección con
-// replaceState, que no suma pasos al botón Atrás (en el vm de los tests no hay history)
+// "Nuevo feriado" en Feriados; Licencias y Datito no tienen: "Nueva licencia" va en su tarjeta). Licencias se pide cada vez; Áreas,
+// con cargarAreas (areas.js), que la pide una sola vez hasta que se guarda o se borra; Feriados, con cargarFeriados (feriados.js),
+// que pide cada año una sola vez hasta que se guarda; Datito, con cargarDatito (datito-config.js), que la pide cada vez. La pestaña
+// se escribe en la dirección con replaceState, que no suma pasos al botón Atrás (en el vm de los tests no hay history)
 function mostrarVista(nombre) {
   document.querySelectorAll('#pagina-pestanas [data-vista]').forEach(boton => {
     const activa = boton.dataset.vista === nombre;
     boton.classList.toggle('activa', activa);
     boton.setAttribute('aria-selected', String(activa));
-    if (activa) traerLaPestanaALaVista(boton);
   });
   for (const vista of VISTAS) document.getElementById(`vista-${vista}`).hidden = nombre !== vista;
   document.getElementById('btn-nuevo-usuario').hidden = nombre !== 'usuarios';
@@ -747,19 +744,7 @@ function mostrarVista(nombre) {
   if (nombre === 'areas' && typeof cargarAreas === 'function') cargarAreas();
   if (nombre === 'feriados' && typeof cargarFeriados === 'function') cargarFeriados();
   if (nombre === 'datito' && typeof cargarDatito === 'function') cargarDatito();
-  if (nombre === 'fichas' && typeof cargarFichas === 'function') cargarFichas();
   window.history?.replaceState?.(null, '', `#${nombre}`);
-}
-
-// Con seis pestañas, en el teléfono la barra se desplaza de costado: la activa se trae a la vista dentro de la barra, con un margen,
-// sin mover la página (spec 2026-12-01-datito-fichas-y-cuentas). Sin medidas (el vm de los tests), no hace nada
-function traerLaPestanaALaVista(boton) {
-  const barra = boton.parentElement;
-  if (typeof boton.getBoundingClientRect !== 'function' || typeof barra?.getBoundingClientRect !== 'function') return;
-  const caja = barra.getBoundingClientRect();
-  const pestana = boton.getBoundingClientRect();
-  if (pestana.right > caja.right) barra.scrollLeft += pestana.right - caja.right + 8;
-  else if (pestana.left < caja.left) barra.scrollLeft = Math.max(0, barra.scrollLeft - (caja.left - pestana.left) - 8);
 }
 
 async function cargarLicencias() {

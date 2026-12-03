@@ -15,8 +15,6 @@ import {
 
 const leer = (ruta) => fs.readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
 const SPEC = fs.readFileSync(new URL('../docs/superpowers/specs/2026-11-30-datito-en-datasets-design.md', import.meta.url), 'utf8');
-// La spec de la entrega 2 (las fichas y las cuentas): la bienvenida, la tarjeta de una cuenta y «Cómo usamos tus preguntas»
-const SPEC_CUENTAS = fs.readFileSync(new URL('../docs/superpowers/specs/2026-12-01-datito-fichas-y-cuentas-design.md', import.meta.url), 'utf8');
 
 // Lo que devuelve una función del vm es de otro contexto: deepStrictEqual compara prototipos, así que se pasa a uno de acá
 const plano = (valor) => JSON.parse(JSON.stringify(valor));
@@ -229,17 +227,17 @@ describe('TEXTOS_DEL_PANEL', () => {
     assert.ok(SPEC.includes('«¿Te sirvió? Sí / No»'));
   });
 
-  it('«Cómo usamos tus preguntas»: el texto de la sección 1 de la spec de las cuentas, tal cual, que dice lo que hace el código (Ruling 62)', () => {
-    // El texto está en la spec, entre «», y es el que imprime el panel
-    const enLaSpec = SPEC_CUENTAS.match(/«(Datito responde con Claude[^»]*)»/);
-    assert.ok(enLaSpec, 'la spec de las cuentas trae el texto completo entre «»');
-    assert.equal(T.privacidad, enLaSpec[1]);
+  it('«Cómo usamos tus preguntas»: el texto de la sección 6, con las preguntas de cuentas, que dice lo que hace el código (Ruling 62)', () => {
     assert.equal(T.privacidad, 'Datito responde con Claude, un modelo de inteligencia artificial de la empresa Anthropic. No te pedimos '
       + 'tu nombre y no guardamos tu dirección de conexión: para el límite de preguntas usamos un contador anónimo que se borra a los dos '
-      + 'días. Si Datito no encuentra lo que buscás o no puede hacer la cuenta que pedís, o si marcás que no te sirvió, guardamos tu '
-      + 'pregunta durante 90 días para saber qué datos faltan en el portal. Antes de guardarla le tapamos los correos y los números '
-      + 'largos, como documentos y teléfonos, pero no los nombres ni las direcciones: no los escribas. Anthropic borra las preguntas a '
-      + 'los 30 días y no las usa para entrenar sus modelos.');
+      + 'días. Si Datito no encuentra lo que buscás, si le pedís una cuenta o si marcás que no te sirvió, guardamos tu pregunta durante 90 '
+      + 'días para saber qué datos faltan en el portal. Antes de guardarla le tapamos los correos y los números largos, como documentos y '
+      + 'teléfonos, pero no los nombres ni las direcciones: no los escribas. Anthropic borra las preguntas a los 30 días y no las usa para '
+      + 'entrenar sus modelos.');
+    // La spec no nombraba las cuentas, que también se guardan (motivo cuenta): el aviso las suma (decisión del usuario) y el resto
+    // sigue tal cual la spec
+    const [antes, despues] = T.privacidad.split(', si le pedís una cuenta o si marcás');
+    assert.ok(SPEC.includes(`«${antes}, o si marcás${despues}»`));
     // Lo que el código no cumple no se promete
     assert.doesNotMatch(T.privacidad, /sin datos personales|No guardamos tu nombre/);
   });
@@ -518,16 +516,23 @@ describe('htmlDeFilas', () => {
 // La bienvenida, el cupo y la memoria
 // =====================================================
 describe('htmlDeBienvenida', () => {
-  it('«Hola, soy Datito», qué hace y tres renglones de lo que puede decir, sin preguntas armadas', () => {
+  it('«Hola, soy Datito», qué hace y dos renglones de lo que puede decir, sin preguntas armadas', () => {
     const html = datito.htmlDeBienvenida({ alcance: null });
     assert.ok(html.includes(`<h3>${T.hola}</h3>`));
     assert.ok(html.includes(`<p>${T.que_hago}</p>`));
-    assert.equal(html.split('<li>').length - 1, 3);
-    for (const renglon of [T.puedo_dataset, T.puedo_filas, T.puedo_cuentas]) assert.ok(html.includes(`<span>${renglon}</span>`), renglon);
+    assert.equal(html.split('<li>').length - 1, 2);
+    for (const renglon of [T.puedo_dataset, T.puedo_filas]) assert.ok(html.includes(`<span>${renglon}</span>`), renglon);
     assert.ok(!html.includes('<button') && !html.includes('data-dt'), 'no son botones');
     assert.ok(!html.includes('?</'), 'ninguna pregunta armada');
     assert.match(T.puedo_filas, /nombres, lugares, fechas/);
-    assert.match(T.puedo_cuentas, /cuentas/i);
+  });
+
+  it('no promete cuentas: ningún texto del panel las anuncia', () => {
+    assert.ok(!Object.hasOwn(T, 'puedo_cuentas'));
+    for (const alcance of [null, { id: 7, titulo: 'Directores generales inventados' }]) {
+      assert.doesNotMatch(datito.htmlDeBienvenida({ alcance }), /cuentas|pronto/i);
+    }
+    for (const [clave, texto] of Object.entries(T)) assert.doesNotMatch(String(texto), /pronto|cuentas \(/i, clave);
   });
 
   it('en el detalle: «Preguntame sobre este dataset»', () => {
@@ -536,274 +541,6 @@ describe('htmlDeBienvenida', () => {
     assert.ok(html.includes(`<span>${T.puedo_dataset_detalle}</span>`));
     assert.ok(!html.includes(T.hola + '<') && !html.includes('<button'));
     assert.equal(datito.htmlDeBienvenida(), datito.htmlDeBienvenida({ alcance: null }));
-  });
-});
-
-describe('htmlDeBienvenida con las cuentas (spec 2026-12-01, 1)', () => {
-  const CON_CUENTAS = 'Cuentas con los archivos revisados: sumar, promediar, contar y comparar';
-  const CALCULADORA = delScript(datito, 'ICONOS_DE_DATITO').calculadora;
-
-  it('con cuentas: true, el tercer renglón dice lo nuevo, con la calculadora (SVG decorativo) y sin el reloj', () => {
-    assert.equal(T.puedo_cuentas_revisadas, CON_CUENTAS);
-    assert.ok(SPEC_CUENTAS.includes(`«${CON_CUENTAS}»`));
-    const html = datito.htmlDeBienvenida({ alcance: null, cuentas: true });
-    assert.equal(html.split('<li>').length - 1, 3);
-    assert.ok(html.includes(`<span>${CON_CUENTAS}</span>`));
-    assert.ok(!html.includes(T.puedo_cuentas));
-    assert.ok(html.includes(CALCULADORA), 'el trazo de la calculadora');
-    assert.ok(!html.includes(delScript(datito, 'ICONOS_DE_DATITO').reloj));
-    // El ícono es un svg con aria-hidden, como los demás
-    const renglon = html.match(/<li>(?:(?!<\/li>).)*Cuentas con los archivos(?:(?!<\/li>).)*<\/li>/s)[0];
-    assert.match(renglon, /^<li><svg aria-hidden="true" focusable="false"/);
-  });
-
-  it('con el detalle también (el alcance no cambia el renglón de las cuentas)', () => {
-    const html = datito.htmlDeBienvenida({ alcance: { id: 7, titulo: 'Inventado' }, cuentas: true });
-    assert.ok(html.includes(`<span>${CON_CUENTAS}</span>`));
-    assert.ok(html.includes(`<span>${T.puedo_dataset_detalle}</span>`));
-  });
-
-  it('sin cuentas, o con algo que no es el true literal: el renglón de hoy, con el reloj', () => {
-    const hoy = datito.htmlDeBienvenida({ alcance: null });
-    for (const cuentas of [false, undefined, null, 'true', 1, {}]) {
-      assert.equal(datito.htmlDeBienvenida({ alcance: null, cuentas }), hoy, String(cuentas));
-    }
-    assert.ok(hoy.includes(`<span>${T.puedo_cuentas}</span>`));
-    assert.equal(T.puedo_cuentas, 'Las cuentas (sumar, promediar y contar) llegan pronto');
-    assert.ok(hoy.includes(delScript(datito, 'ICONOS_DE_DATITO').reloj));
-    assert.ok(!hoy.includes(CALCULADORA));
-  });
-
-  it('datitoIniciar: con cuentas: true en /estado, la bienvenida del panel lo dice; sin él, no', async () => {
-    for (const [data, dice] of [[{ disponible: true, limites: {}, cuentas: true }, true], [{ disponible: true, limites: {}, cuentas: false }, false],
-      [{ disponible: true, limites: {} }, false], [{ disponible: true, limites: {}, cuentas: 'true' }, false]]) {
-      const llamado = elementoFalso();
-      llamado.classList.add('hidden');
-      const documento = documentoFalso({ 'datito-llamado': llamado });
-      const contexto = cargar({ documento, fetch: async () => respuestaHttp(200, { success: true, data }) });
-      await contexto.datitoIniciar();
-      contexto.datitoDibujarBienvenida();
-      const html = documento.body.hijos[0].querySelector('.dt-bienvenida').innerHTML;
-      assert.equal(html, datito.htmlDeBienvenida({ alcance: null, cuentas: dice }), JSON.stringify(data));
-    }
-  });
-});
-
-// =====================================================
-// Una respuesta con cuenta (spec 2026-12-01, 1 y 5; variante 3 de la maqueta, «Destacado y plegado»)
-// =====================================================
-// Lo que arma el servidor, inventado: la cifra, la unidad, los grupos, el resto y «Cómo lo calculé»
-const COMO = [
-  { rotulo: 'Archivo', texto: '«Tráfico de pasajeros inventado» (XLSX), cargado en el portal el 06/11/2026' },
-  { rotulo: 'Hoja', texto: 'pasajeros' },
-  { rotulo: 'Cuenta', texto: 'Sumé pasajeros_totales' },
-  { rotulo: 'Filtros', texto: 'indice_tiempo: 2025' },
-  { rotulo: 'Filas', texto: 'Entraron 12 de 12.' },
-  { rotulo: 'Ficha', texto: 'Ficha revisada el 28/11/2026' }
-];
-const cuentaSimple = (extra = {}) => ({
-  resultado: '574.212 pasajeros',
-  aviso: null,
-  destacado: { cifra: '574.212', unidad: 'pasajeros', detalle: 'en 2025' },
-  grupos: null,
-  resto: null,
-  como: COMO,
-  abierto: false,
-  ...extra
-});
-const cuentaPorBarrio = (extra = {}) => cuentaSimple({
-  resultado: null,
-  destacado: { cifra: '978', unidad: 'paradas', detalle: 'en 62 grupos por barrio' },
-  grupos: { columna: 'Barrio', valor: 'Paradas', filas: [{ nombre: 'Centro', valor: '75' }, { nombre: 'Don Bosco', valor: '52' }] },
-  resto: { cantidad: '52', valor: '553 paradas', texto: 'Y 52 más, que suman 553 paradas.' },
-  ...extra
-});
-const conCuenta = (cuenta, extra = {}) => respuesta({
-  tipo: 'cuenta', texto: 'En 2025 pasaron por el aeropuerto 574.212 pasajeros.', filas: null, cuenta, ...extra
-});
-
-describe('htmlDeRespuesta con cuenta', () => {
-  it('la frase, el destacado (la cifra grande, la unidad al lado y el detalle debajo), «Cómo lo calculé» cerrado, «Archivo leído» y el dataset', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaSimple()));
-    assert.ok(html.includes('<p class="dt-texto">En 2025 pasaron por el aeropuerto 574.212 pasajeros.</p>'));
-    // Un espacio entre la cifra, la unidad y el detalle: el lector de pantalla y quien copia leen «574.212 pasajeros en 2025»
-    // (dentro del flex, el dibujo no cambia)
-    assert.ok(html.includes('<p class="dt-resultado"><span class="dt-resultado-cifra">574.212</span> '
-      + '<span class="dt-resultado-unidad">pasajeros</span> <span class="dt-resultado-detalle">en 2025</span></p>'));
-    assert.ok(html.includes('<div class="dt-calculo-vista dt-calculo-destacado"><p class="dt-resultado">'));
-    // Sin landmark ni nombre repetido: la cifra se lee una sola vez
-    assert.ok(!html.includes('<section') && !html.includes('aria-label="574.212'));
-    // Cómo lo calculé: un <details> cerrado, con los renglones de rótulo y texto, después del destacado
-    assert.match(html, /<details class="dt-filas dt-calculo"><summary>/);
-    assert.ok(!/<details class="dt-filas dt-calculo" open/.test(html));
-    assert.ok(html.includes(`<span>${T.como_lo_calcule}</span>`));
-    assert.equal(T.como_lo_calcule, 'Cómo lo calculé');
-    for (const { rotulo, texto } of COMO) {
-      assert.ok(html.includes(`<div class="dt-calculo-renglon"><dt>${rotulo}</dt><dd>${texto}</dd></div>`), rotulo);
-    }
-    // El orden: frase, destacado, cómo lo calculé, archivo leído, dataset, ¿Te sirvió?
-    const orden = ['dt-texto', 'dt-calculo-destacado', 'dt-calculo"', `${T.archivo_leido}`, 'dt-fuente', 'dt-sirvio'].map(m => html.indexOf(m));
-    assert.ok(!orden.includes(-1), String(orden));
-    assert.deepEqual(orden, [...orden].sort((a, b) => a - b));
-    // Sin «Filas del archivo» ni la tabla de filas
-    assert.ok(!html.includes(T.filas_del_archivo) && !html.includes(T.fila_del_archivo));
-    assert.ok(!html.includes('dt-tabla-grupos'));
-    assert.ok(html.includes(T.abrir_el_archivo));
-  });
-
-  it('el destacado sin unidad ni detalle: solo la cifra (un porcentaje no lleva unidad)', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaSimple({ destacado: { cifra: '34,5 %', unidad: null, detalle: null } })));
-    assert.ok(html.includes('<p class="dt-resultado"><span class="dt-resultado-cifra">34,5 %</span></p>'));
-    assert.ok(!html.includes('dt-resultado-unidad') && !html.includes('dt-resultado-detalle'));
-  });
-
-  it('«Cómo lo calculé» abierto solo con abierto === true (ninguna fila cumple, sin destacado)', () => {
-    const sinFilas = cuentaSimple({
-      resultado: null, destacado: null, abierto: true, como: [{ rotulo: 'Filtros', texto: 'indice_tiempo: 1999' }]
-    });
-    const html = datito.htmlDeRespuesta(conCuenta(sinFilas, { texto: TEXTOS.ninguna_fila }));
-    assert.match(html, /<details class="dt-filas dt-calculo" open>/);
-    assert.ok(html.includes('<dt>Filtros</dt><dd>indice_tiempo: 1999</dd>'));
-    assert.ok(!html.includes('dt-calculo-destacado') && !html.includes('dt-resultado'), 'sin cifra, sin recuadro');
-    // Algo que no es el true literal no abre
-    for (const abierto of ['true', 1, false, null, undefined]) {
-      assert.ok(!/ open>/.test(datito.htmlDeRespuesta(conCuenta(cuentaSimple({ abierto })))), String(abierto));
-    }
-  });
-
-  it('por categoría: el total en el destacado, la tabla de los grupos a la vista, el resto debajo y después «Cómo lo calculé»', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaPorBarrio(), { texto: 'Las 978 paradas están en 62 barrios.' }));
-    const caja = html.slice(html.indexOf('<div class="dt-calculo-vista'), html.indexOf('<details'));
-    assert.ok(caja.includes('<span class="dt-resultado-cifra">978</span> <span class="dt-resultado-unidad">paradas</span> '
-      + '<span class="dt-resultado-detalle">en 62 grupos por barrio</span>'));
-    assert.ok(caja.includes('<table class="dt-tabla dt-tabla-grupos">'), 'la tabla, adentro del recuadro y a la vista');
-    assert.ok(caja.includes('<th scope="col">Barrio</th><th scope="col" class="dt-num">Paradas</th>'));
-    assert.ok(caja.includes('<tr><td data-rotulo="Barrio">Centro</td><td class="dt-num" data-rotulo="Paradas">75</td></tr>'));
-    assert.ok(caja.includes('<tr><td data-rotulo="Barrio">Don Bosco</td><td class="dt-num" data-rotulo="Paradas">52</td></tr>'));
-    assert.ok(caja.includes('<p class="dt-grupos-resto">Y 52 más, que suman 553 paradas.</p>'));
-    assert.ok(caja.indexOf('dt-resultado') < caja.indexOf('dt-tabla-grupos') && caja.indexOf('dt-tabla-grupos') < caja.indexOf('dt-grupos-resto'));
-    assert.ok(html.indexOf('dt-grupos-resto') < html.indexOf('<details class="dt-filas dt-calculo"'));
-    // La tabla es una región con foco (se desplaza dentro de su marco)
-    assert.match(caja, /<div class="dt-tabla-marco" tabindex="0" role="region" aria-label="Barrio y Paradas">/);
-  });
-
-  it('por categoría sin total (columna «Se filtra siempre»): sin recuadro, la tabla igual a la vista; sin resto, sin su renglón', () => {
-    const cuenta = cuentaPorBarrio({ destacado: null, resto: null });
-    const html = datito.htmlDeRespuesta(conCuenta(cuenta));
-    assert.ok(!html.includes('dt-calculo-destacado') && !html.includes('dt-resultado'));
-    assert.ok(html.includes('dt-tabla-grupos'));
-    assert.ok(!html.includes('dt-grupos-resto'));
-    assert.ok(html.includes('<details class="dt-filas dt-calculo">'));
-  });
-
-  it('el navegador no calcula: imprime lo que manda el servidor, sin sumar ni formatear (ni cifras ni resto)', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaPorBarrio({
-      destacado: { cifra: 'cifra del servidor', unidad: 'unidad del servidor', detalle: 'detalle del servidor' },
-      resto: { cantidad: '1', valor: null, texto: 'resto del servidor' }
-    })));
-    for (const texto of ['cifra del servidor', 'unidad del servidor', 'detalle del servidor', 'resto del servidor']) assert.ok(html.includes(texto), texto);
-    // Sin resto.texto no hay renglón (el navegador no arma «Y N más» con cantidad ni valor)
-    const sinTexto = datito.htmlDeRespuesta(conCuenta(cuentaPorBarrio({ resto: { cantidad: '52', valor: '553', texto: null } })));
-    assert.ok(!sinTexto.includes('dt-grupos-resto'));
-  });
-
-  it('el aviso de un filtro que coincide a medias (A5): debajo de la frase, antes del destacado, escapado; sin aviso, nada', () => {
-    const aviso = 'Km 3 no figura en el archivo: la cuenta es solo de Centro.';
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaSimple({ aviso }), { texto: 'Son 3 paradas.' }));
-    assert.ok(html.includes(`<p class="dt-texto">Son 3 paradas.</p><p class="dt-cuenta-aviso">${aviso}</p><div class="dt-calculo-vista`));
-    // Sin destacado (una cuenta repartida por una columna «Se filtra siempre»), también
-    const sinDestacado = datito.htmlDeRespuesta(conCuenta(cuentaPorBarrio({ destacado: null, aviso })));
-    assert.ok(sinDestacado.includes(`<p class="dt-cuenta-aviso">${aviso}</p><div class="dt-grupos">`));
-    for (const sinAviso of [null, undefined, '', 0, {}]) {
-      assert.ok(!datito.htmlDeRespuesta(conCuenta(cuentaSimple({ aviso: sinAviso }))).includes('dt-cuenta-aviso'), String(sinAviso));
-    }
-  });
-
-  it('un 0 es un valor: una cifra 0 y un grupo 0 se dibujan', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaPorBarrio({
-      destacado: { cifra: 0, unidad: 'paradas', detalle: null },
-      grupos: { columna: 'Barrio', valor: 'Paradas', filas: [{ nombre: 'Centro', valor: 0 }] }
-    })));
-    assert.ok(html.includes('<span class="dt-resultado-cifra">0</span>'));
-    assert.ok(html.includes('<td class="dt-num" data-rotulo="Paradas">0</td>'));
-  });
-
-  it('todo texto del servidor, escapado: la cifra, la unidad, el detalle, los grupos, el resto y «Cómo lo calculé»', () => {
-    const html = datito.htmlDeRespuesta(conCuenta({
-      resultado: MALO,
-      aviso: MALO,
-      destacado: { cifra: MALO, unidad: MALO, detalle: MALO },
-      grupos: { columna: MALO, valor: MALO, filas: [{ nombre: MALO, valor: MALO }] },
-      resto: { cantidad: MALO, valor: MALO, texto: MALO },
-      como: [{ rotulo: MALO, texto: MALO }],
-      abierto: false
-    }));
-    assert.ok(!html.includes('<img'), 'ninguna etiqueta del servidor');
-    assert.ok(!html.includes('onerror="'), 'ningún atributo del servidor');
-    // aviso (1); cifra, unidad y detalle (3); columna (th, data-rotulo y aria-label: 3); valor (th, data-rotulo y aria-label: 3);
-    // nombre y valor del grupo (2); resto (1); rótulo y texto (2): 15 en total
-    assert.equal(html.split(MALO_ESCAPADO).length - 1, 15);
-    assert.ok(html.includes(`data-rotulo="${MALO_ESCAPADO}"`));
-    assert.ok(html.includes(`<dt>${MALO_ESCAPADO}</dt><dd>${MALO_ESCAPADO}</dd>`));
-  });
-
-  it('lo que no es una cuenta que salió queda igual que hoy: sin cuenta, null, un valor que no es un objeto o vacío', () => {
-    const hoy = datito.htmlDeRespuesta(respuesta());
-    for (const cuenta of [null, undefined, 'x', 7, true, []]) {
-      assert.equal(datito.htmlDeRespuesta(respuesta({ cuenta })), hoy, String(cuenta));
-    }
-    assert.ok(!hoy.includes('dt-calculo') && !hoy.includes('dt-resultado'));
-    // Un texto fijo con tipo cuenta (sin ficha revisada): el archivo se ofrece para bajar, no «leído»
-    const sinFicha = datito.htmlDeRespuesta(respuesta({ tipo: 'cuenta', redactado_por_ia: false, filas: null, cuenta: null, texto: TEXTOS.cuenta }));
-    assert.ok(sinFicha.includes(`<p class="dt-mini">${T.archivo_para_bajar}</p>`) && !sinFicha.includes(T.archivo_leido));
-    // Una cuenta con un objeto vacío no rompe: sin recuadro ni «Cómo lo calculé»
-    const vacia = datito.htmlDeRespuesta(conCuenta({}));
-    assert.ok(!vacia.includes('dt-calculo') && !vacia.includes('dt-resultado') && vacia.includes(T.archivo_leido));
-  });
-
-  it('una cuenta sin renglones de «Cómo lo calculé» no dibuja el desplegable; una entrada que no es un objeto, tampoco', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaSimple({ como: [null, 'x', 3] })));
-    assert.ok(!html.includes('<details'));
-    assert.ok(html.includes('dt-calculo-destacado'));
-    assert.ok(!datito.htmlDeRespuesta(conCuenta(cuentaSimple({ como: 'x' }))).includes('<details'));
-  });
-
-  it('«Redactado con inteligencia artificial» y «¿Te sirvió?» como en cualquier respuesta', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaSimple()));
-    assert.ok(html.includes(T.redactado) && html.includes('data-dt="sirvio"'));
-    assert.ok(!datito.htmlDeRespuesta(conCuenta(cuentaSimple(), { redactado_por_ia: false })).includes('dt-ia'));
-  });
-
-  it('lenguaje neutro y sin «ad-» en lo nuevo', () => {
-    const html = datito.htmlDeRespuesta(conCuenta(cuentaPorBarrio()));
-    for (const palabra of ['tardanza', 'demora', 'atraso', 'sin respuesta', 'sin entregar', 'no mandó']) {
-      assert.ok(!html.toLowerCase().includes(palabra) && !T.como_lo_calcule.toLowerCase().includes(palabra), palabra);
-      assert.ok(!T.puedo_cuentas_revisadas.toLowerCase().includes(palabra) && !T.privacidad.toLowerCase().includes(palabra), palabra);
-    }
-    assert.ok(!/(class|id)="[^"]*\bad-/.test(html));
-  });
-});
-
-describe('datito.css: la cuenta (variante 3)', () => {
-  const css = leer('css/datito.css');
-
-  it('tiene el recuadro, la cifra grande, la unidad, el detalle, los renglones y los grupos, con prefijo dt-', () => {
-    for (const clase of ['dt-calculo-vista', 'dt-resultado', 'dt-resultado-cifra', 'dt-resultado-unidad',
-      'dt-resultado-detalle', 'dt-calculo-lista', 'dt-calculo-renglon', 'dt-grupos', 'dt-tabla-grupos', 'dt-grupos-resto', 'dt-num',
-      'dt-cuenta-aviso']) {
-      assert.ok(new RegExp(`\\.${clase}\\b`).test(css), clase);
-    }
-    assert.ok(!/\.ad-/.test(css));
-  });
-
-  it('en el teléfono, un grupo por línea (sin la forma de lista de .dt-tabla) y los renglones apilados', () => {
-    const movil = css.slice(css.indexOf('@media (max-width: 767.98px)', css.indexOf('.dt-calculo-renglon')));
-    assert.match(movil, /\.dt-tabla\.dt-tabla-grupos tr \{[^}]*display: flex;[^}]*justify-content: space-between/);
-    assert.match(movil, /\.dt-tabla\.dt-tabla-grupos td::before \{[^}]*display: none/);
-  });
-
-  it('el chevron y el recuadro no se mueven con prefers-reduced-motion (la regla de siempre cubre .dt-raiz *)', () => {
-    assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.dt-raiz,\s*\.dt-raiz \*/);
   });
 });
 

@@ -9,8 +9,6 @@
 -- La clave ANTHROPIC_API_KEY no está en la base: se borra aparte, en Setup Node.js App.
 -- Si también se deshace el aviso por mail optativo, esto va antes que rollback-mi-espacio-evento-aviso-por-mail.sql: las vueltas
 -- atrás van de la más nueva a la más vieja (la base no lo exige).
--- Mientras esté migracion-datito-cuentas.sql, correr primero rollback-datito-cuentas.sql: si esto va solo, queda datito_fichas
--- (la otra, corrida después, la borra igual y sin error).
 -- Ninguna de las siete apunta a otra: se borran en el orden inverso al de la migración.
 -- Se puede volver a correr: si las tablas ya no existen, se saltean.
 -- =====================================================

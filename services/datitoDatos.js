@@ -1,10 +1,6 @@
 /**
  * Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 3, 4, 6 y 7): las consultas de las siete tablas
  * de Datito, parametrizadas. Las reglas y los textos están en `services/datitoReglas.js`.
- * La entrega 2 (spec 2026-12-01-datito-fichas-y-cuentas, 3.1, 4.2 y 6) suma las cuentas de la configuración, sus dos
- * contadores del uso, el archivo de lo que falló, la octava tabla (las fichas de los archivos, `datito_fichas`) y las pedidas
- * por archivo. Una ficha cuya forma no entra (Ruling 6) o de más de 16 MB no se guarda: crearFicha resuelve false, y
- * guardarFicha y guardarPropuesta tiran TypeError.
  *
  * - Las horas se escriben con el `ahora` que llega (texto 'AAAA-MM-DD HH:MM:SS' de `ahoraArgentina()`), nunca con NOW() (en el
  *   Docker local da UTC), y se leen como texto con DATE_FORMAT (el pool no tiene `dateStrings`). Las fechas son 'AAAA-MM-DD'.
@@ -12,8 +8,7 @@
  *   usa los índices de las horas, o TIMESTAMPDIFF).
  * - Los nombres de columna que se arman (la configuración y el uso) salen de listas fijas de acá, nunca de lo que llega.
  * - Las claves de los cupos y del voto son hashes (HMAC) que arma quien llama: acá no llegan la IP ni el identificador.
- * - Lo que devuelven va en camelCase; la API lo pasa a snake_case. Las filas del resumen y las fichas ya van con los nombres de
- *   la API.
+ * - Lo que devuelven va en camelCase; la API lo pasa a snake_case. Las filas del resumen ya van con los nombres de la API.
  * - Un argumento que la API no dejaría pasar (un estado, un límite, un cupo, un campo o una hora mal armados) es un error del
  *   que llama: TypeError, sin escribir nada. Lo que no entra en la caché (un archivo enorme) no es un error: no se guarda.
  *   Una tabla de más de 16 MB en JSON, sí: TablaMuyGrande (no se guarda ni se usa).
@@ -21,8 +16,7 @@
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import pool from '../config/database.js';
-import { ESTADOS, ESTADOS_DE_CUENTAS, LIMITES_POR_DEFECTO, RANGOS, ventanaDeDia } from './datitoReglas.js';
-import { formaQueEntra, TOPE_DEL_MOTIVO } from './datitoFichas.js';
+import { ESTADOS, LIMITES_POR_DEFECTO, RANGOS, ventanaDeDia } from './datitoReglas.js';
 
 const comprimir = promisify(zlib.gzip);
 const descomprimir = promisify(zlib.gunzip);
@@ -49,15 +43,15 @@ const COLUMNAS_DE_LIMITES = Object.freeze({
 });
 
 /**
- * La configuración: `{ estado, cuentas, limites: { persona_hora, conexion_hora, sitio_dia }, limpiezaAt, catalogoAt,
- * cambiadoPor, cambiadoPorNombre, cambiadoAt }`, con las horas en texto 'AAAA-MM-DD HH:MM:SS' o null, `cambiadoPor` el id de
- * quien la cambió (null si nadie, o si se borró su usuario) y `cambiadoPorNombre` su nombre, para mostrarlo. Sin la fila,
- * apagado, las cuentas apagadas y los límites por defecto: ante la duda, Datito no responde. Un estado o unas cuentas que la
- * base guardó vacíos (un valor de fuera del enum, sin modo estricto) también son apagado y apagadas.
+ * La configuración: `{ estado, limites: { persona_hora, conexion_hora, sitio_dia }, limpiezaAt, catalogoAt, cambiadoPor,
+ * cambiadoPorNombre, cambiadoAt }`, con las horas en texto 'AAAA-MM-DD HH:MM:SS' o null, `cambiadoPor` el id de quien la
+ * cambió (null si nadie, o si se borró su usuario) y `cambiadoPorNombre` su nombre, para mostrarlo. Sin la fila, apagado y los
+ * límites por defecto: ante la duda, Datito no responde. Un estado que la base guardó vacío (un valor de fuera del enum, sin
+ * modo estricto) también es apagado.
  */
 export const leerConfig = async () => {
   const [[fila]] = await pool.query(
-    `SELECT c.estado, c.cuentas, c.limite_persona_hora, c.limite_conexion_hora, c.limite_sitio_dia,
+    `SELECT c.estado, c.limite_persona_hora, c.limite_conexion_hora, c.limite_sitio_dia,
             DATE_FORMAT(c.limpieza_at, '%Y-%m-%d %H:%i:%s') AS limpieza_at,
             DATE_FORMAT(c.catalogo_at, '%Y-%m-%d %H:%i:%s') AS catalogo_at,
             c.cambiado_por, u.nombre_completo AS cambiado_por_nombre,
@@ -67,13 +61,12 @@ export const leerConfig = async () => {
   );
   if (fila === undefined) {
     return {
-      estado: 'apagado', cuentas: 'apagadas', limites: { ...LIMITES_POR_DEFECTO }, limpiezaAt: null, catalogoAt: null,
+      estado: 'apagado', limites: { ...LIMITES_POR_DEFECTO }, limpiezaAt: null, catalogoAt: null,
       cambiadoPor: null, cambiadoPorNombre: null, cambiadoAt: null
     };
   }
   return {
     estado: ESTADOS.includes(fila.estado) ? fila.estado : 'apagado',
-    cuentas: ESTADOS_DE_CUENTAS.includes(fila.cuentas) ? fila.cuentas : 'apagadas',
     limites: Object.fromEntries(Object.entries(COLUMNAS_DE_LIMITES).map(([clave, columna]) => [clave, Number(fila[columna])])),
     limpiezaAt: fila.limpieza_at ?? null,
     catalogoAt: fila.catalogo_at ?? null,
@@ -84,11 +77,10 @@ export const leerConfig = async () => {
 };
 
 /**
- * Guarda un cambio de la configuración, el `cambios` de `validarCambioDeConfig`: `{ estado?, cuentas?, limites?: {
- * persona_hora?, conexion_hora?, sitio_dia? } }`. Lo que no llega no se toca; si cambia algo, anota quién (`usuarioId`) y
- * cuándo (`ahora`). Un cambio vacío no escribe nada, ni quién ni cuándo (Ruling 12), y resuelve false; si escribió, true. Sin
- * la fila, la crea con lo demás por defecto. Un estado, unas cuentas o un límite que la API no deja pasar es TypeError, sin
- * escribir.
+ * Guarda un cambio de la configuración, el `cambios` de `validarCambioDeConfig`: `{ estado?, limites?: { persona_hora?,
+ * conexion_hora?, sitio_dia? } }`. Lo que no llega no se toca; si cambia algo, anota quién (`usuarioId`) y cuándo (`ahora`).
+ * Un cambio vacío no escribe nada, ni quién ni cuándo (Ruling 12), y resuelve false; si escribió, true. Sin la fila, la crea
+ * con lo demás por defecto. Un estado o un límite que la API no deja pasar es TypeError, sin escribir.
  */
 export const guardarConfig = async (cambios, usuarioId, ahora) => {
   exigirAhora(ahora);
@@ -99,11 +91,6 @@ export const guardarConfig = async (cambios, usuarioId, ahora) => {
     if (!ESTADOS.includes(cambios.estado)) throw new TypeError('El estado de Datito no es válido');
     columnas.push('estado');
     valores.push(cambios.estado);
-  }
-  if (cambios?.cuentas !== undefined) {
-    if (!ESTADOS_DE_CUENTAS.includes(cambios.cuentas)) throw new TypeError('Las cuentas de Datito no son válidas');
-    columnas.push('cuentas');
-    valores.push(cambios.cuentas);
   }
   const limites = cambios?.limites ?? {};
   for (const [clave, columna] of Object.entries(COLUMNAS_DE_LIMITES)) {
@@ -231,9 +218,8 @@ export const marcarVoto = async (clave, ahora) => {
 // =====================================================
 
 // Las columnas de datito_uso que se suman, en el orden de la tabla
-// (`cuentas`: las cuentas hechas; `cuentas_sin_ficha`: las pedidas sobre un archivo sin ficha revisada)
 export const COLUMNAS_DE_USO = Object.freeze([
-  'preguntas', 'llamadas', 'redactadas', 'errores', 'archivos_no_leidos', 'votos_si', 'cuentas', 'cuentas_sin_ficha',
+  'preguntas', 'llamadas', 'redactadas', 'errores', 'archivos_no_leidos', 'votos_si',
   'tokens_entrada', 'tokens_salida', 'tokens_cache_escritura', 'tokens_cache_lectura'
 ]);
 
@@ -266,18 +252,16 @@ const LARGO_DE_LA_PREGUNTA = 600;
 
 /**
  * Guarda lo que falló (spec 6): la pregunta (ya tapada por quien llama; cortada en 600 caracteres, contados con Array.from),
- * el motivo, de MOTIVOS_DE_FALLIDA, el dataset, si hay (un id o null), y el archivo de una cuenta, si hay (el id del recurso
- * del portal o null: con él se cuentan las pedidas, spec 2026-12-01, 4.1). La hora es `ahora`. Resuelve el id de la fila.
+ * el motivo, de MOTIVOS_DE_FALLIDA, y el dataset, si hay (un id o null). La hora es `ahora`. Resuelve el id de la fila.
  */
-export const guardarFallida = async ({ pregunta, motivo, datasetId = null, recursoId = null } = {}, ahora) => {
+export const guardarFallida = async ({ pregunta, motivo, datasetId = null } = {}, ahora) => {
   exigirAhora(ahora);
-  if (typeof pregunta !== 'string' || !MOTIVOS_DE_FALLIDA.includes(motivo) || !(datasetId === null || esIdPositivo(datasetId))
-    || !(recursoId === null || textoDe1A(recursoId, 64))) {
+  if (typeof pregunta !== 'string' || !MOTIVOS_DE_FALLIDA.includes(motivo) || !(datasetId === null || esIdPositivo(datasetId))) {
     throw new TypeError('Lo que falló no es válido');
   }
   const [resultado] = await pool.query(
-    'INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id, recurso_id) VALUES (?, ?, ?, ?, ?)',
-    [ahora, Array.from(pregunta).slice(0, LARGO_DE_LA_PREGUNTA).join(''), motivo, datasetId, recursoId]
+    'INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id) VALUES (?, ?, ?, ?)',
+    [ahora, Array.from(pregunta).slice(0, LARGO_DE_LA_PREGUNTA).join(''), motivo, datasetId]
   );
   return resultado.insertId;
 };
@@ -333,13 +317,11 @@ const usoEntre = async (desde, hasta) => {
 
 /**
  * Lo que muestra Configuración → Datito, a `hoy` ('AAAA-MM-DD'):
- * - `mes` y `mesAnterior`: las columnas de datito_uso (COLUMNAS_DE_USO, también las dos de las cuentas) sumadas en el mes
- *   calendario de hoy y en el anterior;
+ * - `mes` y `mesAnterior`: las columnas de datito_uso (COLUMNAS_DE_USO) sumadas en el mes calendario de hoy y en el anterior;
  * - `masConsultados`: `[{ dataset_id, titulo, veces }]`, los datasets mostrados en los últimos 30 días (hoy y los 29 de antes),
  *   de más a menos veces (y por título);
- * - `fallidas`: `[{ id, creada, pregunta, motivo, dataset_id, recurso_id, titulo }]`, lo que falló desde el día de hace 90 días,
- *   más nuevas primero, con `creada` 'AAAA-MM-DD HH:MM:SS', el archivo de una cuenta o null y el título del dataset o null
- *   (el nombre del archivo no está en la base: lo suma la API con el catálogo); hasta TOPE_DE_FALLIDAS (Ruling 27: con el
+ * - `fallidas`: `[{ id, creada, pregunta, motivo, dataset_id, titulo }]`, lo que falló desde el día de hace 90 días, más nuevas
+ *   primero, con `creada` 'AAAA-MM-DD HH:MM:SS' y el título del dataset o null; hasta TOPE_DE_FALLIDAS (Ruling 27: con el
  *   sitio en su límite serían unas 45.000), y `fallidasTotal`, cuántas hay en esos 90 días, para decir que hay más.
  * El gasto estimado no va acá: lo suma la API (`gastoEstimado`).
  */
@@ -356,7 +338,7 @@ export const resumen = async (hoy) => {
     [hoy, hoy]
   );
   const [fallidas] = await pool.query(
-    `SELECT f.id, DATE_FORMAT(f.creada_at, '%Y-%m-%d %H:%i:%s') AS creada, f.pregunta, f.motivo, f.dataset_id, f.recurso_id, d.titulo
+    `SELECT f.id, DATE_FORMAT(f.creada_at, '%Y-%m-%d %H:%i:%s') AS creada, f.pregunta, f.motivo, f.dataset_id, d.titulo
      FROM datito_fallidas f LEFT JOIN datasets d ON d.id = f.dataset_id
      WHERE ${VENTANA_DE_FALLIDAS}
      ORDER BY f.creada_at DESC, f.id DESC
@@ -372,230 +354,11 @@ export const resumen = async (hoy) => {
     masConsultados: consultados.map(({ dataset_id, titulo, veces }) => ({
       dataset_id: Number(dataset_id), titulo, veces: Number(veces)
     })),
-    fallidas: fallidas.map(({ id, creada, pregunta, motivo, dataset_id, recurso_id, titulo }) => ({
-      id: Number(id), creada, pregunta, motivo, dataset_id: dataset_id === null ? null : Number(dataset_id),
-      recurso_id: recurso_id ?? null, titulo: titulo ?? null
+    fallidas: fallidas.map(({ id, creada, pregunta, motivo, dataset_id, titulo }) => ({
+      id: Number(id), creada, pregunta, motivo, dataset_id: dataset_id === null ? null : Number(dataset_id), titulo: titulo ?? null
     })),
     fallidasTotal: Number(total)
   };
-};
-
-// =====================================================
-// Las fichas de los archivos (spec 2026-12-01-datito-fichas-y-cuentas, 2.3, 2.4 y 6): datito_fichas
-// =====================================================
-
-// Los estados de una ficha, en el orden del enum de la base. Solo `revisada` suma
-export const ESTADOS_DE_FICHA = Object.freeze(['sin_revisar', 'para_revisar', 'revisada']);
-// Con los que nace una ficha: el borrador, o la copia de un hermano. Revisada, nunca: eso lo marca una persona (guardarFicha),
-// con quién y cuándo
-const ESTADOS_AL_CREAR = Object.freeze(['sin_revisar', 'para_revisar']);
-// Lo más que entra en `ficha`, un MEDIUMTEXT (16 MB menos 1 byte), en bytes de UTF-8. Una ficha validada ocupa unos pocos KB:
-// el tope es el de la columna, y no se manda a la base algo que no entra
-export const TOPE_DE_LA_FICHA = 16 * 1024 * 1024 - 1;
-
-const esObjeto = (valor) => valor !== null && typeof valor === 'object' && !Array.isArray(valor);
-// `motivo` es un varchar(300): TOPE_DEL_MOTIVO caracteres, contados con Array.from como los cuenta la base
-const esMotivo = (motivo) => typeof motivo === 'string' && motivo !== '' && Array.from(motivo).length <= TOPE_DEL_MOTIVO;
-// El JSON de una ficha, si entra en su columna; si no, null
-const jsonDeLaFicha = (ficha) => {
-  const json = JSON.stringify(ficha);
-  return Buffer.byteLength(json) <= TOPE_DE_LA_FICHA ? json : null;
-};
-// Un JSON guardado que tiene que ser un objeto (la ficha, la forma): uno roto, o que no es un objeto, es null
-const objetoDe = (texto) => {
-  try {
-    const valor = JSON.parse(texto);
-    return esObjeto(valor) ? valor : null;
-  } catch {
-    return null;
-  }
-};
-// Un estado que la base guardó vacío (un valor de fuera del enum, sin modo estricto) es sin revisar: no suma
-const estadoDeFicha = (estado) => (ESTADOS_DE_FICHA.includes(estado) ? estado : 'sin_revisar');
-
-/**
- * La ficha de un recurso del portal: `{ recurso_id, dataset_id, estado, motivo, ficha, forma, propuesta_ia, copiada_de,
- * revisada_por, revisada_por_nombre, revisada_at, cambiada_por, cambiada_at }`, con la ficha y la forma leídas del JSON (una
- * rota, o que no es un objeto, es null), `propuesta_ia` un booleano, `revisada_por` el id de quien la revisó (null si nadie, o
- * si se borró su usuario) y su nombre, `cambiada_por` el id de quien la guardó por última vez desde la pestaña (null si nadie:
- * con él, la IA ya no propone, Ruling 20) y las horas en texto 'AAAA-MM-DD HH:MM:SS' o null. Sin ficha, o con un id que no es
- * un texto de 1 a 64 caracteres, null.
- */
-export const leerFicha = async (recursoId) => {
-  if (!textoDe1A(recursoId, 64)) return null;
-  const [[fila]] = await pool.query(
-    `SELECT f.recurso_id, f.dataset_id, f.estado, f.motivo, f.ficha, f.forma, f.propuesta_ia, f.copiada_de, f.revisada_por,
-            u.nombre_completo AS revisada_por_nombre, f.cambiada_por,
-            DATE_FORMAT(f.revisada_at, '%Y-%m-%d %H:%i:%s') AS revisada_at,
-            DATE_FORMAT(f.cambiada_at, '%Y-%m-%d %H:%i:%s') AS cambiada_at
-     FROM datito_fichas f LEFT JOIN usuarios u ON u.id = f.revisada_por
-     WHERE f.recurso_id = ?`,
-    [recursoId]
-  );
-  if (fila === undefined) return null;
-  return {
-    recurso_id: fila.recurso_id,
-    dataset_id: Number(fila.dataset_id),
-    estado: estadoDeFicha(fila.estado),
-    motivo: fila.motivo ?? null,
-    ficha: objetoDe(fila.ficha),
-    forma: objetoDe(fila.forma),
-    propuesta_ia: Number(fila.propuesta_ia) === 1,
-    copiada_de: fila.copiada_de ?? null,
-    revisada_por: fila.revisada_por === null ? null : Number(fila.revisada_por),
-    revisada_por_nombre: fila.revisada_por === null ? null : (fila.revisada_por_nombre ?? null),
-    revisada_at: fila.revisada_at ?? null,
-    cambiada_por: fila.cambiada_por === null ? null : Number(fila.cambiada_por),
-    cambiada_at: fila.cambiada_at ?? null
-  };
-};
-
-/**
- * Las fichas de un dataset, `[{ recurso_id, estado, ficha, forma }]`, por recurso, con los JSON leídos como en leerFicha: para
- * buscar el hermano que se copia y el gemelo (spec 2.4 y 3.2); el nombre, el formato y la fecha de carga de cada archivo los
- * suma quien llama, del catálogo. Un id que no es un entero positivo, ninguna.
- */
-export const fichasDelDataset = async (datasetId) => {
-  if (!esIdPositivo(datasetId)) return [];
-  const [filas] = await pool.query(
-    'SELECT recurso_id, estado, ficha, forma FROM datito_fichas WHERE dataset_id = ? ORDER BY recurso_id', [datasetId]
-  );
-  return filas.map(({ recurso_id, estado, ficha, forma }) => ({
-    recurso_id, estado: estadoDeFicha(estado), ficha: objetoDe(ficha), forma: objetoDe(forma)
-  }));
-};
-
-/**
- * Crea la ficha de un recurso del portal con la hora `ahora`: el borrador (`estado` 'sin_revisar', sin motivo, por defecto) o
- * la copia de un hermano ('para_revisar', con su `motivo` y el recurso de `copiadaDe`). Si ya había una, no la pisa (INSERT
- * IGNORE, que también saltea un dataset que ya no está) y resuelve false; si la creó, true.
- * Una forma que no entra (`formaQueEntra`, Ruling 6) o una ficha de más de TOPE_DE_LA_FICHA en JSON no se guardan: false,
- * sin escribir. Lo que la API no dejaría pasar es TypeError, sin escribir: un recurso o un dataset mal, una ficha o una forma
- * que no son objetos, un estado que no es de ESTADOS_AL_CREAR (una ficha nunca nace revisada), «Para revisar» sin un motivo
- * de 1 a 300 caracteres o «Sin revisar» con motivo, y un `copiadaDe` que no es null ni un texto de 1 a 64 caracteres.
- */
-export const crearFicha = async (
-  { recursoId, datasetId, ficha, forma, estado = 'sin_revisar', motivo = null, copiadaDe = null } = {}, ahora
-) => {
-  exigirAhora(ahora);
-  const motivoBien = estado === 'para_revisar' ? esMotivo(motivo) : motivo === null;
-  if (!textoDe1A(recursoId, 64) || !esIdPositivo(datasetId) || !esObjeto(ficha) || !esObjeto(forma) || !Array.isArray(forma.hojas)
-    || !ESTADOS_AL_CREAR.includes(estado) || !motivoBien || !(copiadaDe === null || textoDe1A(copiadaDe, 64))) {
-    throw new TypeError('La ficha de Datito no es válida');
-  }
-  if (!formaQueEntra(forma)) return false;
-  const json = jsonDeLaFicha(ficha);
-  if (json === null) return false;
-  const [resultado] = await pool.query(
-    `INSERT IGNORE INTO datito_fichas (recurso_id, dataset_id, estado, motivo, ficha, forma, copiada_de, creada_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [recursoId, datasetId, estado, motivo, json, JSON.stringify(forma), copiadaDe, ahora]
-  );
-  return resultado.affectedRows === 1;
-};
-
-/**
- * Guarda una ficha desde la pestaña (spec 2.3 y 4.3), con la forma del archivo que dio «abrir»: con `revisada` (solo el true
- * literal) queda 'revisada' con quién (`usuarioId`) y cuándo (`ahora`); si no, 'sin_revisar' (también si estaba revisada: deja
- * de sumar hasta que alguien la marque), y quién y cuándo la revisó no cambian. Las dos borran el motivo y anotan quién y
- * cuándo la cambió. Resuelve true si la ficha estaba; sin ficha, false y no la crea.
- * Una forma que no entra (Ruling 6), una ficha de más de TOPE_DE_LA_FICHA en JSON o un argumento que la API no dejaría pasar
- * (un recurso mal, una ficha que no es un objeto, una persona que no es un id) es TypeError, sin escribir.
- */
-export const guardarFicha = async ({ recursoId, ficha, forma, revisada, usuarioId } = {}, ahora) => {
-  exigirAhora(ahora);
-  if (!textoDe1A(recursoId, 64) || !esIdPositivo(usuarioId) || !esObjeto(ficha) || !formaQueEntra(forma)) {
-    throw new TypeError('La ficha de Datito no es válida');
-  }
-  const json = jsonDeLaFicha(ficha);
-  if (json === null) throw new TypeError('La ficha de Datito es más grande de lo que entra en la base');
-  const [resultado] = revisada === true
-    ? await pool.query(
-      `UPDATE datito_fichas SET ficha = ?, forma = ?, estado = 'revisada', motivo = NULL, revisada_por = ?, revisada_at = ?,
-         cambiada_por = ?, cambiada_at = ?
-       WHERE recurso_id = ?`,
-      [json, JSON.stringify(forma), usuarioId, ahora, usuarioId, ahora, recursoId]
-    )
-    : await pool.query(
-      `UPDATE datito_fichas SET ficha = ?, forma = ?, estado = 'sin_revisar', motivo = NULL, cambiada_por = ?, cambiada_at = ?
-       WHERE recurso_id = ?`,
-      [json, JSON.stringify(forma), usuarioId, ahora, recursoId]
-    );
-  return resultado.affectedRows === 1;
-};
-
-/**
- * Pasa una ficha a «Para revisar» con su `motivo` (el de motivoDelCambio, el de la copia o el del control automático, de 1 a
- * 300 caracteres): solo si estaba revisada o sin revisar y, con `forma` (la que leyó quien llama en leerFicha y comparó con
- * la del archivo), solo si la guardada sigue siendo esa (Ruling 31, 6: una ficha que alguien acaba de guardar con la forma
- * nueva no vuelve a «Para revisar» con un motivo viejo; se compara el JSON byte por byte). Con `forma` null (la guardada no se
- * pudo leer) no se compara. Una que ya estaba para revisar conserva su primer motivo. La cambió el sistema: `cambiada_at` es
- * `ahora`; `cambiada_por` queda como estaba (Ruling 20, M1: dice si una persona la guardó alguna vez, y con eso una propuesta
- * de la IA que llega tarde no pisa su «Guardar»); quién y cuándo la revisó no cambian. Resuelve true si la pasó; false si no
- * había ficha, ya estaba para revisar o tiene otra forma. Un recurso, un motivo o una forma mal (ni una forma ni null) es
- * TypeError, sin escribir.
- */
-export const marcarParaRevisar = async (recursoId, motivo, ahora, forma) => {
-  exigirAhora(ahora);
-  if (!textoDe1A(recursoId, 64) || !esMotivo(motivo) || !(forma === null || (esObjeto(forma) && Array.isArray(forma.hojas)))) {
-    throw new TypeError('El motivo para revisar la ficha no es válido');
-  }
-  const conLaForma = forma === null ? '' : ' AND forma COLLATE utf8mb4_bin = ?';
-  const [resultado] = await pool.query(
-    `UPDATE datito_fichas SET estado = 'para_revisar', motivo = ?, cambiada_at = ?
-     WHERE recurso_id = ? AND estado IN ('revisada', 'sin_revisar')${conLaForma}`,
-    [motivo, ahora, recursoId, ...(forma === null ? [] : [JSON.stringify(forma)])]
-  );
-  return resultado.affectedRows === 1;
-};
-
-/**
- * Guarda la ficha con lo que propuso Haiku (spec 2.2: `aplicarPropuesta` sobre el borrador) y pone `propuesta_ia`; no toca el
- * estado ni quién la cambió. Solo una vez y solo sobre el borrador del código: si la ficha ya tiene una propuesta, alguien la
- * marcó revisada o la guardó desde la pestaña mientras se esperaba al modelo (`cambiada_por`, Ruling 20, M1), o es la copia de
- * un hermano (`copiada_de`, M2: sus nombres ya los revisó una persona), no la pisa (una revisada con nombres que nadie miró
- * sumaría). Resuelve true si la guardó; false si no había ficha o no correspondía. Un recurso mal, una ficha que no es un
- * objeto o de más de TOPE_DE_LA_FICHA en JSON es TypeError, sin escribir.
- */
-export const guardarPropuesta = async (recursoId, ficha) => {
-  if (!textoDe1A(recursoId, 64) || !esObjeto(ficha)) throw new TypeError('La propuesta de la ficha de Datito no es válida');
-  const json = jsonDeLaFicha(ficha);
-  if (json === null) throw new TypeError('La ficha de Datito es más grande de lo que entra en la base');
-  const [resultado] = await pool.query(
-    `UPDATE datito_fichas SET ficha = ?, propuesta_ia = 1
-     WHERE recurso_id = ? AND propuesta_ia = 0 AND estado <> 'revisada' AND cambiada_por IS NULL AND copiada_de IS NULL`,
-    [json, recursoId]
-  );
-  return resultado.affectedRows === 1;
-};
-
-/**
- * El estado de cada archivo con ficha, para la lista de la pestaña (spec 4.1): `Map(recurso_id → { estado, motivo,
- * revisada_at })`, con la hora en texto o null. Sin leer las fichas.
- */
-export const estadosDeLasFichas = async () => {
-  const [filas] = await pool.query(
-    "SELECT recurso_id, estado, motivo, DATE_FORMAT(revisada_at, '%Y-%m-%d %H:%i:%s') AS revisada_at FROM datito_fichas"
-  );
-  return new Map(filas.map(({ recurso_id, estado, motivo, revisada_at }) => [
-    recurso_id, { estado: estadoDeFicha(estado), motivo: motivo ?? null, revisada_at: revisada_at ?? null }
-  ]));
-};
-
-/**
- * Las pedidas de cada archivo (spec 4.1): `Map(recurso_id → cantidad)`, las cuentas que fallaron (`motivo = 'cuenta'`) con su
- * archivo, en los mismos 90 días que «Lo que falló» (desde el día de hace 90 días hasta el fin del de `ahora`, medido en la
- * base): si alguien borra una de esa lista, deja de contar. Las de antes de las fichas no tienen archivo y no cuentan.
- */
-export const pedidasPorArchivo = async (ahora) => {
-  exigirAhora(ahora);
-  const [filas] = await pool.query(
-    `SELECT f.recurso_id, COUNT(*) AS pedidas FROM datito_fallidas f
-     WHERE f.motivo = 'cuenta' AND f.recurso_id IS NOT NULL AND ${VENTANA_DE_FALLIDAS}
-     GROUP BY f.recurso_id`,
-    [ahora, ahora]
-  );
-  return new Map(filas.map(({ recurso_id, pedidas }) => [recurso_id, Number(pedidas)]));
 };
 
 // =====================================================
@@ -642,10 +405,6 @@ export const TOPE_DE_LA_CACHE = 4 * 1024 * 1024;
 export const TOPE_DE_LA_TABLA = 16 * 1024 * 1024;
 // Lo más que entra en `columnas` (TEXT)
 const TOPE_DE_LAS_COLUMNAS = 65535;
-// La versión de lo que se guarda comprimido (spec 2026-12-01-datito-fichas-y-cuentas, sección 7): una fila de otra versión, o
-// de la entrega 1 (sin versión, sin los dos cortes ni las fuentes), no se usa y el archivo se vuelve a leer (a las 24 h se
-// borra igual). Se sube cuando cambia la forma de la tabla que devuelve leerArchivo
-export const VERSION_DE_LA_CACHE = 2;
 
 /** La tabla de un archivo pasa los 16 MB en JSON (TOPE_DE_LA_TABLA): no se guarda ni se usa. El mensaje es fijo. */
 export class TablaMuyGrande extends Error {
@@ -658,45 +417,10 @@ export class TablaMuyGrande extends Error {
 // Lo que vale de la caché: lo leído hace menos de 24 h, medido en la base contra `ahora` (los dos `?` son `ahora`)
 const LECTURA_VIGENTE = 'leido_at > CAST(? AS DATETIME) - INTERVAL 24 HOUR AND leido_at <= CAST(? AS DATETIME)';
 
-// Una fuente (una hoja, una capa) con la forma de leerArchivo, o con la que se guarda: un nombre (o null) y una lista
-const esFuente = (fuente) => fuente !== null && typeof fuente === 'object' && Array.isArray(fuente.columnas)
-  && (fuente.nombre === null || typeof fuente.nombre === 'string');
-
-// Las fuentes se guardan con cada columna por su posición en `columnas`, no por su nombre: el JSON repetiría los nombres en
-// cada fuente (un XLSX de menos de 3 MB con 7.000 hojas y los mismos 29 encabezados largos da 40 MB de JSON, que no se
-// guardaría), y JSON.parse armaría una copia de cada nombre por fuente. null si una fuente no tiene la forma de leerArchivo
-// o nombra una columna que la tabla no tiene
-const fuentesConPosiciones = (fuentes, columnas) => {
-  const posiciones = new Map(columnas.map((nombre, i) => [nombre, i]));
-  const guardadas = [];
-  for (const fuente of fuentes) {
-    if (!esFuente(fuente)) return null;
-    const lugares = fuente.columnas.map((nombre) => posiciones.get(nombre));
-    if (lugares.includes(undefined)) return null;
-    guardadas.push({ nombre: fuente.nombre, columnas: lugares });
-  }
-  return guardadas;
-};
-
-// Las fuentes guardadas, con sus columnas de nuevo por nombre: los mismos textos de `columnas` (una sola copia). null si
-// alguna no tiene la forma que se guarda o una posición no es de la tabla
-const fuentesConNombres = (guardadas, columnas) => {
-  if (!Array.isArray(guardadas)) return null;
-  const fuentes = [];
-  for (const fuente of guardadas) {
-    if (!esFuente(fuente)) return null;
-    const nombres = fuente.columnas.map((lugar) => (Number.isInteger(lugar) && lugar >= 0 ? columnas[lugar] : undefined));
-    if (nombres.some((nombre) => typeof nombre !== 'string')) return null;
-    fuentes.push({ nombre: fuente.nombre, columnas: nombres });
-  }
-  return fuentes;
-};
-
 /**
- * La tabla guardada de un recurso del portal, `{ columnas, filas, cortado, cortado_filas, cortado_columnas, fuentes }` como la
- * devolvió `leerArchivo` (`cortado`, armado con los dos cortes), si se leyó hace menos de 24 h (medido en la base contra
- * `ahora`); si no está, venció, tiene una hora posterior a `ahora`, es de otra versión (VERSION_DE_LA_CACHE), está rota o
- * pasa TOPE_DE_LA_TABLA al descomprimirla (se corta ahí, sin terminar), null.
+ * La tabla guardada de un recurso del portal, `{ columnas, filas, cortado }` como la devolvió `leerArchivo`, si se leyó hace
+ * menos de 24 h (medido en la base contra `ahora`); si no está, venció, tiene una hora posterior a `ahora`, está rota o pasa
+ * TOPE_DE_LA_TABLA al descomprimirla (se corta ahí, sin terminar), null.
  */
 export const leerArchivoGuardado = async (recursoId, ahora) => {
   exigirAhora(ahora);
@@ -708,14 +432,9 @@ export const leerArchivoGuardado = async (recursoId, ahora) => {
   try {
     const columnas = JSON.parse(fila.columnas);
     const json = await descomprimir(fila.filas, { maxOutputLength: TOPE_DE_LA_TABLA });
-    const guardada = JSON.parse(json.toString('utf8'));
-    const { version, filas } = guardada;
-    if (version !== VERSION_DE_LA_CACHE || !Array.isArray(columnas) || !Array.isArray(filas)) return null;
-    const fuentes = fuentesConNombres(guardada.fuentes, columnas);
-    if (fuentes === null) return null;
-    const porFilas = guardada.cortado_filas === true;
-    const porColumnas = guardada.cortado_columnas === true;
-    return { columnas, filas, cortado: porFilas || porColumnas, cortado_filas: porFilas, cortado_columnas: porColumnas, fuentes };
+    const { filas, cortado } = JSON.parse(json.toString('utf8'));
+    if (!Array.isArray(columnas) || !Array.isArray(filas)) return null;
+    return { columnas, filas, cortado: cortado === true };
   } catch {
     return null;
   }
@@ -737,23 +456,16 @@ export const selloDelArchivo = async (recursoId, ahora) => {
 };
 
 /**
- * Guarda la tabla leída de un recurso (la de `leerArchivo`), con su URL y la hora `ahora`, en lugar de la anterior: las
- * columnas en JSON y `{ version, filas, cortado_filas, cortado_columnas, fuentes }` en JSON comprimido con gzip (un corte que
- * no viene es false; `cortado` no se guarda: sale de los dos; las columnas de cada fuente, por su posición en `columnas`);
- * `bytes` es el tamaño de lo comprimido. Sin columnas, filas o fuentes en listas, o con una fuente que nombra una columna que
- * la tabla no tiene, TypeError. Si ese JSON pasa TOPE_DE_LA_TABLA, rechaza con TablaMuyGrande, sin escribir (se mide
- * primero). Resuelve true si la guardó; false si no entra en la tabla (un id de más de 64 caracteres, una URL de más de 1000,
- * las columnas de más de 64 KB o lo comprimido de más de TOPE_DE_LA_CACHE), sin escribir.
+ * Guarda la tabla leída de un recurso (`{ columnas, filas, cortado }`), con su URL y la hora `ahora`, en lugar de la anterior:
+ * las columnas en JSON y `{ filas, cortado }` en JSON comprimido con gzip; `bytes` es el tamaño de lo comprimido. Si ese JSON
+ * pasa TOPE_DE_LA_TABLA, rechaza con TablaMuyGrande, sin escribir (se mide primero). Resuelve true si la guardó; false si no
+ * entra en la tabla (un id de más de 64 caracteres, una URL de más de 1000, las columnas de más de 64 KB o lo comprimido de
+ * más de TOPE_DE_LA_CACHE), sin escribir.
  */
 export const guardarArchivo = async (recursoId, url, tabla, ahora) => {
   exigirAhora(ahora);
-  const fuentes = Array.isArray(tabla?.columnas) && Array.isArray(tabla?.filas) && Array.isArray(tabla?.fuentes)
-    ? fuentesConPosiciones(tabla.fuentes, tabla.columnas) : null;
-  if (fuentes === null) throw new TypeError('La tabla del archivo no es válida');
-  const json = JSON.stringify({
-    version: VERSION_DE_LA_CACHE, filas: tabla.filas, cortado_filas: tabla.cortado_filas === true,
-    cortado_columnas: tabla.cortado_columnas === true, fuentes
-  });
+  if (!Array.isArray(tabla?.columnas) || !Array.isArray(tabla?.filas)) throw new TypeError('La tabla del archivo no es válida');
+  const json = JSON.stringify({ filas: tabla.filas, cortado: tabla.cortado === true });
   if (Buffer.byteLength(json) > TOPE_DE_LA_TABLA) throw new TablaMuyGrande();
   if (!textoDe1A(recursoId, 64) || !textoDe1A(url, 1000)) return false;
   const columnas = JSON.stringify(tabla.columnas);

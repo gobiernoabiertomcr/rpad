@@ -6,8 +6,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
-  ESTADOS, ESTADOS_DE_CUENTAS, LIMITES_POR_DEFECTO, RANGOS, TOPES_DEL_PEDIDO, MENSAJES_DEL_PEDIDO, MENSAJES_DE_LA_CONFIG,
-  validarPedido, validarCambioDeConfig, disponible, cuentasDisponibles, taparDatosPersonales,
+  ESTADOS, LIMITES_POR_DEFECTO, RANGOS, TOPES_DEL_PEDIDO, MENSAJES_DEL_PEDIDO, MENSAJES_DE_LA_CONFIG,
+  validarPedido, validarCambioDeConfig, disponible, taparDatosPersonales,
   ventanaDeHora, ventanaDeDia, vueltaA, hashDe, firmarRespuesta, verificarRespuesta,
   PRECIOS_POR_MILLON, gastoEstimado, TEXTOS, textoDe
 } from '../services/datitoReglas.js';
@@ -18,7 +18,6 @@ const MENSAJE_MEMORIA = 'La conversación anterior no tiene un formato válido.'
 const MENSAJE_DATASET = 'El dataset no es válido.';
 const MENSAJE_PERSONA = 'Falta el identificador del navegador.';
 const MENSAJE_ESTADO = 'El estado tiene que ser Apagado, Piloto o Público.';
-const MENSAJE_CUENTAS = 'Las cuentas tienen que ser Apagadas, Piloto o Públicas.';
 
 const pedido = (cambios = {}) => ({ pregunta: '¿Quién es el director general de Parques?', persona: PERSONA, ...cambios });
 const turno = (cambios = {}) => ({ pregunta: '¿Y el de Tránsito?', respuesta: 'Figura en el archivo de 2026.', dataset_id: 7, ...cambios });
@@ -26,7 +25,6 @@ const turno = (cambios = {}) => ({ pregunta: '¿Y el de Tránsito?', respuesta: 
 describe('constantes', () => {
   it('los estados, los límites por defecto, sus rangos y los topes del pedido', () => {
     assert.deepEqual(ESTADOS, ['apagado', 'piloto', 'publico']);
-    assert.deepEqual(ESTADOS_DE_CUENTAS, ['apagadas', 'piloto', 'publicas']);
     assert.deepEqual(LIMITES_POR_DEFECTO, { persona_hora: 10, conexion_hora: 60, sitio_dia: 500 });
     assert.deepEqual(RANGOS, { persona_hora: [1, 100], conexion_hora: [1, 1000], sitio_dia: [1, 10000] });
     assert.deepEqual(TOPES_DEL_PEDIDO, { pregunta: 300, respuesta: 700, memoria: 3 });
@@ -39,7 +37,6 @@ describe('constantes', () => {
     });
     assert.deepEqual(MENSAJES_DE_LA_CONFIG, {
       estado: MENSAJE_ESTADO,
-      cuentas: MENSAJE_CUENTAS,
       limites: 'Los límites no tienen un formato válido.',
       persona_hora: 'El límite tiene que ser un número entero entre 1 y 100.',
       conexion_hora: 'El límite tiene que ser un número entero entre 1 y 1.000.',
@@ -48,8 +45,8 @@ describe('constantes', () => {
   });
 
   it('nada se puede cambiar desde afuera', () => {
-    for (const constante of [ESTADOS, ESTADOS_DE_CUENTAS, LIMITES_POR_DEFECTO, RANGOS, RANGOS.persona_hora, TOPES_DEL_PEDIDO,
-      PRECIOS_POR_MILLON, TEXTOS, MENSAJES_DEL_PEDIDO, MENSAJES_DE_LA_CONFIG]) {
+    for (const constante of [ESTADOS, LIMITES_POR_DEFECTO, RANGOS, RANGOS.persona_hora, TOPES_DEL_PEDIDO, PRECIOS_POR_MILLON, TEXTOS,
+      MENSAJES_DEL_PEDIDO, MENSAJES_DE_LA_CONFIG]) {
       assert.ok(Object.isFrozen(constante));
     }
   });
@@ -232,33 +229,9 @@ describe('validarCambioDeConfig', () => {
     }
   });
 
-  it('primero el estado, después las cuentas y después los límites en su orden', () => {
+  it('primero el estado, después los límites en su orden', () => {
     assert.equal(validarCambioDeConfig({ estado: 'x', limites: { persona_hora: 0 } }).campo, 'estado');
-    assert.equal(validarCambioDeConfig({ estado: 'x', cuentas: 'x' }).campo, 'estado');
-    assert.equal(validarCambioDeConfig({ cuentas: 'x', limites: { persona_hora: 0 } }).campo, 'cuentas');
     assert.equal(validarCambioDeConfig({ limites: { sitio_dia: 0, persona_hora: 0 } }).campo, 'persona_hora');
-  });
-
-  it('las cuentas, de las tres posibles (spec 2026-12-01, 3.1), solas o con lo demás', () => {
-    for (const cuentas of ESTADOS_DE_CUENTAS) {
-      assert.deepEqual(validarCambioDeConfig({ cuentas }), { ok: true, cambios: { cuentas } });
-    }
-    assert.deepEqual(validarCambioDeConfig({ estado: 'piloto', cuentas: 'publicas', limites: { sitio_dia: 42 } }),
-      { ok: true, cambios: { estado: 'piloto', cuentas: 'publicas', limites: { sitio_dia: 42 } } });
-  });
-
-  it('una pestaña vieja que no manda las cuentas no las toca', () => {
-    assert.deepEqual(validarCambioDeConfig({ estado: 'publico', limites: { persona_hora: 20 } }),
-      { ok: true, cambios: { estado: 'publico', limites: { persona_hora: 20 } } });
-    assert.equal(Object.hasOwn(validarCambioDeConfig({ estado: 'publico' }).cambios, 'cuentas'), false);
-    // Heredada de un prototipo, tampoco
-    assert.deepEqual(validarCambioDeConfig(Object.create({ cuentas: 'publicas' })), { ok: true, cambios: {} });
-  });
-
-  it('unas cuentas desconocidas, de otro tipo o null', () => {
-    for (const cuentas of ['prendidas', 'publico', 'apagado', 'Publicas', 'públicas', ' piloto', '', null, 1, true, ['piloto']]) {
-      assert.deepEqual(validarCambioDeConfig({ cuentas }), { ok: false, campo: 'cuentas', mensaje: MENSAJE_CUENTAS }, String(cuentas));
-    }
   });
 });
 
@@ -284,61 +257,6 @@ describe('disponible', () => {
     assert.equal(disponible({ estado: 'encendido', hayClave: true, esAdmin: true }), false);
     assert.equal(disponible({}), false);
     assert.equal(disponible(), false);
-  });
-});
-
-describe('cuentasDisponibles (spec 2026-12-01, 3.1)', () => {
-  it('sin la clave o con Datito apagado, para nadie', () => {
-    for (const cuentas of ESTADOS_DE_CUENTAS) {
-      for (const esAdmin of [true, false]) {
-        for (const estado of ESTADOS) assert.equal(cuentasDisponibles({ estado, cuentas, hayClave: false, esAdmin }), false);
-        assert.equal(cuentasDisponibles({ estado: 'apagado', cuentas, hayClave: true, esAdmin }), false);
-      }
-    }
-  });
-
-  it('Datito público: las cuentas públicas, para todos; en piloto, solo administración; apagadas, para nadie', () => {
-    const publico = (cuentas, esAdmin) => cuentasDisponibles({ estado: 'publico', cuentas, hayClave: true, esAdmin });
-    assert.equal(publico('publicas', false), true);
-    assert.equal(publico('publicas', true), true);
-    assert.equal(publico('piloto', false), false);
-    assert.equal(publico('piloto', true), true);
-    assert.equal(publico('apagadas', false), false);
-    assert.equal(publico('apagadas', true), false);
-  });
-
-  it('Datito en piloto: las cuentas públicas valen como piloto (Datito ya es solo para administración)', () => {
-    const piloto = (cuentas, esAdmin) => cuentasDisponibles({ estado: 'piloto', cuentas, hayClave: true, esAdmin });
-    assert.equal(piloto('publicas', false), false);
-    assert.equal(piloto('publicas', true), true);
-    assert.equal(piloto('piloto', false), false);
-    assert.equal(piloto('piloto', true), true);
-    assert.equal(piloto('apagadas', true), false);
-  });
-
-  it('cada combinación: solo con Datito disponible para quien mira y las cuentas en publicas, o en piloto con administración', () => {
-    for (const estado of [...ESTADOS, 'encendido']) {
-      for (const cuentas of [...ESTADOS_DE_CUENTAS, 'prendidas']) {
-        for (const hayClave of [true, false]) {
-          for (const esAdmin of [true, false]) {
-            const esperado = disponible({ estado, hayClave, esAdmin })
-              && (cuentas === 'publicas' || (cuentas === 'piloto' && esAdmin));
-            assert.equal(cuentasDisponibles({ estado, cuentas, hayClave, esAdmin }), esperado,
-              JSON.stringify({ estado, cuentas, hayClave, esAdmin }));
-          }
-        }
-      }
-    }
-  });
-
-  it('solo el true literal cuenta, y unas cuentas desconocidas son apagadas', () => {
-    assert.equal(cuentasDisponibles({ estado: 'publico', cuentas: 'piloto', hayClave: true, esAdmin: 1 }), false);
-    assert.equal(cuentasDisponibles({ estado: 'publico', cuentas: 'publicas', hayClave: 'sí', esAdmin: true }), false);
-    for (const cuentas of ['prendidas', 'publico', 'Publicas', '', null, undefined, true]) {
-      assert.equal(cuentasDisponibles({ estado: 'publico', cuentas, hayClave: true, esAdmin: true }), false, String(cuentas));
-    }
-    assert.equal(cuentasDisponibles({}), false);
-    assert.equal(cuentasDisponibles(), false);
   });
 });
 
@@ -619,7 +537,7 @@ describe('los textos fijos', () => {
     assert.equal(textoDe('publicar'), '¿Querés que se publique? Contale al equipo de Datos Públicos qué dato te falta.');
     assert.equal(textoDe('fuera_de_tema'), 'Con eso no te puedo ayudar. No tomo reclamos ni trámites: para eso están los canales de atención '
       + 'de la Municipalidad. Te puedo decir en qué dataset está un dato y qué dicen sus archivos.');
-    assert.equal(textoDe('cuenta'), 'Todavía no hago cuentas: eso llega pronto. Te muestro el dataset y su archivo para que la hagas.');
+    assert.equal(textoDe('cuenta'), 'No hago cuentas. Te muestro el dataset y su archivo para que la hagas.');
     assert.equal(textoDe('sin_contexto'), 'Me falta una parte de la pregunta. Me acuerdo solo de las últimas 3 preguntas mientras esto esté '
       + 'abierto: preguntame de nuevo con todas las palabras.');
     assert.equal(textoDe('respaldo'), 'Esto es lo que encontré, sin poder leerlo en detalle:');
@@ -646,23 +564,10 @@ describe('los textos fijos', () => {
     assert.equal(textoDe('soltar'), 'Preguntar de cualquier cosa');
   });
 
-  // Los textos fijos de las cuentas (spec 2026-12-01-datito-fichas-y-cuentas, sección 1; Ruling 12 de su ledger)
-  it('los textos de las cuentas, tal cual la spec', () => {
-    assert.equal(textoDe('sin_ficha'),
-      'Todavía no puedo hacer cuentas con este archivo: falta revisarlo. Te muestro el dataset y su archivo.');
-    assert.equal(textoDe('ninguna_fila'), 'No encontré filas que cumplan eso en este archivo.');
-    assert.equal(textoDe('archivo_grande'),
-      'Este archivo es más grande de lo que puedo sumar entero. Te muestro el dataset y su archivo.');
-    assert.equal(textoDe('falta_filtro', { columna: 'cargo', valores: ['Concejal', 'Intendente', 'Diputado'] }),
-      'Para esa cuenta necesito saber cargo. Puede ser: Concejal, Intendente o Diputado.');
-    assert.equal(textoDe('falta_filtro', { columna: 'cargo', valores: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }),
-      'Para esa cuenta necesito saber cargo. Puede ser: A, B, C, D, E, entre otros.');
-  });
-
-  it('las veintiuna claves, ni una más', () => {
-    assert.deepEqual(Object.keys(TEXTOS).sort(), ['archivo_grande', 'archivo_no_legible', 'cuenta', 'cupo_conexion', 'cupo_persona',
-      'cupo_sitio', 'falta_filtro', 'fuera_de_tema', 'ninguna_fila', 'no_disponible', 'no_esta', 'no_esta_alcance', 'parecidos',
-      'parecidos_en_el_portal', 'publicar', 'quedan', 'respaldo', 'sin_archivo', 'sin_contexto', 'sin_ficha', 'soltar']);
+  it('las diecisiete claves, ni una más', () => {
+    assert.deepEqual(Object.keys(TEXTOS).sort(), ['archivo_no_legible', 'cuenta', 'cupo_conexion', 'cupo_persona', 'cupo_sitio',
+      'fuera_de_tema', 'no_disponible', 'no_esta', 'no_esta_alcance', 'parecidos', 'parecidos_en_el_portal', 'publicar', 'quedan',
+      'respaldo', 'sin_archivo', 'sin_contexto', 'soltar']);
   });
 
   it('el límite vigente y la hora salen de los datos', () => {
@@ -689,7 +594,7 @@ describe('los textos fijos', () => {
   });
 
   it('lenguaje neutro y «del» en todos los textos', () => {
-    const datos = { nombre: 'archivo.csv', limite: 10, hora: '16:00', n: 2, columna: 'cargo', valores: ['Concejal', 'Intendente'] };
+    const datos = { nombre: 'archivo.csv', limite: 10, hora: '16:00', n: 2 };
     for (const clave of Object.keys(TEXTOS)) {
       const texto = textoDe(clave, datos);
       assert.doesNotMatch(texto, /tardanza|demora|atraso|sin respuesta|sin entregar|no mandó|\bde el\b|\ba el\b/i, clave);

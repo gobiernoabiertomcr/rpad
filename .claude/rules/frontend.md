@@ -11,5 +11,5 @@ La parte de cada página está en el documento de su tema: mirá «El mapa» de 
 
 - Al cambiar un script, subí su constante en `tests/paginas.test.js` y su `?v=` en el HTML.
 - `VERSION_FERIADOS` tiene que ser mayor que `VERSION_REPORTES`.
-- `configuracion.html` carga nueve scripts juntos: un nombre de nivel superior repetido rompe el segundo script entero.
+- `configuracion.html` carga ocho scripts juntos: un nombre de nivel superior repetido rompe el segundo script entero.
 - Los comunes se quedan como están salvo que haga falta: tocar `auth.js`, `main.js` o `api.js` sube `VERSION` en todas las páginas.

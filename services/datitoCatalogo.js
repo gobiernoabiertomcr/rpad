@@ -16,7 +16,7 @@
 import pool from '../config/database.js';
 import { ahoraArgentina, esFechaIso } from './notasDigitalesCalendario.js';
 import { estadoDelDataset } from './fechasDatasetReglas.js';
-import { armarIndice, nombreDelArchivo } from './datitoReglas.js';
+import { armarIndice } from './datitoReglas.js';
 import { leerCatalogoGuardado, guardarCatalogo, conCandado } from './datitoDatos.js';
 
 export const PORTAL_POR_DEFECTO = 'https://datos.comodoro.gov.ar';
@@ -217,24 +217,6 @@ const datasetsDelRpad = async (hoy) => {
     proxima_actualizacion: fecha(fila.proxima_actualizacion),
     url_portal: typeof fila.url_dataset === 'string' && fila.url_dataset.trim() !== '' ? fila.url_dataset.trim() : null
   }));
-};
-
-/**
- * Los nombres de los archivos del catálogo guardado (Ruling 2 de la entrega 2): `Map(recurso_id → nombre)`, con el nombre para
- * mostrar (`nombreDelArchivo`: el del portal o su formato). Para «Lo que falló» de Configuración → Datito: lee solo lo
- * guardado y nunca pide el portal, aunque esté vencido (un GET de la configuración no puede esperar su tiempo límite). Sin nada
- * guardado, vacío. Con un id repetido, el primero.
- */
-export const nombresDeLosArchivos = async () => {
-  const { paquetes } = await leerCatalogoGuardado();
-  const nombres = new Map();
-  for (const paquete of paquetes.map(paqueteGuardado)) {
-    for (const recurso of paquete?.recursos ?? []) {
-      const nombre = nombreDelArchivo(recurso);
-      if (nombre !== null && !nombres.has(recurso.id)) nombres.set(recurso.id, nombre);
-    }
-  }
-  return nombres;
 };
 
 /** Si un dataset existe y está activo (el alcance del detalle: si no, 404). */

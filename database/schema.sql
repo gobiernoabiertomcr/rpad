@@ -1164,13 +1164,11 @@ CREATE TABLE `dato_quincena_votos` (
 -- 10 por hora por persona, 60 por hora por conexión y 500 por día en el sitio); los cupos y los votos de «¿Te sirvió?», por tipo,
 -- clave (un hash: ni la IP ni el identificador del navegador) y ventana; el uso de cada día; lo que falló, con el dataset si hay
 -- (borrarlo lo deja en NULL); los datasets mostrados cada día (borrarlo borra sus filas); y la caché del catálogo del portal y de los
--- archivos leídos. Ninguna apunta a otra de las siete. Las cuentas de la configuración (apagadas al crearla), los dos contadores de
--- las cuentas del uso y el archivo de lo que falló, con su índice, son de database/updates/migracion-datito-cuentas.sql
+-- archivos leídos. Ninguna apunta a otra de las siete
 -- =====================================================
 CREATE TABLE `datito_config` (
   `id` tinyint(4) NOT NULL,
   `estado` enum('apagado','piloto','publico') NOT NULL DEFAULT 'apagado',
-  `cuentas` enum('apagadas','piloto','publicas') NOT NULL DEFAULT 'apagadas',
   `limite_persona_hora` smallint(6) NOT NULL DEFAULT 10,
   `limite_conexion_hora` smallint(6) NOT NULL DEFAULT 60,
   `limite_sitio_dia` int(11) NOT NULL DEFAULT 500,
@@ -1203,8 +1201,6 @@ CREATE TABLE `datito_uso` (
   `errores` int(11) NOT NULL DEFAULT 0,
   `archivos_no_leidos` int(11) NOT NULL DEFAULT 0,
   `votos_si` int(11) NOT NULL DEFAULT 0,
-  `cuentas` int(11) NOT NULL DEFAULT 0,
-  `cuentas_sin_ficha` int(11) NOT NULL DEFAULT 0,
   `tokens_entrada` bigint(20) NOT NULL DEFAULT 0,
   `tokens_salida` bigint(20) NOT NULL DEFAULT 0,
   `tokens_cache_escritura` bigint(20) NOT NULL DEFAULT 0,
@@ -1218,10 +1214,8 @@ CREATE TABLE `datito_fallidas` (
   `pregunta` varchar(600) NOT NULL,
   `motivo` enum('no_esta','sin_filas','cuenta','no_sirvio') NOT NULL,
   `dataset_id` int(11) DEFAULT NULL,
-  `recurso_id` varchar(64) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_datito_fallidas_creada` (`creada_at`),
-  KEY `idx_datito_fallidas_recurso` (`recurso_id`),
   KEY `fk_datito_fallidas_dataset` (`dataset_id`),
   CONSTRAINT `fk_datito_fallidas_dataset` FOREIGN KEY (`dataset_id`) REFERENCES `datasets` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1250,33 +1244,4 @@ CREATE TABLE `datito_archivos` (
   `bytes` int(11) NOT NULL,
   `leido_at` datetime NOT NULL,
   PRIMARY KEY (`recurso_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- =====================================================
--- Las fichas de los archivos de Datito (database/updates/migracion-datito-cuentas.sql): una por recurso del portal, con su dataset
--- (borrarlo borra sus fichas), el estado (sin revisar al crearla) y por qué pasó a revisar, la ficha y la forma del archivo (JSON),
--- si la propuso la IA, de qué archivo se copió, y quién y cuándo la revisó y la cambió (borrar a la persona lo deja en NULL). No apunta
--- a otra de Datito. Las fichas no se borran solas: son configuración, no registro
--- =====================================================
-CREATE TABLE `datito_fichas` (
-  `recurso_id` varchar(64) NOT NULL,
-  `dataset_id` int(11) NOT NULL,
-  `estado` enum('sin_revisar','para_revisar','revisada') NOT NULL DEFAULT 'sin_revisar',
-  `motivo` varchar(300) DEFAULT NULL,
-  `ficha` mediumtext NOT NULL,
-  `forma` text NOT NULL,
-  `propuesta_ia` tinyint(1) NOT NULL DEFAULT 0,
-  `copiada_de` varchar(64) DEFAULT NULL,
-  `revisada_por` int(11) DEFAULT NULL,
-  `cambiada_por` int(11) DEFAULT NULL,
-  `revisada_at` datetime DEFAULT NULL,
-  `cambiada_at` datetime DEFAULT NULL,
-  `creada_at` datetime NOT NULL,
-  PRIMARY KEY (`recurso_id`),
-  KEY `fk_datito_fichas_dataset` (`dataset_id`),
-  KEY `fk_datito_fichas_revisada_por` (`revisada_por`),
-  KEY `fk_datito_fichas_cambiada_por` (`cambiada_por`),
-  CONSTRAINT `fk_datito_fichas_dataset` FOREIGN KEY (`dataset_id`) REFERENCES `datasets` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_datito_fichas_revisada_por` FOREIGN KEY (`revisada_por`) REFERENCES `usuarios` (`id`) ON DELETE SET NULL,
-  CONSTRAINT `fk_datito_fichas_cambiada_por` FOREIGN KEY (`cambiada_por`) REFERENCES `usuarios` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
