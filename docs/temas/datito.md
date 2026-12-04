@@ -216,7 +216,9 @@ Lo decide el servidor (`archivoQueSeLee`): el modelo propone y el servidor corri
   Un texto que está entero dentro de una celda también vale (números, códigos).
 - Una abreviatura de la celda vale por su palabra, con una lista fija en el código (`ABREVIATURAS`: «Dir.» por dirección, director y directora; «Gral.» por general; «Sec.»; «Av.»; «Dr.»; «Ing.»; «Lic.»; «Prof.»; «Coord.»; «Depto.»; «Adm.»; «Mun.»; «Pcia.»; «Gob.»…).
   «Nº», «N°» y «Nro.» valen por «número», y «Bº» y «B°» por «barrio».
-  La regla de `buscar` le pide al modelo las palabras como aparecerían en la celda, sin abreviar.
+  La regla de `buscar` no le pide al modelo que escriba sin abreviar: las abreviaturas ya las resuelve `buscarFilas`, en las dos direcciones.
+  Decisión: con la oración «sin abreviar («dirección general», no «dir. gral.»)», Haiku respondía `no_esta` cuando varios candidatos nombraban a una dirección general (probado con Haiku real y la base de producción, 04/12/2026); sin ella, elegía bien.
+  No volver a agregarla.
 - El orden: primero las filas que tienen todos los textos; después, las de más peso, y un texto pesa más cuanto menos filas lo tienen (`log(1 + filas / filasQueLoTienen)`); con el mismo peso, el orden del archivo.
   Hasta 20.
 - El costo: ordenar obliga a recorrer todo el archivo, y el proceso es uno solo para todo el RPAD.

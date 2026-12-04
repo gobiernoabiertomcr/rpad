@@ -207,9 +207,12 @@ describe('las reglas del archivo y de buscar (mejoras de la entrega 1)', () => {
       'El id corto ("1" a "8") de uno de los archivos de ese dataset, o null para el primero.');
   });
 
-  it('buscar: las palabras como aparecerían en la celda, sin abreviar', () => {
+  it('buscar: sin pedir «sin abreviar» ni el ejemplo de «dirección general» (las abreviaturas las resuelve buscarFilas)', () => {
     const renglon = renglonDe(REGLAS_ELEGIR, '- "buscar"');
-    assert.match(renglon, /como aparecerían en la celda, sin abreviar/);
+    // Con esa oración y su ejemplo, Haiku respondía «no está» cuando varios candidatos nombraban a una dirección general (probado
+    // con Haiku real y la base de producción del 04/12/2026): docs/temas/datito.md, «Las filas»
+    assert.doesNotMatch(renglon, /sin abreviar/);
+    assert.doesNotMatch(renglon, /dirección general/);
     // Lo de antes sigue: cada texto, dentro de una sola celda
     assert.match(renglon, /dentro de una sola celda/);
   });

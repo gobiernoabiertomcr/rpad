@@ -98,8 +98,7 @@ export const REGLAS_ELEGIR = [
     + '"fuera_de_tema" y "sin_contexto", null.',
   '- "buscar": con "filas" y "cuenta", de 0 a 5 textos cortos, de hasta 60 caracteres, para buscar en las filas del archivo; '
     + 'con los demás tipos, []. Cada texto se busca dentro de una sola celda, sin tildes ni mayúsculas: usá lo que aparecería '
-    + 'entero en una celda (un nombre, un área, un cargo, una palabra), nunca una frase que mezcle columnas, con las palabras '
-    + 'como aparecerían en la celda, sin abreviar («dirección general», no «dir. gral.»). Por ejemplo, para '
+    + 'entero en una celda (un nombre, un área, un cargo, una palabra), nunca una frase que mezcle columnas. Por ejemplo, para '
     + '«¿Quién es el director general de Parques y Paseos?», ["parques y paseos", "director"], y no '
     + '["director general de parques y paseos"].',
   '- "usa_memoria": true si entendiste la pregunta gracias a la memoria; si no, false.',

@@ -103,7 +103,8 @@ Después de validar la elección, con un dataset y un archivo pedido por el mode
   Un texto que está entero dentro de una celda sigue valiendo, como hoy (números, códigos).
 - El orden: primero las filas que tienen todos los textos; después, las que tienen más peso, con el peso de cada texto mayor cuanto menos filas lo tienen; con el mismo peso, el orden del archivo.
   Hasta 20, como hoy.
-- La regla de `buscar` pide además las palabras como aparecerían en la celda, sin abreviar.
+- La regla de `buscar` no pide escribir sin abreviar (decisión del 04/12, después del despliegue): esa oración, con su ejemplo «dirección general», hacía que Haiku respondiera «no está» cuando varios candidatos nombraban a una dirección general.
+  Las abreviaturas las resuelve el servidor.
 - El costo: ordenar obliga a recorrer todas las filas (hoy corta en las primeras 20) y el proceso es uno solo para todo el RPAD.
   Antes de partir una celda en palabras, un filtro barato descarta las que no contienen la raíz recortada de ninguna palabra buscada ni ninguna de sus abreviaturas, así el costo queda cerca del de hoy.
   El plan mide lo de hoy y lo nuevo con 20.000 filas por 30 columnas (sin ninguna coincidencia y con todas) y fija el techo del test con esa medida.
