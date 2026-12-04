@@ -44,6 +44,10 @@ La limiteDatito está en `middleware/rateLimit.js` y las rutas, en `routes/index
   `exceljs` (4.4.0) y `jszip` (3.10.2) también van exactos: el lector de XLSX usa internos de `exceljs`, y «Run NPM Install» en cPanel podría traer otra versión.
 - Todo lo publicado en el portal es público (decisión del usuario): Datito responde también con los nombres de las personas que figuran en un dataset.
 - Datito no hace cuentas (sumas, promedios, conteos): ante una pregunta de tipo `cuenta`, muestra el dataset y su archivo.
+  Es `cuenta` solo si hay que calcular con varias filas; un dato que ya está escrito en una fila (una frecuencia, un porcentaje) es `filas`, aunque la pregunta diga «promedio», «frecuencia» o «porcentaje».
+  Decisión: «¿Cada cuánto pasa la línea 8 los domingos?» respondía «No hago cuentas», y el archivo trae la frecuencia promedio de cada línea (probado con Haiku real y la base de producción, 04/12/2026).
+  La regla no lleva ejemplos con un tema: con «(la frecuencia de una línea, el porcentaje de un mes)», «¿Quién es el director general de Modernización e Investigación Territorial?» respondía `no_esta`.
+  No agregarlos, y una palabra de más o de menos en ese renglón se vuelve a probar con Haiku.
 - La suscripción Claude Pro no sirve de motor (los términos no permiten usarla para atender a otras personas): se usa la API.
 
 ## El recorrido de una pregunta

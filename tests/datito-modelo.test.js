@@ -145,6 +145,17 @@ describe('las constantes y el armado', () => {
 describe('las reglas que corrigió la prueba con Haiku de verdad', () => {
   const renglonDe = (reglas, comienzo) => reglas.split('\n').find((renglon) => renglon.startsWith(comienzo)) ?? '';
 
+  it('cuenta: solo lo que hay que calcular con varias filas; un dato ya escrito en una fila es "filas", sin ejemplos con un tema', () => {
+    // «¿Cada cuánto pasa la línea 8 los domingos?» daba «No hago cuentas» aunque la frecuencia está en el archivo; con
+    // «(la frecuencia de una línea, el porcentaje de un mes)», la pregunta del director general respondía «no está» (probado
+    // con Haiku real y la base de producción del 04/12/2026): docs/temas/datito.md, «Qué es y quién lo ve». El renglón entero,
+    // a propósito: cualquier palabra de más o de menos se vuelve a probar con Haiku
+    assert.equal(renglonDe(REGLAS_ELEGIR, '- "cuenta"'), '- "cuenta": para responder hay que calcular con varias filas: '
+      + 'contarlas, sumarlas, promediarlas, buscar la mayor o la menor o sacar un porcentaje. Si el dato ya está escrito en una '
+      + 'fila del archivo (una frecuencia o un porcentaje ya calculados), es "filas", aunque la pregunta diga «promedio», '
+      + '«frecuencia» o «porcentaje».');
+  });
+
   it('los candidatos van sin el área que los publica', () => {
     // «¿Quién es la directora de Recursos Humanos?» elegía el dataset que publica Recursos Humanos, no el de los cargos, que
     // venía primero y tenía la fila; sin el área, elegía bien

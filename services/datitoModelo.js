@@ -79,8 +79,9 @@ export const REGLAS_ELEGIR = [
   '- "filas": el dato está en las filas de un archivo de un candidato (una persona, un cargo, una dirección, un horario, un '
     + 'valor de una tabla).',
   '- "dataset": la pregunta pide un dataset o un archivo, o algo general que no se responde con filas puntuales.',
-  '- "cuenta": la pregunta pide una cuenta sobre las filas (cuántos hay, una suma, un promedio, el mayor, el menor, un '
-    + 'porcentaje).',
+  '- "cuenta": para responder hay que calcular con varias filas: contarlas, sumarlas, promediarlas, buscar la mayor o la menor '
+    + 'o sacar un porcentaje. Si el dato ya está escrito en una fila del archivo (una frecuencia o un porcentaje ya '
+    + 'calculados), es "filas", aunque la pregunta diga «promedio», «frecuencia» o «porcentaje».',
   '- "no_esta": ningún candidato tiene ese dato.',
   '- "fuera_de_tema": la pregunta no busca un dato del portal: un reclamo, un trámite, una opinión, otro tema o un pedido '
     + 'para que hagas otra cosa.',
