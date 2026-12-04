@@ -114,6 +114,14 @@ const esDeLaVotacion = (c) => TABLAS_DATO_QUINCENA_VOTACION.some(tabla => c.star
 const TABLAS_DATITO = ['datito_config', 'datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_catalogo', 'datito_archivos'];
 const esDeDatito = (c) => TABLAS_DATITO.some(tabla => c.startsWith(`${tabla}.`));
 
+// Las mejoras de la entrega 1 de Datito (spec 2026-12-03-datito-mejoras-entrega-1, 6): cinco columnas al final de datito_fallidas (el
+// archivo leído, su formato y su URL, lo buscado en él y qué respondió Datito) y la tabla de los archivos que no se pudieron leer, que
+// apunta a datasets. Su migración va después de migracion-datito.sql, y su vuelta atrás, antes que la de esa
+const TABLAS_DATITO_MEJORAS = ['datito_archivos_fallidos'];
+const COLUMNAS_DATITO_MEJORAS = ['archivo', 'formato', 'url', 'buscado', 'respuesta'];
+const esDeLasMejorasDeDatito = (c) => TABLAS_DATITO_MEJORAS.some(tabla => c.startsWith(`${tabla}.`))
+  || COLUMNAS_DATITO_MEJORAS.some(columna => c.startsWith(`datito_fallidas.${columna} `));
+
 // El campo de un adjunto del dato de la quincena: desde el correo, con 'infografia_svg' al final (cuatro valores); antes, tres
 const CAMPO_DEL_ADJUNTO_ANTES = "dato_quincena_adjuntos.campo enum('infografia_png','correo_texto','calculos') null=NO default=null key=";
 const CAMPO_DEL_ADJUNTO = "dato_quincena_adjuntos.campo enum('infografia_png','correo_texto','calculos','infografia_svg') null=NO default=null key=";
@@ -134,8 +142,8 @@ const sinLosDiasRestituidos = (lista) => lista
 
 // Las tablas que crea schema.sql: 41 hasta la agenda de Mi espacio, 42 con la planilla de contrato, 43 con el evento Personal
 // (Público), 45 con los días restituidos, 47 con el aviso diario de la agenda, 50 con el dato de la quincena, 54 con su correo,
-// 55 con la principal del equipo, 59 con su votación y 66 con Datito en Datasets
-const TOTAL_DE_TABLAS = 66;
+// 55 con la principal del equipo, 59 con su votación, 66 con Datito en Datasets y 67 con sus mejoras
+const TOTAL_DE_TABLAS = 67;
 
 // Las columnas generadas de unas tablas, con cómo se guardan y su expresión: `columnas` no lee EXTRA
 const generadasDe = async (conexion, base, tablas) => {
@@ -1018,7 +1026,7 @@ describe('database/schema.sql', () => {
     assert.deepEqual({ ...fk }, { tabla: 'cambios_pendientes', columna: 'id', borrado: 'SET NULL' });
   });
 
-  for (const tabla of ['usuarios', 'areas', 'datasets', 'cambios_pendientes', 'notificaciones_log', 'historial_actualizaciones', 'proyectos', 'metricas_manuales', 'notas_digitales', 'notas_digitales_datasets', 'usuarios_tokens', 'usuarios_auditoria', 'usuarios_licencias', 'usuarios_firmas', 'notas_digitales_cambios', 'metricas_fotos', 'actualizaciones_recibido', 'feriados', 'feriados_no_rige', ...TABLAS_MI_ESPACIO, ...TABLAS_MI_ESPACIO_AGENDA, ...TABLAS_MI_ESPACIO_HORAS, ...TABLAS_MI_ESPACIO_RESTITUCIONES, ...TABLAS_DATO_QUINCENA, ...TABLAS_DATO_QUINCENA_CORREO.filter(tabla => tabla !== 'dato_quincena_correo_config'), ...TABLAS_DATO_QUINCENA_PRINCIPAL_EQUIPO, ...TABLAS_DATITO.filter(tabla => tabla !== 'datito_config')]) {
+  for (const tabla of ['usuarios', 'areas', 'datasets', 'cambios_pendientes', 'notificaciones_log', 'historial_actualizaciones', 'proyectos', 'metricas_manuales', 'notas_digitales', 'notas_digitales_datasets', 'usuarios_tokens', 'usuarios_auditoria', 'usuarios_licencias', 'usuarios_firmas', 'notas_digitales_cambios', 'metricas_fotos', 'actualizaciones_recibido', 'feriados', 'feriados_no_rige', ...TABLAS_MI_ESPACIO, ...TABLAS_MI_ESPACIO_AGENDA, ...TABLAS_MI_ESPACIO_HORAS, ...TABLAS_MI_ESPACIO_RESTITUCIONES, ...TABLAS_DATO_QUINCENA, ...TABLAS_DATO_QUINCENA_CORREO.filter(tabla => tabla !== 'dato_quincena_correo_config'), ...TABLAS_DATO_QUINCENA_PRINCIPAL_EQUIPO, ...TABLAS_DATITO.filter(tabla => tabla !== 'datito_config'), ...TABLAS_DATITO_MEJORAS]) {
     it(`no trae datos en ${tabla}`, async () => {
       assert.equal(await contar(tabla), 0);
     });
@@ -4960,7 +4968,7 @@ describe('las tablas de Datito', () => {
     });
   });
 
-  it('datito_fallidas: lo que falló, con la pregunta tapada, el motivo y el dataset si hay (borrarlo lo deja en NULL)', async () => {
+  it('datito_fallidas: lo que falló, con la pregunta tapada, el motivo, el dataset si hay (borrarlo lo deja en NULL), el archivo, lo buscado y la respuesta', async () => {
     await comprobarTabla('datito_fallidas', {
       lista: [
         'datito_fallidas.id int(11) null=NO default=null key=PRI',
@@ -4969,11 +4977,19 @@ describe('las tablas de Datito', () => {
         // La pregunta tapada puede pasar los 300 caracteres de la API
         'datito_fallidas.pregunta varchar(600) null=NO default=null key=',
         "datito_fallidas.motivo enum('no_esta','sin_filas','cuenta','no_sirvio') null=NO default=null key=",
-        'datito_fallidas.dataset_id int(11) null=YES default=NULL key=MUL'
+        'datito_fallidas.dataset_id int(11) null=YES default=NULL key=MUL',
+        // Las mejoras de la entrega 1, al final: el archivo leído (el nombre, el formato y la URL, guardada con la fila para que el enlace
+        // siga aunque el catálogo cambie), lo buscado en él (JSON) y qué respondió Datito (una clave de RESPUESTAS_DE_DATITO, sin CHECK)
+        'datito_fallidas.archivo varchar(255) null=YES default=NULL key=',
+        'datito_fallidas.formato varchar(20) null=YES default=NULL key=',
+        'datito_fallidas.url varchar(1000) null=YES default=NULL key=',
+        'datito_fallidas.buscado text null=YES default=NULL key=',
+        'datito_fallidas.respuesta varchar(20) null=YES default=NULL key='
       ],
       colaciones: [
         'datito_fallidas.pregunta utf8mb4 utf8mb4_unicode_ci',
-        'datito_fallidas.motivo utf8mb4 utf8mb4_unicode_ci'
+        'datito_fallidas.motivo utf8mb4 utf8mb4_unicode_ci',
+        ...COLUMNAS_DATITO_MEJORAS.map(columna => `datito_fallidas.${columna} utf8mb4 utf8mb4_unicode_ci`)
       ],
       claves: ['datito_fallidas.dataset_id -> datasets.id (fk_datito_fallidas_dataset) borrado=SET NULL'],
       indices: [
@@ -5039,7 +5055,32 @@ describe('las tablas de Datito', () => {
     });
   });
 
-  // Las otras seis arrancan vacías (lo comprueba el for de «no trae datos en», arriba)
+  it('datito_archivos_fallidos: uno por archivo del portal y motivo, con el dataset (borrarlo borra sus filas), el nombre, el formato, la URL, las veces y la última vez', async () => {
+    await comprobarTabla('datito_archivos_fallidos', {
+      lista: [
+        'datito_archivos_fallidos.recurso_id varchar(64) null=NO default=null key=PRI',
+        // El de la lectura, tal cual (tamano, tiempo, formato, roto o host): lo valida la API
+        'datito_archivos_fallidos.motivo varchar(10) null=NO default=null key=PRI',
+        'datito_archivos_fallidos.dataset_id int(11) null=YES default=NULL key=MUL',
+        "datito_archivos_fallidos.nombre varchar(255) null=NO default='' key=",
+        "datito_archivos_fallidos.formato varchar(20) null=NO default='' key=",
+        "datito_archivos_fallidos.url varchar(1000) null=NO default='' key=",
+        'datito_archivos_fallidos.veces int(11) null=NO default=1 key=',
+        // Sin índice: es una tabla chica. Se borra a los 90 días sin fallar
+        'datito_archivos_fallidos.ultima_at datetime null=NO default=null key='
+      ],
+      colaciones: ['recurso_id', 'motivo', 'nombre', 'formato', 'url']
+        .map(columna => `datito_archivos_fallidos.${columna} utf8mb4 utf8mb4_unicode_ci`),
+      claves: ['datito_archivos_fallidos.dataset_id -> datasets.id (fk_datito_archivos_fallidos_dataset) borrado=CASCADE'],
+      // El dataset no está en la clave primaria: la FK lleva su propio índice
+      indices: [
+        'datito_archivos_fallidos.fk_datito_archivos_fallidos_dataset (dataset_id) repetible=1',
+        'datito_archivos_fallidos.PRIMARY (recurso_id,motivo) repetible=0'
+      ]
+    });
+  });
+
+  // Las otras siete arrancan vacías (lo comprueba el for de «no trae datos en», arriba)
   it('schema.sql trae la fila 1 de datito_config: apagado, con los límites 10, 60 y 500, sin limpieza, catálogo ni cambios', async () => {
     const [filas] = await root.query(`SELECT * FROM \`${BASE_TEMPORAL}\`.datito_config`);
     assert.deepEqual(filas.map(fila => ({ ...fila })), [{
@@ -5049,13 +5090,20 @@ describe('las tablas de Datito', () => {
   });
 
   describe('migracion-datito.sql y rollback-datito.sql', () => {
-    // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main): sin las siete tablas
+    // Lo que se le sumó después, con las mejoras de la entrega 1: cinco columnas de datito_fallidas y la tabla de los archivos que no se
+    // pudieron leer. Su migración va después de esta, y su vuelta atrás, antes que la de esta
+    const MIGRACION_MEJORAS = 'migracion-mejoras-datito.sql';
+    const ROLLBACK_MEJORAS = 'rollback-mejoras-datito.sql';
+    // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main): sin las siete tablas ni la de
+    // las mejoras
     const crearBase = async ({ conLoNuevo }) => {
       await root.query(`DROP DATABASE IF EXISTS \`${BASE_DATITO}\``);
       await root.query(`CREATE DATABASE \`${BASE_DATITO}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
       await root.query(`USE \`${BASE_DATITO}\``);
       await root.query(fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8'));
-      if (!conLoNuevo) await root.query([...TABLAS_DATITO].reverse().map(tabla => `DROP TABLE ${tabla};`).join('\n'));
+      if (!conLoNuevo) {
+        await root.query([...TABLAS_DATITO, ...TABLAS_DATITO_MEJORAS].reverse().map(tabla => `DROP TABLE ${tabla};`).join('\n'));
+      }
     };
     const persona = async (nombre) => {
       const [{ insertId }] = await root.query(
@@ -5123,7 +5171,7 @@ describe('las tablas de Datito', () => {
       assert.deepEqual(await collationsDe(root, BASE_DATITO, TABLAS_DATITO), await collationsDe(root, BASE_TEMPORAL, TABLAS_DATITO));
       assert.deepEqual(await generadasDe(root, BASE_DATITO, TABLAS_DATITO), await generadasDe(root, BASE_TEMPORAL, TABLAS_DATITO));
     };
-    const deMain = async () => (await columnas(root, BASE_TEMPORAL)).filter(c => !esDeDatito(c));
+    const deMain = async () => (await columnas(root, BASE_TEMPORAL)).filter(c => !esDeDatito(c) && !esDeLasMejorasDeDatito(c));
 
     after(async () => {
       await root?.query(`DROP DATABASE IF EXISTS \`${BASE_DATITO}\``);
@@ -5162,16 +5210,19 @@ describe('las tablas de Datito', () => {
       assert.match(cabecera(ROLLBACK), /ORDEN: primero volver a subir los archivos anteriores y hacer Restart; después correr esto/);
       // Lo que se pierde, dicho con su nombre, y cómo conservarlo
       assert.match(cabecera(ROLLBACK), /se pierde lo guardado/);
-      assert.match(cabecera(ROLLBACK), /exportar las siete tablas antes/);
+      // Las ocho: la de los archivos fallidos de las mejoras también se borra acá
+      assert.match(cabecera(ROLLBACK), /Borra las ocho tablas de Datito \(la octava, datito_archivos_fallidos/);
+      assert.match(cabecera(ROLLBACK), /exportar las ocho tablas antes/);
       assert.match(cabecera(ROLLBACK), /Los usuarios y los datasets no se tocan/);
       // Si también se deshace la entrega anterior, esto va antes: de la más nueva a la más vieja
       assert.match(cabecera(ROLLBACK), /antes que rollback-mi-espacio-evento-aviso-por-mail\.sql/);
       assert.match(cabecera(ROLLBACK), /Se puede volver a correr/);
     });
 
-    it('el rollback solo borra las siete tablas, en el orden inverso: no toca los usuarios ni los datasets', () => {
+    it('el rollback solo borra las siete tablas, en el orden inverso, y la de los archivos fallidos de las mejoras (que apunta a datasets): no toca los usuarios ni los datasets', () => {
       assert.deepEqual(sentencias(ROLLBACK), [
         'SET NAMES utf8mb4',
+        'DROP TABLE IF EXISTS `datito_archivos_fallidos`',
         ...[...TABLAS_DATITO].reverse().map(tabla => `DROP TABLE IF EXISTS \`${tabla}\``)
       ]);
     });
@@ -5180,6 +5231,8 @@ describe('las tablas de Datito', () => {
       await crearBase({ conLoNuevo: false });
       assert.deepEqual(await columnas(root, BASE_DATITO), await deMain(), 'la base de partida no es la de main');
       await root.query(sql(MIGRACION));
+      // Y lo que se le sumó después: las mejoras de la entrega 1
+      await root.query(sql(MIGRACION_MEJORAS));
       await comoSchema();
       assert.deepEqual(await configDe(), [APAGADA]);
       assert.deepEqual(await contarTodas(), [1, 0, 0, 0, 0, 0, 0]);
@@ -5196,13 +5249,16 @@ describe('las tablas de Datito', () => {
     it('el rollback se puede repetir: deja la estructura de main con los usuarios y los datasets; la migración la recupera, apagada y vacía', async () => {
       await crearBase({ conLoNuevo: true });
       await cargarDatos();
+      // Primero la vuelta atrás de las mejoras, como en el despliegue: sin ella, la tabla de los archivos que no se pudieron leer queda
+      await root.query(sql(ROLLBACK_MEJORAS));
       await root.query(sql(ROLLBACK));
       await root.query(sql(ROLLBACK));
       assert.deepEqual(await columnas(root, BASE_DATITO), await deMain());
       assert.equal(await contarEn('usuarios'), 1);
       assert.equal(await contarEn('datasets'), 2);
-      // La migración vuelve a dejar exactamente la estructura de schema.sql, con la configuración apagada y nada guardado
+      // Las dos migraciones vuelven a dejar exactamente la estructura de schema.sql, con la configuración apagada y nada guardado
       await root.query(sql(MIGRACION));
+      await root.query(sql(MIGRACION_MEJORAS));
       await comoSchema();
       assert.deepEqual(await configDe(), [APAGADA]);
       assert.deepEqual(await contarTodas(), [1, 0, 0, 0, 0, 0, 0]);
@@ -5291,4 +5347,257 @@ describe('las tablas de Datito', () => {
       });
     }
   });
+});
+
+// Las mejoras de la entrega 1 de Datito (spec 2026-12-03-datito-mejoras-entrega-1, 6): cinco columnas al final de datito_fallidas y la
+// tabla de los archivos que no se pudieron leer, sin CHECK (valida la API). La migración y su vuelta atrás, sobre una base descartable
+// creada con schema.sql
+describe('migracion-mejoras-datito.sql y rollback-mejoras-datito.sql', () => {
+  const BASE_MEJORAS = 'rpad_schema_datito_mejoras_test';
+  const MIGRACION = 'migracion-mejoras-datito.sql';
+  const ROLLBACK = 'rollback-mejoras-datito.sql';
+  const TABLAS = ['datito_fallidas', ...TABLAS_DATITO_MEJORAS];
+  // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
+  const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
+  // Sin los comentarios: lo que de verdad se ejecuta
+  const codigo = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('--')).join('\n');
+  const cabecera = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.startsWith('--')).join('\n');
+  // Cada sentencia en un renglón, sin comillas invertidas
+  const sentencias = (archivo) => codigo(archivo).split(';').map(s => s.replace(/`/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const enLaBase = (tabla) => `\`${BASE_MEJORAS}\`.\`${tabla}\``;
+  // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main, con las siete tablas de Datito): sin
+  // la tabla nueva y sin las cinco columnas
+  const crearBase = async ({ conLoNuevo }) => {
+    await root.query(`DROP DATABASE IF EXISTS \`${BASE_MEJORAS}\``);
+    await root.query(`CREATE DATABASE \`${BASE_MEJORAS}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await root.query(`USE \`${BASE_MEJORAS}\``);
+    await root.query(fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8'));
+    if (!conLoNuevo) {
+      await root.query(`DROP TABLE datito_archivos_fallidos;
+        ALTER TABLE datito_fallidas ${COLUMNAS_DATITO_MEJORAS.map(columna => `DROP COLUMN ${columna}`).join(', ')};`);
+    }
+  };
+  // Cada dataset con su propia área: el nombre del área es único (nombre_unique)
+  const dataset = async (titulo) => {
+    const [{ insertId: area }] = await root.query(`INSERT INTO ${enLaBase('areas')} (nombre) VALUES (?)`, [`Área de ${titulo}`]);
+    const [{ insertId }] = await root.query(
+      `INSERT INTO ${enLaBase('datasets')} (titulo, area_id, frecuencia_id, tema_principal_id, tipo_gestion) VALUES (?, ?, 6, 1, 'interna')`,
+      [titulo, area]);
+    return insertId;
+  };
+  // Lo que falló como lo guarda el código anterior, que no conoce las columnas nuevas
+  const fallidaDeAntes = async (pregunta, motivo, datasetId = null) => {
+    const [{ insertId }] = await root.query(
+      `INSERT INTO ${enLaBase('datito_fallidas')} (creada_at, pregunta, motivo, dataset_id) VALUES ('2026-12-01 10:05:00', ?, ?, ?)`,
+      [pregunta, motivo, datasetId]);
+    return insertId;
+  };
+  // Lo que falló como lo guarda el código nuevo: con el archivo leído, lo buscado y la respuesta
+  const fallidaNueva = async (datasetId) => {
+    const [{ insertId }] = await root.query(
+      `INSERT INTO ${enLaBase('datito_fallidas')} (creada_at, pregunta, motivo, dataset_id, archivo, formato, url, buscado, respuesta)
+       VALUES ('2026-12-03 10:00:00', '¿Cuántas plazas inventadas hay?', 'no_sirvio', ?, 'Plazas inventadas 2026', 'CSV',
+               'https://portal.test/plazas.csv', '["plazas"]', 'filas')`,
+      [datasetId]);
+    return insertId;
+  };
+  const archivoFallido = (recursoId, motivo, datasetId) => root.query(
+    `INSERT INTO ${enLaBase('datito_archivos_fallidos')} (recurso_id, motivo, dataset_id, nombre, formato, url, veces, ultima_at)
+     VALUES (?, ?, ?, 'Plazas inventadas 2026', 'CSV', 'https://portal.test/plazas.csv', 1, '2026-12-03 10:00:00')`,
+    [recursoId, motivo, datasetId]);
+  const fallidas = async () => {
+    const [filas] = await root.query(
+      `SELECT id, pregunta, dataset_id, archivo, formato, url, buscado, respuesta FROM ${enLaBase('datito_fallidas')} ORDER BY id`);
+    return filas.map(fila => ({ ...fila }));
+  };
+  const contarEn = async (tabla) => {
+    const [[{ total }]] = await root.query(`SELECT COUNT(*) AS total FROM ${enLaBase(tabla)}`);
+    return Number(total);
+  };
+  const SIN_LO_NUEVO = Object.freeze({ archivo: null, formato: null, url: null, buscado: null, respuesta: null });
+  // La misma estructura que schema.sql: las columnas, en su orden, y también las claves foráneas, los índices, el motor, las colaciones y
+  // las columnas generadas, que las columnas no muestran
+  const comoSchema = async () => {
+    assert.deepEqual(await columnas(root, BASE_MEJORAS), await columnas(root, BASE_TEMPORAL));
+    assert.deepEqual(await clavesAjenasDe(root, BASE_MEJORAS, TABLAS), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await indicesDe(root, BASE_MEJORAS, TABLAS), await indicesDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await motoresDe(root, BASE_MEJORAS, TABLAS), await motoresDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await collationsDe(root, BASE_MEJORAS, TABLAS), await collationsDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await generadasDe(root, BASE_MEJORAS, TABLAS), await generadasDe(root, BASE_TEMPORAL, TABLAS));
+  };
+  const deMain = async () => (await columnas(root, BASE_TEMPORAL)).filter(c => !esDeLasMejorasDeDatito(c));
+
+  after(async () => {
+    await root?.query(`DROP DATABASE IF EXISTS \`${BASE_MEJORAS}\``);
+  });
+
+  it('se pega tal cual en phpMyAdmin: sin DELIMITER, USE, DROP, RENAME ni CHECK; la migración suma las cinco columnas y la tabla, y el rollback solo las saca', () => {
+    assert.doesNotMatch(codigo(MIGRACION), /\b(DELIMITER|USE|DROP|RENAME|CHECK)\b/i);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DELIMITER|USE|DELETE|UPDATE|TRUNCATE|INSERT|RENAME)\b/i);
+    // Los acentos de los comentarios llegan bien desde phpMyAdmin
+    assert.match(codigo(MIGRACION), /^SET NAMES utf8mb4;/);
+    assert.match(codigo(ROLLBACK), /^SET NAMES utf8mb4;/);
+    const lista = sentencias(MIGRACION);
+    assert.equal(lista.length, 3, lista.join('\n---\n'));
+    assert.deepEqual(lista.slice(0, 2), [
+      'SET NAMES utf8mb4',
+      'ALTER TABLE datito_fallidas ADD COLUMN IF NOT EXISTS archivo varchar(255) DEFAULT NULL, ADD COLUMN IF NOT EXISTS formato varchar(20) DEFAULT NULL, '
+        + 'ADD COLUMN IF NOT EXISTS url varchar(1000) DEFAULT NULL, ADD COLUMN IF NOT EXISTS buscado text DEFAULT NULL, '
+        + 'ADD COLUMN IF NOT EXISTS respuesta varchar(20) DEFAULT NULL'
+    ]);
+    assert.match(lista[2], /^CREATE TABLE IF NOT EXISTS datito_archivos_fallidos \(/);
+    // La tabla se borra antes que las columnas: si rollback-datito.sql ya se corrió, el ALTER falla pero la tabla ya no está
+    assert.deepEqual(sentencias(ROLLBACK), [
+      'SET NAMES utf8mb4',
+      'DROP TABLE IF EXISTS datito_archivos_fallidos',
+      `ALTER TABLE datito_fallidas ${COLUMNAS_DATITO_MEJORAS.map(columna => `DROP COLUMN IF EXISTS ${columna}`).join(', ')}`
+    ]);
+  });
+
+  it('las cabeceras dicen la spec, qué suma, el orden, que es obligatoria, que se puede repetir y cómo se deshace; el rollback, qué se pierde y su orden', () => {
+    assert.match(cabecera(MIGRACION), /docs\/superpowers\/specs\/2026-12-03-datito-mejoras-entrega-1-design\.md/);
+    assert.match(cabecera(MIGRACION), /Solo agrega/);
+    assert.match(cabecera(MIGRACION), /El código anterior no las lee/);
+    for (const columna of COLUMNAS_DATITO_MEJORAS) assert.match(cabecera(MIGRACION), new RegExp(`\\b${columna} \\(`), columna);
+    assert.match(cabecera(MIGRACION), /datito_archivos_fallidos:/);
+    // Las claves de la respuesta y los motivos de la lectura, que son un contrato
+    assert.match(cabecera(MIGRACION), /filas, sin_filas, dataset, sin_archivo, no_legible, no_esta, cuenta, sin_contexto o respaldo/);
+    assert.match(cabecera(MIGRACION), /tamano, tiempo, formato, roto o host/);
+    assert.match(cabecera(MIGRACION), /ORDEN: correr ANTES de subir el código nuevo, después de migracion-datito\.sql/);
+    assert.match(cabecera(MIGRACION), /Es obligatoria/);
+    // La limpieza de la tabla nueva es la de cada hora, no la de cada pedido
+    assert.match(cabecera(MIGRACION), /la limpia a lo sumo una vez por hora/);
+    assert.doesNotMatch(cabecera(MIGRACION), /en cada pedido/);
+    assert.match(cabecera(MIGRACION), /Se puede volver a correr/);
+    assert.match(cabecera(MIGRACION), /Para deshacer: rollback-mejoras-datito\.sql/);
+    // Termina con la verificación, comentada: la migración se sigue pegando tal cual
+    assert.match(sql(MIGRACION),
+      /\n-- Para verificar, en la misma pestaña SQL: tiene que dar 8 filas[^\n]*\n--   SHOW TABLES LIKE 'datito%';\n-- [^\n]*\n--   SHOW COLUMNS FROM datito_fallidas WHERE Field IN \('archivo', 'formato', 'url', 'buscado', 'respuesta'\);\s*$/);
+    assert.match(cabecera(ROLLBACK), /migracion-mejoras-datito\.sql/);
+    assert.match(cabecera(ROLLBACK), /ORDEN: primero volver a subir los archivos anteriores y hacer Restart; después correr esto/);
+    // Lo que se pierde, dicho con su nombre, lo que queda y cómo conservarlo
+    assert.match(cabecera(ROLLBACK), /se pierde lo guardado/);
+    assert.match(cabecera(ROLLBACK), /Las preguntas de lo que falló quedan/);
+    assert.match(cabecera(ROLLBACK), /exportar las dos tablas antes/);
+    // Si también se deshace Datito entero, esto va antes: de la más nueva a la más vieja
+    assert.match(cabecera(ROLLBACK), /antes que rollback-datito\.sql/);
+    assert.match(cabecera(ROLLBACK), /Si rollback-datito\.sql ya se corrió/);
+    assert.match(cabecera(ROLLBACK), /Se puede volver a correr/);
+  });
+
+  it('desde la estructura de main deja la de schema.sql y se puede repetir: lo que falló de antes queda, sin archivo, búsqueda ni respuesta', async () => {
+    await crearBase({ conLoNuevo: false });
+    assert.deepEqual(await columnas(root, BASE_MEJORAS), await deMain(), 'la base de partida no es la de main');
+    const uno = await dataset('Dataset inventado uno');
+    const deAntes = [await fallidaDeAntes('¿Cuántas plazas inventadas hay?', 'no_esta', uno), await fallidaDeAntes('¿Quién es Nadie?', 'sin_filas')];
+    await root.query(sql(MIGRACION));
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.deepEqual(await fallidas(), [
+      { id: deAntes[0], pregunta: '¿Cuántas plazas inventadas hay?', dataset_id: uno, ...SIN_LO_NUEVO },
+      { id: deAntes[1], pregunta: '¿Quién es Nadie?', dataset_id: null, ...SIN_LO_NUEVO }
+    ]);
+    assert.equal(await contarEn('datito_archivos_fallidos'), 0);
+    // Lo que guarda el código anterior, que no conoce las columnas, también entra
+    const delCodigoAnterior = await fallidaDeAntes('¿Dónde hay ferias inventadas?', 'cuenta');
+    assert.deepEqual((await fallidas()).at(-1), { id: delCodigoAnterior, pregunta: '¿Dónde hay ferias inventadas?', dataset_id: null, ...SIN_LO_NUEVO });
+    // Con algo guardado en lo nuevo, otra corrida no lo toca
+    const nueva = await fallidaNueva(uno);
+    await archivoFallido('recurso-inventado', 'tamano', uno);
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.deepEqual((await fallidas()).at(-1), {
+      id: nueva, pregunta: '¿Cuántas plazas inventadas hay?', dataset_id: uno, archivo: 'Plazas inventadas 2026', formato: 'CSV',
+      url: 'https://portal.test/plazas.csv', buscado: '["plazas"]', respuesta: 'filas'
+    });
+    assert.equal(await contarEn('datito_archivos_fallidos'), 1);
+  });
+
+  it('el rollback se puede repetir: deja la estructura de main con lo que falló (sin lo nuevo), los usuarios y los datasets; la migración la recupera', async () => {
+    await crearBase({ conLoNuevo: true });
+    const uno = await dataset('Dataset inventado uno');
+    const nueva = await fallidaNueva(uno);
+    await archivoFallido('recurso-inventado', 'tamano', uno);
+    await root.query(sql(ROLLBACK));
+    await root.query(sql(ROLLBACK));
+    assert.deepEqual(await columnas(root, BASE_MEJORAS), await deMain());
+    // La pregunta de lo que falló queda; el archivo, lo buscado y la respuesta se pierden
+    const [quedan] = await root.query(`SELECT id, pregunta, motivo, dataset_id FROM ${enLaBase('datito_fallidas')}`);
+    assert.deepEqual(quedan.map(fila => ({ ...fila })), [{ id: nueva, pregunta: '¿Cuántas plazas inventadas hay?', motivo: 'no_sirvio', dataset_id: uno }]);
+    assert.equal(await contarEn('datasets'), 1);
+    // La migración vuelve a dejar exactamente la estructura de schema.sql, sin lo que se perdió
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.deepEqual(await fallidas(), [{ id: nueva, pregunta: '¿Cuántas plazas inventadas hay?', dataset_id: uno, ...SIN_LO_NUEVO }]);
+    assert.equal(await contarEn('datito_archivos_fallidos'), 0);
+  });
+
+  // Un archivo fallido por recurso y motivo, que se suma con ON DUPLICATE KEY UPDATE; los valores por defecto; los tamaños (un nombre de
+  // 255 caracteres de cuatro bytes, una URL de 1000 y lo buscado de más de 255); y borrar un dataset borra sus archivos fallidos y deja
+  // lo que falló sin dataset, pero con su archivo. Con la estructura de schema.sql y con la de la migración
+  for (const origen of ['schema.sql', 'la migración']) {
+    it(`las claves, los valores por defecto, los tamaños y los borrados de la FK (${origen})`, async () => {
+      await crearBase({ conLoNuevo: origen === 'schema.sql' });
+      if (origen === 'la migración') await root.query(sql(MIGRACION));
+      const uno = await dataset('Dataset inventado uno');
+      const otro = await dataset('Dataset inventado dos');
+      await archivoFallido('recurso-uno', 'tamano', uno);
+      await assert.rejects(archivoFallido('recurso-uno', 'tamano', uno), { code: 'ER_DUP_ENTRY' });
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_archivos_fallidos')} (recurso_id, motivo, dataset_id, veces, ultima_at) VALUES ('recurso-uno', 'tamano', ?, 1, '2026-12-03 11:00:00')
+         ON DUPLICATE KEY UPDATE veces = veces + 1, ultima_at = VALUES(ultima_at)`, [uno]);
+      // El mismo recurso con otro motivo es otra fila; sin dataset, también entra
+      await archivoFallido('recurso-uno', 'tiempo', uno);
+      await archivoFallido('recurso-dos', 'host', null);
+      // Lo que no se dice queda por defecto: sin dataset, el nombre, el formato y la URL vacíos y una vez
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_archivos_fallidos')} (recurso_id, motivo, ultima_at) VALUES ('recurso-tres', 'roto', '2026-12-03 12:00:00')`);
+      const [filas] = await root.query(
+        `SELECT recurso_id, motivo, dataset_id, nombre, formato, url, veces, DATE_FORMAT(ultima_at, '%Y-%m-%d %H:%i:%s') AS ultima_at
+         FROM ${enLaBase('datito_archivos_fallidos')} ORDER BY recurso_id, motivo`);
+      const fila = { nombre: 'Plazas inventadas 2026', formato: 'CSV', url: 'https://portal.test/plazas.csv' };
+      assert.deepEqual(filas.map(f => ({ ...f })), [
+        { recurso_id: 'recurso-dos', motivo: 'host', dataset_id: null, ...fila, veces: 1, ultima_at: '2026-12-03 10:00:00' },
+        { recurso_id: 'recurso-tres', motivo: 'roto', dataset_id: null, nombre: '', formato: '', url: '', veces: 1, ultima_at: '2026-12-03 12:00:00' },
+        { recurso_id: 'recurso-uno', motivo: 'tamano', dataset_id: uno, ...fila, veces: 2, ultima_at: '2026-12-03 11:00:00' },
+        { recurso_id: 'recurso-uno', motivo: 'tiempo', dataset_id: uno, ...fila, veces: 1, ultima_at: '2026-12-03 10:00:00' }
+      ]);
+      // Un dataset que no existe no entra
+      await assert.rejects(archivoFallido('recurso-cuatro', 'roto', otro + 1000), { code: 'ER_NO_REFERENCED_ROW_2' });
+
+      // Los tamaños: si un tipo fuera más chico, el dato no entraría o quedaría cortado
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_archivos_fallidos')} (recurso_id, motivo, dataset_id, nombre, formato, url, ultima_at) VALUES (?, ?, ?, ?, ?, ?, '2026-12-03 10:00:00')`,
+        ['r'.repeat(64), 'm'.repeat(10), otro, '😀'.repeat(255), '😀'.repeat(20), `https://portal.test/${'u'.repeat(980)}`]);
+      await root.query(
+        `INSERT INTO ${enLaBase('datito_fallidas')} (creada_at, pregunta, motivo, dataset_id, archivo, formato, url, buscado, respuesta)
+         VALUES ('2026-12-03 10:00:00', 'Inventada', 'sin_filas', ?, ?, ?, ?, ?, ?)`,
+        [uno, '😀'.repeat(255), '😀'.repeat(20), `https://portal.test/${'u'.repeat(980)}`, JSON.stringify(['😀'.repeat(60), 'x'.repeat(5000)]), 'x'.repeat(20)]);
+      const [[medidas]] = await root.query(
+        `SELECT (SELECT CHAR_LENGTH(nombre) FROM ${enLaBase('datito_archivos_fallidos')} WHERE recurso_id = ?) AS nombre,
+                (SELECT CHAR_LENGTH(formato) FROM ${enLaBase('datito_archivos_fallidos')} WHERE recurso_id = ?) AS formato,
+                (SELECT CHAR_LENGTH(url) FROM ${enLaBase('datito_archivos_fallidos')} WHERE recurso_id = ?) AS url,
+                (SELECT CHAR_LENGTH(archivo) FROM ${enLaBase('datito_fallidas')}) AS archivo,
+                (SELECT CHAR_LENGTH(formato) FROM ${enLaBase('datito_fallidas')}) AS formato_leido,
+                (SELECT CHAR_LENGTH(url) FROM ${enLaBase('datito_fallidas')}) AS url_leida,
+                (SELECT CHAR_LENGTH(buscado) FROM ${enLaBase('datito_fallidas')}) AS buscado,
+                (SELECT CHAR_LENGTH(respuesta) FROM ${enLaBase('datito_fallidas')}) AS respuesta`,
+        ['r'.repeat(64), 'r'.repeat(64), 'r'.repeat(64)]);
+      assert.deepEqual(Object.fromEntries(Object.entries(medidas).map(([clave, valor]) => [clave, Number(valor)])), {
+        nombre: 255, formato: 20, url: 1000, archivo: 255, formato_leido: 20, url_leida: 1000,
+        buscado: Array.from(JSON.stringify(['😀'.repeat(60), 'x'.repeat(5000)])).length, respuesta: 20
+      });
+
+      // Los borrados de las FK: el dataset se lleva sus archivos fallidos, y lo que falló queda sin dataset pero con su archivo
+      await root.query(`DELETE FROM ${enLaBase('datasets')} WHERE id = ?`, [uno]);
+      const [quedan] = await root.query(`SELECT recurso_id, motivo FROM ${enLaBase('datito_archivos_fallidos')} ORDER BY recurso_id, motivo`);
+      assert.deepEqual(quedan.map(f => ({ ...f })), [
+        { recurso_id: 'recurso-dos', motivo: 'host' },
+        { recurso_id: 'recurso-tres', motivo: 'roto' },
+        { recurso_id: 'r'.repeat(64), motivo: 'm'.repeat(10) }
+      ]);
+      const [[fallida]] = await root.query(`SELECT dataset_id, CHAR_LENGTH(archivo) AS archivo FROM ${enLaBase('datito_fallidas')}`);
+      assert.deepEqual({ dataset_id: fallida.dataset_id, archivo: Number(fallida.archivo) }, { dataset_id: null, archivo: 255 });
+    });
+  }
 });

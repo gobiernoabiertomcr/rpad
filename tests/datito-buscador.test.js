@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   SINONIMOS, UMBRAL, armarIndice, buscar, palabrasQueFaltan, candidatos, TOPES_DE_LA_BUSQUEDA,
-  FORMATOS_LEGIBLES, esLegible, elegirArchivo, anioDelNombre, masNuevoPrimero, buscarFilas,
+  FORMATOS_LEGIBLES, esLegible, elegirArchivo, buscarFilas, ABREVIATURAS,
   TIPOS_DE_ELECCION, TOPES_DE_LAS_SALIDAS, ESQUEMA_ELEGIR, ESQUEMA_REDACTAR, validarEleccion, validarRedaccion
 } from '../services/datitoReglas.js';
 
@@ -44,6 +44,87 @@ describe('el buscador', () => {
 
   it('una palabra que solo está en un sinónimo encuentra su dataset («bondi»)', () => {
     assert.equal(buscar(INDICE, 'paradas del bondi')[0].id, 102);
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 4: los sinónimos se buscan por las formas de número de la palabra
+  it('los sinónimos, por las formas de número: «multa» y «multas» traen Infracciones; «cobran» y «cobra», Escala salarial', () => {
+    assert.equal(buscar(INDICE, '¿Cuánto sale una multa?')[0]?.id, 109);
+    assert.equal(buscar(INDICE, '¿Cuánto sale una MULTA?')[0]?.id, 109);
+    assert.equal(buscar(INDICE, 'multas')[0]?.id, 109);
+    assert.equal(buscar(INDICE, '¿Cuánto cobran?')[0]?.id, 105);
+    assert.equal(buscar(INDICE, '¿Cuánto cobra un empleado?')[0]?.id, 105);
+    assert.equal(buscar(INDICE, '¿Cuánto ganan?')[0]?.id, 105);
+    assert.deepEqual(buscar(INDICE, 'colectivos'), buscar(INDICE, 'colectivo'), 'colectivo y colectivos son el mismo sinónimo');
+  });
+
+  // El recorte de la vocal final juntaba palabras distintas: el sinónimo de una no lo trae la otra
+  it('el sinónimo no lo traen las palabras que solo comparten la raíz: «plazo», «cobro», «platos»', () => {
+    const base = { descripcion: '', etiquetas: [], grupos: [], recursos: [] };
+    const indice = armarIndice(conRelleno([
+      { ...base, id: 1, titulo: 'Espacios verdes', descripcion: 'Parques y paseos públicos.' },
+      { ...base, id: 2, titulo: 'Escala salarial', descripcion: 'Sueldos del personal por categoría.' },
+      { ...base, id: 3, titulo: 'Presupuesto', descripcion: 'Gasto aprobado por finalidad.' },
+      { ...base, id: 4, titulo: 'Plazos de obra y pago', descripcion: 'Plazos de las obras públicas.' },
+      { ...base, id: 5, titulo: 'Estacionamiento medido', descripcion: 'Zonas y tarifas del estacionamiento.' },
+      { ...base, id: 6, titulo: 'Gastronomía', descripcion: 'Platos típicos de la región.' }
+    ]));
+    // Primero, que los sinónimos de ese índice andan
+    assert.equal(buscar(indice, 'plazas')[0]?.id, 1);
+    assert.equal(buscar(indice, 'cobran')[0]?.id, 2);
+    assert.equal(buscar(indice, 'plata')[0]?.id, 3);
+    assert.deepEqual(ids(buscar(indice, '¿Cuál es el plazo de pago?')), [4]);
+    assert.deepEqual(ids(buscar(indice, 'cobro del estacionamiento')), [5]);
+    assert.deepEqual(ids(buscar(indice, 'platos típicos')), [6]);
+    assert.deepEqual(palabrasQueFaltan(armarIndice(conRelleno([])), 'plazo cobro platos'), ['plazo', 'cobro', 'platos'],
+      'no son sinónimos: se nombran como lo que falta');
+  });
+
+  it('una palabra en -en o -an que no es un verbo de un sinónimo no trae ninguno: «joven», «resumen», «origen»', () => {
+    const indice = armarIndice(conRelleno([]));
+    for (const palabra of ['joven', 'resumen', 'origen']) {
+      assert.deepEqual(buscar(indice, palabra), [], palabra);
+      assert.deepEqual(palabrasQueFaltan(indice, palabra), [palabra], palabra);
+    }
+  });
+
+  it('«¿Quiénes son los funcionarios?» no usa «quienes» ni «son»: van a las palabras vacías', () => {
+    const indice = armarIndice(conRelleno([
+      { id: 1, titulo: 'Quiénes son', descripcion: 'Quienes son y son quienes.', etiquetas: ['son'], grupos: [], recursos: [] },
+      { id: 2, titulo: 'Funcionarios', descripcion: '', etiquetas: [], grupos: [], recursos: [] }
+    ]));
+    assert.equal(indice.docs[0].largo, 0, 'tampoco entran al índice');
+    assert.deepEqual(ids(buscar(indice, '¿Quiénes son los funcionarios?')), [2]);
+    assert.deepEqual(buscar(indice, '¿Quiénes son?'), []);
+  });
+
+  it('las vacías nuevas (municipalidad, muni, listado, lista, información, archivo, dataset…) y sus formas de número', () => {
+    const indice = armarIndice(conRelleno([
+      {
+        id: 1, titulo: 'Listado de la Municipalidad', descripcion: 'Lista e información del muni: archivo, archivos, dataset y datasets.',
+        etiquetas: ['municipalidades', 'informaciones', 'listados', 'listas'], grupos: [], recursos: []
+      }
+    ]));
+    assert.equal(indice.docs[0].largo, 0);
+    assert.deepEqual(buscar(INDICE, 'listado de archivos del dataset de la municipalidad'), []);
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'listados y listas'), [], '«listados» y «listas» son vacías: no se nombran');
+  });
+
+  it('los nombres de los archivos entran una vez por nombre: 8 gemelos no dejan al dataset por debajo de uno igual con 2', () => {
+    const base = { descripcion: 'Recorridos del transporte urbano.', etiquetas: [], grupos: [] };
+    const gemelo = (id, formato, nombre = 'Recorridos 2026') => ({
+      id, nombre, formato, url: 'u', cargado: '2026-01-02', columnas: []
+    });
+    const conOcho = {
+      ...base, id: 1, titulo: 'Transporte',
+      recursos: Array.from({ length: 8 }, (_, i) => gemelo(`ocho-${i}`, i % 2 === 0 ? 'XLSX' : 'CSV',
+        i % 4 === 0 ? 'Recorridos 2026' : ' recorridos  2026 '))
+    };
+    const conDos = { ...base, id: 2, titulo: 'Transporte', recursos: [gemelo('dos-x', 'XLSX'), gemelo('dos-c', 'CSV')] };
+    const indice = armarIndice(conRelleno([conOcho, conDos]));
+    assert.equal(indice.docs[0].largo, indice.docs[1].largo, 'cada nombre cuenta una vez, sin tildes ni espacios de más');
+    const [primero, segundo] = buscar(indice, 'transporte');
+    assert.deepEqual([primero.id, segundo.id], [1, 2], 'a igual puntaje, por título y por id');
+    assert.equal(primero.puntaje, segundo.puntaje);
   });
 
   it('«hoteles» trae el de hotelería, por el prefijo', () => {
@@ -154,6 +235,11 @@ describe('palabrasQueFaltan', () => {
     assert.deepEqual(palabrasQueFaltan(INDICE, 'Farmacias, farmacias'), ['farmacias'], 'sin repetir');
     assert.deepEqual(palabrasQueFaltan(INDICE, null), []);
   });
+
+  it('un sinónimo se reconoce por sus formas de número: «multa» y «cobra» no faltan', () => {
+    assert.deepEqual(palabrasQueFaltan(INDICE, 'multa'), []);
+    assert.deepEqual(palabrasQueFaltan(INDICE, '¿cuánto cobra un empleado?'), ['empleado']);
+  });
 });
 
 describe('candidatos', () => {
@@ -212,6 +298,9 @@ describe('candidatos', () => {
 });
 
 describe('elegirArchivo', () => {
+  // Un hoy fijo: el período de un archivo cuenta los años del nombre hasta el año que viene
+  const HOY = '2026-12-03';
+
   it('los formatos legibles, sin importar mayúsculas', () => {
     assert.deepEqual(FORMATOS_LEGIBLES, ['CSV', 'XLSX', 'GEOJSON']);
     assert.ok(Object.isFrozen(FORMATOS_LEGIBLES));
@@ -223,40 +312,45 @@ describe('elegirArchivo', () => {
     assert.ok(!esLegible(null));
   });
 
-  it('el legible de carga más nueva, aunque haya uno no legible más nuevo y aunque no sea el primero', () => {
-    assert.equal(elegirArchivo(datasetDe(101).recursos).id, 'rec-101-geojson');
-    assert.equal(elegirArchivo(datasetDe(110).recursos).id, 'rec-110-xlsx', 'el PDF es más nuevo pero no se lee');
+  it('el legible más nuevo, aunque haya uno no legible más nuevo y aunque no sea el primero', () => {
+    assert.equal(elegirArchivo(datasetDe(101).recursos, { hoy: HOY }).id, 'rec-101-geojson');
+    assert.equal(elegirArchivo(datasetDe(110).recursos, { hoy: HOY }).id, 'rec-110-xlsx', 'el PDF es más nuevo pero no se lee');
+    // Sin año en el nombre, el período es el año de carga y, con el mismo año, decide el día
     const recursos = [
       { id: 'a', formato: 'CSV', cargado: '2024-01-01' },
       { id: 'b', formato: 'CSV', cargado: '2025-06-30' },
       { id: 'c', formato: 'XLSX', cargado: '2025-01-15' }
     ];
-    assert.equal(elegirArchivo(recursos).id, 'b');
+    assert.equal(elegirArchivo(recursos, { hoy: HOY }).id, 'b');
   });
 
-  it('a igual fecha, el año más nuevo del nombre y, con el mismo, el orden del portal; sin fecha, el más viejo', () => {
-    assert.equal(elegirArchivo(datasetDe(106).recursos).id, 'rec-106-geojson');
-    assert.equal(elegirArchivo([{ id: 'a', formato: 'CSV', cargado: null }, { id: 'b', formato: 'CSV', cargado: '2020-01-01' }]).id, 'b');
+  it('con el mismo período y el mismo día, el orden del portal; sin período, el más viejo', () => {
+    assert.equal(elegirArchivo(datasetDe(106).recursos, { hoy: HOY }).id, 'rec-106-geojson');
+    assert.equal(elegirArchivo([{ id: 'a', formato: 'CSV', cargado: null }, { id: 'b', formato: 'CSV', cargado: '2020-01-01' }],
+      { hoy: HOY }).id, 'b');
   });
 
-  // El desempate por el año del nombre: un Consulados inventado, con el listado más viejo primero en el portal, y los gemelos
-  // CSV y XLSX
+  // Un Consulados inventado, con el listado más viejo primero en el portal, y los gemelos CSV y XLSX
   const r = (id, nombre, cargado, formato = 'XLSX') => ({ id, nombre, cargado, formato, url: 'u', columnas: [] });
 
-  it('a igual fecha, el año más nuevo del nombre; con el mismo año, el orden del portal; el día manda', () => {
-    assert.equal(elegirArchivo([r('a', 'Consulados 2021 - Listado', '2025-03-10'), r('b', 'Consulados 2025 - Listado', '2025-03-10')]).id, 'b');
-    assert.equal(elegirArchivo([r('x', 'Paradas 2023', '2025-09-28', 'XLSX'), r('c', 'Paradas 2023', '2025-09-28', 'CSV')]).id, 'x');
-    assert.equal(elegirArchivo([r('c', 'Paradas 2023', '2025-09-28', 'CSV'), r('x', 'Paradas 2023', '2025-09-28', 'XLSX')]).id, 'c');
-    assert.equal(elegirArchivo([r('v', 'Listado 2026', '2025-01-01'), r('n', 'Listado 2020', '2025-06-01')]).id, 'n'); // el día manda
-    // Sin año, como el más viejo; y el pedido sigue mandando
-    assert.equal(elegirArchivo([r('s', 'Listado', '2025-03-10'), r('a', 'Listado 1999', '2025-03-10')]).id, 'a');
-    assert.equal(elegirArchivo([r('s', 'Listado', '2025-03-10'), r('t', 'Listado de nuevo', '2025-03-10')]).id, 's');
-    assert.equal(elegirArchivo([r('a', 'Consulados 2021 - Listado', '2025-03-10'), r('b', 'Consulados 2025 - Listado', '2025-03-10')], 'a').id, 'a');
-    // Un nombre que no es un texto, sin año
-    assert.equal(elegirArchivo([r('s', null, '2025-03-10'), r('a', 'Listado 2001', '2025-03-10')]).id, 'a');
+  it('el período manda: el año más nuevo del nombre, aunque se haya cargado antes; con el mismo, el día y el orden del portal', () => {
+    const elegido = (recursos, opciones = {}) => elegirArchivo(recursos, { hoy: HOY, ...opciones }).id;
+    assert.equal(elegido([r('a', 'Consulados 2021 - Listado', '2025-03-10'), r('b', 'Consulados 2025 - Listado', '2025-03-10')]), 'b');
+    assert.equal(elegido([r('x', 'Paradas 2023', '2025-09-28', 'XLSX'), r('c', 'Paradas 2023', '2025-09-28', 'CSV')]), 'x');
+    assert.equal(elegido([r('c', 'Paradas 2023', '2025-09-28', 'CSV'), r('x', 'Paradas 2023', '2025-09-28', 'XLSX')]), 'c');
+    // El período manda, no el día de carga: el 2026 cargado antes que el 2020
+    assert.equal(elegido([r('v', 'Listado 2026', '2025-01-01'), r('n', 'Listado 2020', '2025-06-01')]), 'v');
+    // Sin año en el nombre vale el año de carga (2025), más nuevo que «1999»; con el mismo período, el orden del portal
+    assert.equal(elegido([r('s', 'Listado', '2025-03-10'), r('a', 'Listado 1999', '2025-03-10')]), 's');
+    assert.equal(elegido([r('s', 'Listado', '2025-03-10'), r('t', 'Listado de nuevo', '2025-03-10')]), 's');
+    // El pedido sigue mandando
+    assert.equal(elegido([r('a', 'Consulados 2021 - Listado', '2025-03-10'), r('b', 'Consulados 2025 - Listado', '2025-03-10')],
+      { recursoId: 'a' }), 'a');
+    // Un nombre que no es un texto no tiene año: vale el de carga
+    assert.equal(elegido([r('s', null, '2025-03-10'), r('a', 'Listado 2001', '2025-03-10')]), 's');
   });
 
-  it('masNuevoPrimero ordena como elige elegirArchivo, y a igual fecha y año deja el orden del portal', () => {
+  it('el período manda también sin fecha de carga: «2027» cuenta en diciembre de 2026, y «2026» aunque se haya cargado en 2024', () => {
     const recursos = [
       r('rec-2021', 'Consulados 2021 - Listado', '2025-03-10'),
       r('rec-sin-anio', 'Consulados', '2025-03-10', 'CSV'),
@@ -266,43 +360,29 @@ describe('elegirArchivo', () => {
       r('rec-sin-fecha', 'Consulados 2027', null, 'CSV'),
       r('rec-nuevo', 'Consulados', '2025-11-30', 'CSV')
     ];
-    assert.deepEqual([...recursos].sort(masNuevoPrimero).map((recurso) => recurso.id),
-      ['rec-nuevo', 'rec-2025', 'rec-2025-csv', 'rec-2021', 'rec-sin-anio', 'rec-viejo', 'rec-sin-fecha']);
-    assert.equal(elegirArchivo(recursos).id, 'rec-nuevo');
-    assert.equal(elegirArchivo(recursos.filter((recurso) => recurso.id !== 'rec-nuevo')).id, 'rec-2025');
-  });
-
-  it('anioDelNombre: el año más nuevo, 19xx o 20xx, sin cifras pegadas; sin año, null', () => {
-    assert.equal(anioDelNombre('Elecciones 1995 y 2023'), 2023);
-    assert.equal(anioDelNombre('Código 120250'), null);
-    assert.equal(anioDelNombre('Consulados 2025 - Listado'), 2025);
-    assert.equal(anioDelNombre('Presupuesto2026_v2'), 2026);
-    assert.equal(anioDelNombre('Temporada 2019-2020'), 2020);
-    assert.equal(anioDelNombre('Datos al 31/12/2024'), 2024);
-    assert.equal(anioDelNombre('2023 primero, 1999 después'), 2023);
-    for (const sinAnio of ['Listado', '', 'Expediente 20251', 'Año 1899', 'Año 2100', '19 y 20', 'v19999.1']) {
-      assert.equal(anioDelNombre(sinAnio), null, sinAnio);
-    }
-    for (const nada of [null, undefined, 2025, {}, ['2025']]) assert.equal(anioDelNombre(nada), null, String(nada));
+    assert.equal(elegirArchivo(recursos, { hoy: HOY }).id, 'rec-sin-fecha');
+    assert.equal(elegirArchivo(recursos.filter((recurso) => recurso.id !== 'rec-sin-fecha'), { hoy: HOY }).id, 'rec-viejo');
   });
 
   it('el pedido, si es del dataset y legible, aunque sea más viejo', () => {
-    assert.equal(elegirArchivo(datasetDe(101).recursos, 'rec-101-csv').id, 'rec-101-csv');
-    assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-104-2025').id, 'rec-104-2025');
+    assert.equal(elegirArchivo(datasetDe(101).recursos, { recursoId: 'rec-101-csv', hoy: HOY }).id, 'rec-101-csv');
+    assert.equal(elegirArchivo(datasetDe(104).recursos, { recursoId: 'rec-104-2025', hoy: HOY }).id, 'rec-104-2025');
   });
 
   it('un pedido que no es legible, o que no está, da el legible más nuevo', () => {
-    assert.equal(elegirArchivo(datasetDe(101).recursos, 'rec-101-kml').id, 'rec-101-geojson');
-    assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-104-pdf').id, 'rec-104-2026');
-    assert.equal(elegirArchivo(datasetDe(104).recursos, 'rec-101-csv').id, 'rec-104-2026');
+    assert.equal(elegirArchivo(datasetDe(101).recursos, { recursoId: 'rec-101-kml', hoy: HOY }).id, 'rec-101-geojson');
+    assert.equal(elegirArchivo(datasetDe(104).recursos, { recursoId: 'rec-104-pdf', hoy: HOY }).id, 'rec-104-2026');
+    assert.equal(elegirArchivo(datasetDe(104).recursos, { recursoId: 'rec-101-csv', hoy: HOY }).id, 'rec-104-2026');
   });
 
   it('un dataset sin legibles, sin recursos o con una lista rara da null', () => {
-    assert.equal(elegirArchivo(datasetDe(111).recursos), null);
-    assert.equal(elegirArchivo(datasetDe(111).recursos, 'rec-111-pdf'), null);
+    assert.equal(elegirArchivo(datasetDe(111).recursos, { hoy: HOY }), null);
+    assert.equal(elegirArchivo(datasetDe(111).recursos, { recursoId: 'rec-111-pdf', hoy: HOY }), null);
+    assert.equal(elegirArchivo([], { hoy: HOY }), null);
+    assert.equal(elegirArchivo(undefined, { hoy: HOY }), null);
+    assert.equal(elegirArchivo([null, 7, { formato: 'CSV' }], { hoy: HOY }).formato, 'CSV');
+    // Sin opciones tampoco tira
     assert.equal(elegirArchivo([]), null);
-    assert.equal(elegirArchivo(undefined), null);
-    assert.equal(elegirArchivo([null, 7, { formato: 'CSV' }]).formato, 'CSV');
   });
 });
 
@@ -357,6 +437,186 @@ describe('buscarFilas', () => {
     assert.deepEqual(buscarFilas({ columnas: ['n'], filas: [[1234, null], [5]] }, ['1234']).map((r) => r.indice), [0]);
     assert.deepEqual(buscarFilas({ columnas: [], filas: null }, ['x']), []);
     assert.deepEqual(buscarFilas(undefined, ['x']), []);
+  });
+
+  // Las filas con plurales, abreviaturas y peso (spec 2026-12-03-datito-mejoras-entrega-1, sección 3)
+  const LUGARES = {
+    columnas: ['lugar', 'cargo', 'domicilio', 'norma'],
+    filas: [
+      ['Farmacia Central', 'Encargado', 'Av. Libertador 1200', 'N° 8'],
+      ['Dir. Gral. de Plazas', 'Responsable', 'Bº Pueyrredón', 'Res. 0412/26'],
+      ['Dirección General de Parques, Paseos y Espacios Verdes', 'Director', 'Calle Inventada 10', ''],
+      ['Coordinación de Ferias', 'Coordinadora', 'Barrio Inventado', 'Nro. 15']
+    ]
+  };
+  const indicesDe = (textos, tope) => buscarFilas(LUGARES, textos, tope).map((r) => r.indice);
+
+  it('ABREVIATURAS: la lista fija, congelada, con la abreviatura sin punto y las palabras sin tildes', () => {
+    assert.deepEqual({ ...ABREVIATURAS }, {
+      dir: ['direccion', 'director', 'directora'], gral: ['general'],
+      sec: ['secretaria', 'secretario'], secr: ['secretaria', 'secretario'], subsec: ['subsecretaria', 'subsecretario'],
+      av: ['avenida'], avda: ['avenida'], dr: ['doctor', 'doctora'], dra: ['doctor', 'doctora'],
+      ing: ['ingeniero', 'ingeniera'], lic: ['licenciado', 'licenciada'], prof: ['profesor', 'profesora'],
+      coord: ['coordinacion', 'coordinador', 'coordinadora'], depto: ['departamento'], dpto: ['departamento'],
+      adm: ['administracion'], admin: ['administracion'], mun: ['municipal', 'municipalidad'],
+      munic: ['municipal', 'municipalidad'], pcia: ['provincia', 'provincial'], prov: ['provincia', 'provincial'],
+      gob: ['gobierno']
+    });
+    assert.ok(Object.isFrozen(ABREVIATURAS));
+    for (const palabras of Object.values(ABREVIATURAS)) assert.ok(Object.isFrozen(palabras));
+  });
+
+  it('cada abreviatura vale por sus palabras, sin importar el punto ni las mayúsculas', () => {
+    const tabla = {
+      columnas: ['a'],
+      filas: [
+        ['Sec. de Cultura'], ['SECR. de Cultura'], ['Subsec. de Cultura'], ['Avda. Costanera'], ['Dra. Inventada'],
+        ['Ing. Inventado'], ['Lic. Inventada'], ['Prof. Inventado'], ['Coord. de Ferias'], ['Depto. Contable'],
+        ['Dpto. Contable'], ['Adm. Central'], ['Admin. Central'], ['Mun. Inventada'], ['Munic. Inventada'],
+        ['Pcia. del Chubut'], ['Prov. del Chubut'], ['Gob. del Chubut'], ['Dr. Inventado']
+      ]
+    };
+    const indices = (texto) => buscarFilas(tabla, [texto]).map((r) => r.indice);
+    assert.deepEqual(indices('secretaria de cultura'), [0, 1]);
+    assert.deepEqual(indices('subsecretario de cultura'), [2]);
+    assert.deepEqual(indices('avenida costanera'), [3]);
+    assert.deepEqual(indices('doctora'), [4, 18]);
+    assert.deepEqual(indices('ingeniero'), [5]);
+    assert.deepEqual(indices('licenciada'), [6]);
+    assert.deepEqual(indices('profesora'), [7]);
+    assert.deepEqual(indices('coordinacion de ferias'), [8]);
+    assert.deepEqual(indices('departamento contable'), [9, 10]);
+    assert.deepEqual(indices('administracion central'), [11, 12]);
+    assert.deepEqual(indices('municipalidad'), [13, 14]);
+    assert.deepEqual(indices('provincia del chubut'), [15, 16]);
+    assert.deepEqual(indices('gobierno del chubut'), [17]);
+    // Una palabra que empieza como la abreviatura o como la palabra no es ninguna de las dos
+    const parecidas = { columnas: ['a'], filas: [['Dirigente General'], ['Directorio General']] };
+    assert.deepEqual(buscarFilas(parecidas, ['director general']), []);
+  });
+
+  it('por palabras: con el recorte del plural y la vocal final, y con las abreviaturas de la celda', () => {
+    assert.deepEqual(indicesDe(['farmacias']), [0]);
+    assert.deepEqual(indicesDe(['director']), [1, 2], '«Dir.» y «Director», no «Dirección»');
+    assert.deepEqual(indicesDe(['general']), [1, 2], '«Gral.» y «General»');
+    assert.deepEqual(indicesDe(['avenida libertador']), [0]);
+    assert.deepEqual(indicesDe(['barrio pueyrredon']), [1], '«Bº», no «Barrio Inventado» sin «Pueyrredón»');
+    assert.deepEqual(indicesDe(['numero 8']), [0]);
+    assert.deepEqual(indicesDe(['número 15']), [3], '«Nro.»');
+    assert.deepEqual(indicesDe(['n° 15']), [3], 'el texto pasa por lo mismo que la celda');
+    assert.deepEqual(indicesDe(['coordinador']), [3], '«Coordinadora» por el recorte, no «Coordinación»');
+    assert.deepEqual(indicesDe(['gral. de parques']), [2], 'una abreviatura del texto vale por la palabra de la celda');
+    // La sigla pegada al número: «Nº8» y «Nro15» también son «numero 8» y «numero 15»
+    const pegadas = { columnas: ['a'], filas: [['Local Nº8'], ['Local Nro15'], ['Local 815']] };
+    assert.deepEqual(buscarFilas(pegadas, ['numero 8']).map((r) => r.indice), [0]);
+    assert.deepEqual(buscarFilas(pegadas, ['(15)']).map((r) => r.indice), [1], 'el 15 de «nro15» es una palabra');
+  });
+
+  it('cada palabra del texto en una misma celda; las vacías («y», «de») no se exigen', () => {
+    const resultado = buscarFilas(LUGARES, ['parques y paseos', 'director']);
+    assert.deepEqual(resultado.map((r) => r.indice), [2, 1], 'la fila 2 tiene los dos textos; la 1, solo «Dir.»');
+    assert.equal(resultado[0].fila, LUGARES.filas[2]);
+    assert.deepEqual(indicesDe(['farmacia encargado']), [], 'en dos celdas no vale');
+    assert.deepEqual(indicesDe(['plazas de pueyrredon']), []);
+  });
+
+  it('un texto que está entero dentro de una celda sigue valiendo, aunque corte las palabras', () => {
+    assert.deepEqual(indicesDe(['0412']), [1]);
+    assert.deepEqual(indicesDe(['412/2']), [1]);
+    assert.deepEqual(indicesDe(['ral. de pla']), [1]);
+    // Los signos de las expresiones regulares se buscan tal cual
+    const signos = { columnas: ['a'], filas: [['Expte. (a) 12*3 [x] ¿sí?'], ['Expte. a 1223 x']] };
+    assert.deepEqual(buscarFilas(signos, ['(a) 12*3 [x']).map((r) => r.indice), [0]);
+    assert.deepEqual(buscarFilas(signos, ['12*3', '[x] ¿si?', '+(']).map((r) => r.indice), [0]);
+  });
+
+  it('el orden: primero las que tienen todos los textos; después, el texto más raro pesa más; con el mismo peso, el archivo', () => {
+    const filas = Array.from({ length: 40 }, (_, i) => ['Director', `Área número ${i + 1}`]);
+    filas[25] = ['Director', 'Parques Inventados'];
+    filas.push(['Coordinador', 'Parques Inventados']);
+    const tabla = { columnas: ['cargo', 'area'], filas };
+    const indices = (tope) => buscarFilas(tabla, ['parques inventados', 'director'], tope).map((r) => r.indice);
+    assert.deepEqual(indices(2), [25, 40], 'la de los dos textos y, después, la de «Parques Inventados» (2 filas de 41)');
+    assert.deepEqual(indices(5), [25, 40, 0, 1, 2], 'las de «Director» (40 de 41), en el orden del archivo');
+    assert.equal(indices().length, 20);
+
+    // Dos textos con el mismo peso: el orden del archivo, mezclando las filas de uno y de otro
+    const parejos = { columnas: ['a'], filas: [['Beta'], ['Alfa'], ['Beta'], ['Alfa'], ['Gamma']] };
+    assert.deepEqual(buscarFilas(parejos, ['alfa', 'beta']).map((r) => r.indice), [0, 1, 2, 3]);
+  });
+
+  it('sin textos o solo con vacíos, ninguna fila; solo con palabras vacías, el texto entero', () => {
+    assert.deepEqual(buscarFilas(LUGARES, []), []);
+    assert.deepEqual(buscarFilas(LUGARES, ['', ' ']), []);
+    assert.deepEqual(indicesDe(['de']), [1, 2, 3], 'sin palabras que comparar, vale el texto entero');
+  });
+
+  // El peor caso de los topes de lectura (docs/temas/datito.md, «Los archivos»): 20.000 filas por 30 columnas de 20
+  // caracteres, unas 600.000 celdas (con celdas más largas, la tabla pasa los 16 MB de TOPE_DE_LA_TABLA y no se usa). Ordenar
+  // obliga a recorrer todo el archivo y el proceso es uno solo para todo el RPAD. Medido el 03/12/2026 (Node 22, en una Mac, no en
+  // el hosting), el mínimo de 3 llamadas: unos 106 ms sin coincidencias (lo mismo que la búsqueda de cb63ce3), unos 144 ms con
+  // coincidencias en todas las filas (40 ms antes, que cortaba en las primeras 20) y unos 157 ms con cinco textos que pasan el
+  // filtro barato en todas las celdas y no se completan en ninguna, el peor caso (37 ms antes: unas 4 veces más). Ese mismo caso
+  // con tildes en todas las celdas anda por los 300 ms (150 ms antes) y no está acá: dejaría el techo sin margen.
+  // El techo es el doble de la más lenta de estas tres, redondeado hacia arriba a 100 ms: 2 × 157 = 314 → 400. Se toma el mínimo
+  // de 3 llamadas: una sola, con otros procesos corriendo, queda con poco margen. Si molesta, se mide antes de subirlo
+  const TECHO_MS = 400;
+  const FILAS = 20000;
+  const COLUMNAS = 30;
+  // El resultado de la última llamada y el menor de los 3 tiempos
+  const medir = (tabla, textos) => {
+    let resultado;
+    let menor = Infinity;
+    for (let vez = 0; vez < 3; vez++) {
+      const inicio = performance.now();
+      resultado = buscarFilas(tabla, textos);
+      menor = Math.min(menor, performance.now() - inicio);
+    }
+    return { resultado, ms: menor };
+  };
+
+  it(`el peor caso (${FILAS} filas por ${COLUMNAS} columnas), sin ninguna coincidencia, tarda menos de ${TECHO_MS} ms`, () => {
+    // Celdas de 20 caracteres con tildes y eñes (pasan por la normalización, lo caro), sin «farmaci», «turn», «hospital»
+    // ni «regional»
+    const silabas = ['ba', 'ce', 'di', 'lo', 'mu', 'pa', 're', 'si', 'to', 'vé', 'ga', 'ñu'];
+    const celda = (i, c) => Array.from({ length: 10 }, (_, k) => silabas[(i * 7 + c * 5 + k * 3) % silabas.length]).join('')
+      .slice(0, 20);
+    const tabla = {
+      columnas: [],
+      filas: Array.from({ length: FILAS }, (_, i) => Array.from({ length: COLUMNAS }, (_, c) => celda(i, c)))
+    };
+    const { resultado, ms } = medir(tabla, ['farmacias de turno', 'hospital regional']);
+    assert.deepEqual(resultado, []);
+    assert.ok(ms < TECHO_MS, `tardó ${Math.round(ms)} ms`);
+  });
+
+  it(`el peor caso (${FILAS} filas por ${COLUMNAS} columnas), con los dos textos en todas las filas, tarda menos de ${TECHO_MS} ms`, () => {
+    // Las 29 primeras celdas pasan el filtro barato («farmaci» y «central») y hay que partirlas, pero no tienen las
+    // palabras; la última las tiene, en otro orden y en plural
+    const tabla = {
+      columnas: [],
+      filas: Array.from({ length: FILAS }, (_, i) => [
+        ...Array.from({ length: COLUMNAS - 1 }, (_, c) => `Farmacieros Central${(i + c) % 10}`),
+        'Farmacias Centrales.'
+      ])
+    };
+    const { resultado, ms } = medir(tabla, ['farmacia central', 'centrales farmacias']);
+    assert.deepEqual(resultado.map((r) => r.indice), Array.from({ length: 20 }, (_, i) => i));
+    assert.ok(ms < TECHO_MS, `tardó ${Math.round(ms)} ms`);
+  });
+
+  it(`el peor caso (${FILAS} filas por ${COLUMNAS} columnas), con cinco textos que pasan el filtro en todas las celdas y no se completan, tarda menos de ${TECHO_MS} ms`, () => {
+    // Cada celda tiene «farmaci», la raíz de la primera palabra de los cinco textos: el filtro barato la deja pasar y hay que
+    // partirla y comparar los cinco, sin que ninguno se complete
+    const tabla = {
+      columnas: [],
+      filas: Array.from({ length: FILAS }, (_, i) => Array.from({ length: COLUMNAS }, (_, c) => `Farmacieros Plaza ${(i + c) % 10}`))
+    };
+    const textos = ['farmacia central del barrio norte', 'farmacias de turno de la zona sur', 'farmacia de guardia del hospital',
+      'farmacia plazoleta mayor', 'farmacias del centro comercial'];
+    const { resultado, ms } = medir(tabla, textos);
+    assert.deepEqual(resultado, []);
+    assert.ok(ms < TECHO_MS, `tardó ${Math.round(ms)} ms`);
   });
 });
 
@@ -422,17 +682,36 @@ describe('los esquemas de las salidas del modelo', () => {
 });
 
 describe('validarEleccion', () => {
-  const contexto = { candidatos: [101, 104], catalogo: CATALOGO };
+  // Los archivos mostrados a cada candidato, en el orden en que fueron al modelo: el id corto de la salida es el lugar, desde 1
+  const MOSTRADOS = new Map([
+    [101, ['rec-101-geojson', 'rec-101-xlsx', 'rec-101-csv']],
+    [104, ['rec-104-2026', 'rec-104-2025']]
+  ]);
+  const contexto = { candidatos: [101, 104], archivos: MOSTRADOS };
   const salida = (cambios = {}) => ({
-    tipo: 'filas', dataset_id: 104, recurso_id: 'rec-104-2025', buscar: [' Parques y Paseos '], usa_memoria: false, ...cambios
+    tipo: 'filas', dataset_id: 104, recurso_id: '2', buscar: [' Parques y Paseos '], usa_memoria: false, ...cambios
   });
 
-  it('una salida buena, en camelCase, con los textos de buscar recortados', () => {
+  it('una salida buena, en camelCase, con los textos de buscar recortados y el id corto traducido al del portal', () => {
     assert.deepEqual(validarEleccion(salida(), contexto), {
       ok: true, eleccion: { tipo: 'filas', datasetId: 104, recursoId: 'rec-104-2025', buscar: ['Parques y Paseos'], usaMemoria: false }
     });
     assert.deepEqual(validarEleccion(salida({ recurso_id: null, usa_memoria: true, buscar: [] }), contexto).eleccion,
       { tipo: 'filas', datasetId: 104, recursoId: null, buscar: [], usaMemoria: true });
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 2: el modelo recibe un id corto por archivo y el servidor lo traduce
+  it('el id corto es el lugar del archivo entre los mostrados a ese candidato: "2" con 3 mostrados, el segundo', () => {
+    const elegido = (cambios) => validarEleccion(salida(cambios), contexto);
+    assert.equal(elegido({ dataset_id: 101, recurso_id: '2' }).eleccion.recursoId, 'rec-101-xlsx');
+    assert.equal(elegido({ dataset_id: 101, recurso_id: '1' }).eleccion.recursoId, 'rec-101-geojson');
+    assert.equal(elegido({ dataset_id: 101, recurso_id: '3' }).eleccion.recursoId, 'rec-101-csv');
+    assert.equal(elegido({ dataset_id: 104, recurso_id: '1' }).eleccion.recursoId, 'rec-104-2026');
+    assert.equal(elegido({ tipo: 'dataset', recurso_id: '1' }).eleccion.recursoId, 'rec-104-2026');
+    assert.equal(elegido({ tipo: 'cuenta', recurso_id: '2' }).eleccion.recursoId, 'rec-104-2025');
+    // El de otro candidato no se mezcla: "3" existe para el 101 y no para el 104
+    assert.deepEqual(elegido({ dataset_id: 104, recurso_id: '3' }),
+      { ok: true, eleccion: { tipo: 'filas', datasetId: 104, recursoId: null, buscar: ['Parques y Paseos'], usaMemoria: false } });
   });
 
   it('acepta el JSON como texto; un JSON roto o incompleto no', () => {
@@ -448,26 +727,40 @@ describe('validarEleccion', () => {
     assert.deepEqual(validarEleccion(salida({ dataset_id: 105, recurso_id: null }), contexto), { ok: false });
     assert.deepEqual(validarEleccion(salida({ dataset_id: '104' }), contexto), { ok: false });
     assert.deepEqual(validarEleccion(salida({ dataset_id: 104.5 }), contexto), { ok: false });
-    assert.deepEqual(validarEleccion(salida(), { candidatos: null, catalogo: CATALOGO }), { ok: false });
+    assert.deepEqual(validarEleccion(salida(), { candidatos: null, archivos: MOSTRADOS }), { ok: false });
   });
 
-  it('un recurso de otro dataset, o que no existe, no se usa', () => {
-    assert.deepEqual(validarEleccion(salida({ recurso_id: 'rec-101-csv' }), contexto), { ok: false });
-    assert.deepEqual(validarEleccion(salida({ recurso_id: 'rec-999' }), contexto), { ok: false });
-    assert.deepEqual(validarEleccion(salida({ recurso_id: 7 }), contexto), { ok: false });
-    assert.deepEqual(validarEleccion(salida({ tipo: 'no_esta', dataset_id: null, recurso_id: 'rec-104-2025' }), contexto), { ok: false });
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 4: no se tira una buena elección por el archivo
+  it('un recurso_id que no es uno de los ids cortos de ese candidato pasa a null (el primero) y la elección se usa', () => {
+    const conElPrimero = {
+      ok: true, eleccion: { tipo: 'filas', datasetId: 104, recursoId: null, buscar: ['Parques y Paseos'], usaMemoria: false }
+    };
+    // El id del portal ya no vale: el modelo no lo recibe. Tampoco un lugar que no existe ni lo que no es el texto de un lugar
+    const noSonIdsCortos = ['rec-104-2025', 'rec-104-2026', 'rec-999', '3', '9', '0', '-1', '02', '1.0', ' 2', '2 ', '   ', '2e0',
+      '99999999999999999999', 'constructor', '__proto__', 'length', 2, 7, true, {}, ['2']];
+    for (const recurso_id of noSonIdsCortos) {
+      assert.deepEqual(validarEleccion(salida({ recurso_id }), contexto), conElPrimero, JSON.stringify(recurso_id));
+    }
+    assert.deepEqual(validarEleccion(salida({ tipo: 'no_esta', dataset_id: null, recurso_id: '2' }), contexto).eleccion,
+      { tipo: 'no_esta', datasetId: null, recursoId: null, buscar: [], usaMemoria: false });
   });
 
-  it('un recurso del dataset que no es legible pasa: elegirArchivo toma el legible más nuevo', () => {
-    assert.equal(validarEleccion(salida({ recurso_id: 'rec-104-pdf' }), contexto).eleccion.recursoId, 'rec-104-pdf');
+  it('sin la lista de los archivos mostrados a ese candidato (o con una que no sirve), null: no tira ni rechaza la elección', () => {
+    const sinLista = [undefined, null, {}, [], { 104: ['rec-104-2026', 'rec-104-2025'] }, new Map(), new Map([[101, ['rec-101-csv']]]),
+      new Map([[104, 'rec-104-2026']]), new Map([[104, null]]), new Map([[104, [null, 7]]]), new Map([[104, ['', '']]])];
+    for (const archivos of sinLista) {
+      const validada = validarEleccion(salida(), { candidatos: [101, 104], archivos });
+      assert.equal(validada.ok, true);
+      assert.equal(validada.eleccion.recursoId, null);
+    }
+    assert.equal(validarEleccion(salida(), { candidatos: [104] }).eleccion.recursoId, null);
   });
 
   // Ruling 19: el modelo puede mandar "" en lugar de null; también sin dataset (no_esta y los otros)
-  it('un recurso_id vacío ("") cuenta como null: el archivo más nuevo', () => {
+  it('un recurso_id vacío ("") cuenta como null: el primer archivo', () => {
     assert.deepEqual(validarEleccion(salida({ recurso_id: '' }), contexto).eleccion,
       { tipo: 'filas', datasetId: 104, recursoId: null, buscar: ['Parques y Paseos'], usaMemoria: false });
     assert.equal(validarEleccion(salida({ tipo: 'no_esta', dataset_id: null, recurso_id: '' }), contexto).ok, true);
-    assert.deepEqual(validarEleccion(salida({ recurso_id: '   ' }), contexto), { ok: false }, 'solo el vacío exacto');
   });
 
   it('sin contexto, o con null, no tira: nada es candidato', () => {
@@ -490,14 +783,37 @@ describe('validarEleccion', () => {
     assert.deepEqual(validarEleccion(salida({ tipo: 'FILAS' }), contexto), { ok: false });
   });
 
-  it('buscar: hasta 5 textos de hasta 60 caracteres (contados con Array.from); los vacíos se sacan', () => {
-    assert.deepEqual(validarEleccion(salida({ buscar: ['a', 'b', 'c', 'd', 'e', 'f'] }), contexto), { ok: false });
-    assert.deepEqual(validarEleccion(salida({ buscar: ['x'.repeat(61)] }), contexto), { ok: false });
-    assert.equal(validarEleccion(salida({ buscar: ['x'.repeat(60)] }), contexto).ok, true);
-    assert.equal(validarEleccion(salida({ buscar: ['🌳'.repeat(60)] }), contexto).ok, true, 'un emoji es un carácter');
-    assert.deepEqual(validarEleccion(salida({ buscar: ['ok', 7] }), contexto), { ok: false });
-    assert.deepEqual(validarEleccion(salida({ buscar: 'parques' }), contexto), { ok: false });
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 4: una salida apenas pasada se recorta en vez de tirarse
+  it('buscar: más de 5 textos, se usan los 5 primeros', () => {
+    assert.deepEqual(validarEleccion(salida({ buscar: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }), contexto).eleccion.buscar,
+      ['a', 'b', 'c', 'd', 'e']);
+    assert.deepEqual(validarEleccion(salida({ buscar: ['', 'a', 7, 'b', ' ', 'c', null, 'd', 'e', 'f'] }), contexto).eleccion.buscar,
+      ['a', 'b', 'c', 'd', 'e'], 'los 5 primeros que sirven');
+  });
+
+  it('buscar: un texto de más de 60 caracteres se corta en la última palabra entera antes de los 60, o en 60 sin espacios', () => {
+    const setenta = `${'palabra '.repeat(7)}otrapalabra xy`;
+    assert.equal(Array.from(setenta).length, 70);
+    assert.deepEqual(validarEleccion(salida({ buscar: [setenta] }), contexto).eleccion.buscar,
+      ['palabra palabra palabra palabra palabra palabra palabra']);
+    // El carácter 61 es un espacio: los 60 primeros son palabras enteras
+    const justo = `${'a'.repeat(29)} ${'b'.repeat(30)} resto`;
+    assert.deepEqual(validarEleccion(salida({ buscar: [justo] }), contexto).eleccion.buscar, [`${'a'.repeat(29)} ${'b'.repeat(30)}`]);
+    assert.deepEqual(validarEleccion(salida({ buscar: ['x'.repeat(70)] }), contexto).eleccion.buscar, ['x'.repeat(60)]);
+    assert.deepEqual(validarEleccion(salida({ buscar: ['🌳'.repeat(70)] }), contexto).eleccion.buscar, ['🌳'.repeat(60)],
+      'contados con Array.from: un emoji es un carácter');
+    assert.deepEqual(validarEleccion(salida({ buscar: ['x'.repeat(60)] }), contexto).eleccion.buscar, ['x'.repeat(60)]);
+    assert.deepEqual(validarEleccion(salida({ buscar: [`  ${'y'.repeat(60)}  `] }), contexto).eleccion.buscar, ['y'.repeat(60)],
+      'se recorta antes de medir');
+  });
+
+  it('buscar: los textos que no son texto o quedan vacíos, afuera; una salida sin lista no se usa', () => {
+    assert.deepEqual(validarEleccion(salida({ buscar: ['ok', 7, null, { a: 1 }, ['x']] }), contexto).eleccion.buscar, ['ok']);
     assert.deepEqual(validarEleccion(salida({ buscar: ['', '  a  '] }), contexto).eleccion.buscar, ['a']);
+    assert.deepEqual(validarEleccion(salida({ buscar: [7] }), contexto).eleccion.buscar, []);
+    // Que sea una lista es la forma del esquema, como las claves: sin lista, la salida es otra cosa
+    assert.deepEqual(validarEleccion(salida({ buscar: 'parques' }), contexto), { ok: false });
+    assert.deepEqual(validarEleccion(salida({ buscar: null }), contexto), { ok: false });
   });
 
   it('usa_memoria es un booleano', () => {
@@ -533,7 +849,7 @@ describe('validarRedaccion', () => {
     assert.deepEqual(validarRedaccion(JSON.stringify(salida()), 3).filas, [0, 2]);
   });
 
-  it('un texto de más de 700 caracteres, o vacío, no se usa', () => {
+  it('un texto de más de 700 caracteres, o vacío, sigue sin usarse', () => {
     assert.deepEqual(validarRedaccion(salida({ texto: 'a'.repeat(701) }), 3), { ok: false });
     assert.equal(validarRedaccion(salida({ texto: 'á'.repeat(700) }), 3).ok, true);
     assert.equal(validarRedaccion(salida({ texto: '🌳'.repeat(700) }), 3).ok, true);
@@ -541,18 +857,22 @@ describe('validarRedaccion', () => {
     assert.deepEqual(validarRedaccion(salida({ texto: 7 }), 3), { ok: false });
   });
 
-  it('un índice de fila que no existe, o que no es un entero, no se usa', () => {
-    assert.deepEqual(validarRedaccion(salida({ filas: [3] }), 3), { ok: false });
-    assert.deepEqual(validarRedaccion(salida({ filas: [-1] }), 3), { ok: false });
-    assert.deepEqual(validarRedaccion(salida({ filas: [0.5] }), 3), { ok: false });
-    assert.deepEqual(validarRedaccion(salida({ filas: ['0'] }), 3), { ok: false });
-    assert.deepEqual(validarRedaccion(salida({ filas: [0] }), 0), { ok: false });
-    assert.deepEqual(validarRedaccion(salida({ filas: [0] }), undefined), { ok: false });
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 4: los índices que sobran se descartan, la frase se usa
+  it('un índice de fila repetido, que no existe o que no es un entero se descarta', () => {
+    assert.deepEqual(validarRedaccion(salida({ filas: [3, 3, 99, 1] }), 4),
+      { ok: true, texto: 'Figura en el archivo de 2026.', filas: [3, 1] });
+    for (const malo of [3, -1, 0.5, '0', null, Number.NaN]) {
+      assert.deepEqual(validarRedaccion(salida({ filas: [malo, 1] }), 3).filas, [1], String(malo));
+    }
+    assert.deepEqual(validarRedaccion(salida({ filas: [0] }), 0), { ok: true, texto: 'Figura en el archivo de 2026.', filas: [] });
+    assert.deepEqual(validarRedaccion(salida({ filas: [0] }), undefined).filas, [], 'sin filas recibidas, ninguna');
   });
 
-  it('hasta 10 índices; los repetidos cuentan una vez', () => {
-    assert.deepEqual(validarRedaccion(salida({ filas: Array.from({ length: 11 }, (_, i) => i) }), 20), { ok: false });
-    assert.equal(validarRedaccion(salida({ filas: Array.from({ length: 10 }, (_, i) => i) }), 20).ok, true);
+  it('hasta 10 índices: de más, los 10 primeros válidos; los repetidos cuentan una vez', () => {
+    assert.deepEqual(validarRedaccion(salida({ filas: Array.from({ length: 12 }, (_, i) => i) }), 20).filas,
+      Array.from({ length: 10 }, (_, i) => i));
+    assert.deepEqual(validarRedaccion(salida({ filas: [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 7, 8, 9, 10] }), 20).filas,
+      Array.from({ length: 10 }, (_, i) => i));
     assert.deepEqual(validarRedaccion(salida({ filas: [2, 0, 2] }), 3).filas, [2, 0]);
   });
 

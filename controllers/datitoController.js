@@ -20,7 +20,7 @@ import { esAdmin } from '../services/usuariosReglas.js';
 import { idPositivo } from '../services/proyectosReglas.js';
 import { disponible, validarPedido, validarCambioDeConfig, gastoEstimado } from '../services/datitoReglas.js';
 import * as datos from '../services/datitoDatos.js';
-import { catalogoDeDatito, datasetActivo, basePortal } from '../services/datitoCatalogo.js';
+import { catalogoDeDatito, datasetActivo, basePortal, archivoGuardado } from '../services/datitoCatalogo.js';
 import { bajarArchivo, leerArchivo } from '../services/datitoArchivos.js';
 import { crearModelo, sdkListo } from '../services/datitoModelo.js';
 import { responderPregunta, registrarVoto, CUERPO_NO_DISPONIBLE } from '../services/datito.js';
@@ -88,9 +88,10 @@ const dependencias = async (ahora) => {
 };
 
 /**
- * POST /api/datito/preguntar (`{ pregunta, memoria?, dataset_id?, persona }`): 400 con el mensaje y el campo si el cuerpo no
- * sirve, sin llamar al modelo; si no, lo que responda el recorrido (200, 404, 429 o 503). Un error inesperado, 500 con el texto
- * de «no disponible».
+ * POST /api/datito/preguntar (`{ pregunta, memoria?, dataset_id?, recurso_id?, persona }`; `recurso_id`, con `dataset_id`, es el
+ * archivo de «Buscar en este»): 400 con el mensaje y el campo si el cuerpo no sirve, sin llamar al modelo; si no, lo que
+ * responda el recorrido (200; 404 si no existe el dataset o si el archivo no es un legible de ese dataset; 429 o 503). Un error
+ * inesperado, 500 con el texto de «no disponible».
  */
 export const preguntarADatito = async (req, res) => {
   limpiar();
@@ -110,14 +111,17 @@ export const preguntarADatito = async (req, res) => {
   }
 };
 
-/** POST /api/datito/sirvio (`{ respuesta_id, pregunta, util }`): 200 `{ contado }` o 400. */
+/**
+ * POST /api/datito/sirvio (`{ respuesta_id, pregunta, util }`): 200 `{ contado }` o 400. El archivo de un «No» sale del catálogo
+ * guardado (archivoGuardado): votar nunca le pide nada al portal.
+ */
 export const votarRespuesta = async (req, res) => {
   limpiar();
   try {
     const { status, cuerpo } = await registrarVoto({
       respuesta_id: delCuerpo(req.body, 'respuesta_id'), pregunta: delCuerpo(req.body, 'pregunta'), util: delCuerpo(req.body, 'util'),
       ahora: ahoraArgentina()
-    }, { datos, secreto: process.env.JWT_SECRET });
+    }, { datos, secreto: process.env.JWT_SECRET, catalogo: { archivo: archivoGuardado } });
     res.status(status).json(cuerpo);
   } catch (error) {
     errorInterno(res, MENSAJE_AL_VOTAR, error);
@@ -130,7 +134,9 @@ const conGasto = (uso) => ({ ...uso, gasto: gastoEstimado(uso) });
 // La configuración y el resumen, en snake_case (Ruling 2): lo que devuelven el GET y el PUT
 const configuracion = async () => {
   const config = await datos.leerConfig();
-  const { mes, mesAnterior, masConsultados, fallidas, fallidasTotal } = await datos.resumen(ahoraArgentina().slice(0, 10));
+  const { mes, mesAnterior, masConsultados, fallidas, fallidasTotal, archivosFallidos } = await datos.resumen(
+    ahoraArgentina().slice(0, 10)
+  );
   return {
     estado: config.estado,
     limites: config.limites,
@@ -142,14 +148,19 @@ const configuracion = async () => {
       mes_anterior: conGasto(mesAnterior),
       mas_consultados: masConsultados,
       fallidas,
-      fallidas_total: fallidasTotal
+      fallidas_total: fallidasTotal,
+      archivos_fallidos: archivosFallidos
     }
   };
 };
 
 /**
  * GET /api/datito/config: `{ estado, limites, hay_clave, cambiado_por (el nombre o null), cambiado_at, resumen: { mes,
- * mes_anterior (las columnas de datito_uso y `gasto`, en USD sin impuestos), mas_consultados, fallidas, fallidas_total } }`.
+ * mes_anterior (las columnas de datito_uso y `gasto`, en USD sin impuestos), mas_consultados, fallidas, fallidas_total,
+ * archivos_fallidos } }`. Cada fila de `fallidas`, `{ id, creada, pregunta, motivo, dataset_id, titulo, archivo, formato, url,
+ * buscado, respuesta }` (el archivo leído, lo buscado en él y qué respondió Datito, en la que no sirvió: spec
+ * 2026-12-03-datito-mejoras-entrega-1, sección 6); cada una de `archivos_fallidos` (hasta 100, de más a menos veces),
+ * `{ recurso_id, motivo, dataset_id, titulo, nombre, formato, url, veces, ultima }`.
  */
 export const leerConfigDeDatito = async (req, res) => {
   limpiar();

@@ -128,13 +128,16 @@ const VERSION_DATO_QUINCENA = '20261239';
 // propia, solo en esas dos páginas, así no sube VERSION_CSS en las 15. El número siguiente al más alto de este archivo cuando se
 // crearon. Sus versiones son propias. Un número que ya se sirvió con otro contenido no se repite; uno que vuelve con el mismo
 // contenido que tuvo, sí (la hoja). El 20261242 se sirvió con otro contenido en datito.js, datito.css, datito-config.js y
-// usuarios.js: ninguno vuelve a ese número, y el próximo libre es el 20261244
-const VERSION_DATITO = '20261243';
-const VERSION_DATITO_CSS = '20261240';
+// usuarios.js: ninguno vuelve a ese número. Las dos pasan al 20261244, el próximo libre, con la tarjeta reordenada, «Buscar en
+// este» y el pie compacto (spec 2026-12-03-datito-mejoras-entrega-1, secciones 5 y 7)
+const VERSION_DATITO = '20261244';
+const VERSION_DATITO_CSS = '20261244';
 // datito-config.js (la pestaña Configuración → Datito, la quinta: el estado, los límites, el mes, los más consultados y lo que
 // falló, spec 2026-11-30-datito-en-datasets, 7): el número siguiente al más alto de este archivo cuando se creó (el mismo que
-// VERSION_PANTALLAS, que subió con ella; son independientes). Su versión es propia (solo la usa configuracion.html)
-const VERSION_DATITO_CONFIG = '20261241';
+// VERSION_PANTALLAS, que subió con ella; son independientes). Su versión es propia (solo la usa configuracion.html). El 20261242 ya se
+// sirvió con otro contenido: pasa al 20261244, el próximo libre, con el detalle de lo que falló y los archivos que no se pudieron leer
+// (spec 2026-12-03-datito-mejoras-entrega-1, 6)
+const VERSION_DATITO_CONFIG = '20261244';
 const DIRECTORIO = new URL('../public/', import.meta.url);
 const paginas = fs.readdirSync(DIRECTORIO).filter(nombre => nombre.endsWith('.html'));
 const leer = (pagina) => fs.readFileSync(new URL(pagina, DIRECTORIO), 'utf8');
@@ -511,8 +514,8 @@ describe('páginas', () => {
     const vista = () => bloque(/<div id="vista-datito" hidden>[\s\S]*?(?=\s*<!-- Footer -->)/);
     const posicion = (texto) => html().indexOf(texto);
     const IDS_DE_DATITO = ['vista-datito', 'datito-aviso', 'datito-tarjetas', 'titulo-datito-estado', 'datito-estado', 'titulo-datito-mes',
-      'datito-mes', 'titulo-datito-consultados', 'datito-consultados', 'titulo-datito-fallidas', 'datito-fallidas-cuenta', 'datito-fallidas',
-      'datito-anuncio'];
+      'datito-mes', 'titulo-datito-consultados', 'datito-consultados', 'titulo-datito-archivos-fallidos', 'datito-archivos-fallidos-cuenta',
+      'datito-archivos-fallidos', 'titulo-datito-fallidas', 'datito-fallidas-cuenta', 'datito-fallidas', 'datito-anuncio'];
 
     it('la vista, oculta, después de la de Feriados y antes del footer; sin botón en el encabezado', () => {
       assert.ok(html().includes('<div id="vista-datito" hidden>'));
@@ -534,24 +537,27 @@ describe('páginas', () => {
       assert.deepEqual(ids.filter(id => id.startsWith('dc-')), []);
     });
 
-    it('las cuatro tarjetas con su título, en el orden de la spec, dentro de #datito-tarjetas (oculta hasta que llegan los datos)', () => {
+    it('las cinco tarjetas con su título, en el orden de la spec, dentro de #datito-tarjetas (oculta hasta que llegan los datos)', () => {
       assert.match(vista(), /<div id="datito-aviso"><div class="loading"><div class="spinner"><\/div><\/div><\/div>/);
       assert.match(vista(), /<div class="dc-grilla" id="datito-tarjetas" hidden>/);
-      const titulos = [...vista().matchAll(/<section class="ar-tarjeta[^"]*" aria-labelledby="(titulo-datito-[a-z]+)">\s*<div class="ar-cabeza"><h2 id="\1"(?: tabindex="-1")?>([^<]+)<\/h2>/g)]
+      const titulos = [...vista().matchAll(/<section class="ar-tarjeta[^"]*" aria-labelledby="(titulo-datito-[a-z-]+)">\s*<div class="ar-cabeza"><h2 id="\1"(?: tabindex="-1")?>([^<]+)<\/h2>/g)]
         .map(([, id, texto]) => [id, texto]);
       assert.deepEqual(titulos, [['titulo-datito-estado', 'Estado y límites'], ['titulo-datito-mes', 'El mes'],
-        ['titulo-datito-consultados', 'Los más consultados'], ['titulo-datito-fallidas', 'Lo que falló']]);
-      // Al borrar la última pregunta, el foco va al título de su tarjeta
+        ['titulo-datito-consultados', 'Los más consultados'], ['titulo-datito-archivos-fallidos', 'Archivos que no se pudieron leer'],
+        ['titulo-datito-fallidas', 'Lo que falló']]);
+      // Al borrar la última pregunta, el foco va al título de su tarjeta; el de los archivos no recibe el foco: sin tabindex
       assert.match(vista(), /<h2 id="titulo-datito-fallidas" tabindex="-1">Lo que falló<\/h2><span id="datito-fallidas-cuenta"><\/span>/);
-      for (const id of ['datito-estado', 'datito-mes', 'datito-consultados', 'datito-fallidas']) {
+      assert.match(vista(),
+        /<h2 id="titulo-datito-archivos-fallidos">Archivos que no se pudieron leer<\/h2><span id="datito-archivos-fallidos-cuenta"><\/span>/);
+      for (const id of ['datito-estado', 'datito-mes', 'datito-consultados', 'datito-archivos-fallidos', 'datito-fallidas']) {
         assert.match(vista(), new RegExp(`<div id="${id}"></div>`), id);
       }
     });
 
     it('«Lo que falló» dice lo que se tapa y lo que no, sin prometer que van sin datos personales (Ruling 62)', () => {
       assert.ok(vista().includes('<p class="dc-bajada">Las preguntas de los últimos 90 días que Datito no pudo resolver o que alguien '
-        + 'marcó que no le sirvieron, con los correos y los números largos tapados (los nombres y las direcciones, no). Se borran solas '
-        + 'a los 90 días.</p>'));
+        + 'marcó que no le sirvieron, con el archivo que leyó y lo que buscó en él, y con los correos y los números largos tapados (los '
+        + 'nombres y las direcciones, no). Se borran solas a los 90 días.</p>'));
       assert.doesNotMatch(vista(), /sin datos personales/);
     });
 

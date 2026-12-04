@@ -272,8 +272,47 @@
         /* Los más consultados: el número cerca del título, aunque la tarjeta vaya a todo el ancho */
         .dc-consultados { max-width: 720px; }
         .dc-fallidas .dc-fecha { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--texto); }
-        /* El motivo no se aprieta: en un teléfono la tabla se desplaza de costado dentro de su marco, como la de Áreas */
-        .dc-fallidas .dc-motivo { min-width: 200px; }
+        /* La pregunta la escribe cualquiera: una sin espacios (una URL pegada) se corta donde haga falta */
+        .dc-fallidas .t { overflow-wrap: anywhere; }
+        /* El motivo no se aprieta, con su detalle debajo; a 640 px o menos el renglón se apila (más abajo) */
+        .dc-fallidas .dc-motivo { min-width: 260px; }
+        /* Lo que falló con lo que se sabe de cada pregunta (el archivo leído, lo que buscó, qué respondió) y la tarjeta «Archivos que no se
+           pudieron leer» (spec 2026-12-03-datito-mejoras-entrega-1, 6) */
+
+        .dc-motivo-texto { display: block; }
+        .dc-detalle { display: block; margin-top: 4px; color: var(--suave); font-size: 0.84rem; line-height: 1.4; overflow-wrap: anywhere; }
+        .dc-rotulo { font-weight: 600; color: var(--texto); }
+        .dc-buscado { display: inline-block; margin: 2px 2px 0 0; padding: 0 8px; border-radius: 999px; background: var(--bruma); box-shadow: inset 0 0 0 1px var(--linea); color: var(--texto); font-weight: 600; quotes: '«' '»'; }
+        .dc-enlace { color: var(--tinta); font-weight: 600; text-decoration: underline; text-decoration-color: var(--cielo-medio); text-decoration-thickness: 2px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+        .dc-enlace:hover { text-decoration-color: var(--tinta); }
+        .dc-enlace svg { display: inline; margin-left: 4px; vertical-align: -2px; }
+        .dc-archivo-nombre { overflow-wrap: anywhere; }
+        .dc-formato { color: var(--suave); white-space: nowrap; }
+        .dc-no-leidos .dc-archivo { min-width: 240px; }
+        .dc-no-leidos .dc-dataset { min-width: 180px; }
+        .dc-no-leidos .dc-motivo-no-leido { min-width: 170px; }
+        .dc-no-leidos .dc-fecha { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--texto); }
+        /* A 640 px o menos, el renglón de las dos tablas se apila: sin desplazamiento de costado. El renglón lleva 6 px a los costados
+           porque el marco de la tabla recorta lo que sale (overflow-x): sin ellos, el anillo del foco de «Borrar» y de los enlaces se corta */
+        @media (max-width: 640px) {
+            .dc-fallidas thead, .dc-no-leidos thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+            .dc-fallidas, .dc-fallidas tbody, .dc-no-leidos, .dc-no-leidos tbody { display: block; }
+            .ar-tabla.dc-fallidas tr:hover td, .ar-tabla.dc-no-leidos tr:hover td { background: none; }
+            .dc-fallidas tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "fecha accion" "pregunta pregunta" "motivo motivo"; gap: 4px 12px; padding: 12px 6px; border-bottom: 1px solid var(--linea); }
+            .dc-fallidas tr:last-child { border-bottom: 0; }
+            .ar-tabla.dc-fallidas td { display: block; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+            .dc-fallidas .dc-fecha { grid-area: fecha; align-self: center; color: var(--suave); font-size: 0.84rem; }
+            .dc-fallidas .accion { grid-area: accion; }
+            .dc-fallidas .t { grid-area: pregunta; font-weight: 600; color: var(--tinta); }
+            .dc-fallidas .dc-motivo { grid-area: motivo; }
+            .dc-no-leidos tr { display: flex; flex-wrap: wrap; gap: 3px 14px; padding: 12px 6px; border-bottom: 1px solid var(--linea); }
+            .dc-no-leidos tr:last-child { border-bottom: 0; }
+            .ar-tabla.dc-no-leidos td { display: block; flex-basis: 100%; min-width: 0; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+            .dc-no-leidos .dc-dataset { color: var(--suave); font-size: 0.86rem; }
+            .dc-no-leidos .dc-motivo-no-leido { font-weight: 600; }
+            .ar-tabla.dc-no-leidos td[data-rotulo] { flex-basis: auto; font-size: 0.86rem; color: var(--suave); }
+            .dc-no-leidos td[data-rotulo]::before { content: attr(data-rotulo) ": "; font-weight: 600; color: var(--texto); }
+        }
         /* El foco visible, como en Áreas y Feriados */
         #vista-datito :focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; box-shadow: 0 0 0 5px var(--sol-fuerte); }
         @media (max-width: 960px) {
@@ -510,9 +549,16 @@
                         <p class="dc-bajada">Los datasets que Datito mostró en los últimos 30 días.</p>
                         <div id="datito-consultados"></div>
                     </section>
+                    <!-- Entre «Los más consultados» y «Lo que falló»: es corta (un renglón por archivo) y «Lo que falló» puede tener cientos de
+                         filas, así que abajo quedaría lejos -->
+                    <section class="ar-tarjeta dc-ancha" aria-labelledby="titulo-datito-archivos-fallidos">
+                        <div class="ar-cabeza"><h2 id="titulo-datito-archivos-fallidos">Archivos que no se pudieron leer</h2><span id="datito-archivos-fallidos-cuenta"></span></div>
+                        <p class="dc-bajada">Los archivos del portal que Datito no pudo abrir en los últimos 90 días, para pedirle al área que los vuelva a publicar.</p>
+                        <div id="datito-archivos-fallidos"></div>
+                    </section>
                     <section class="ar-tarjeta dc-ancha" aria-labelledby="titulo-datito-fallidas">
                         <div class="ar-cabeza"><h2 id="titulo-datito-fallidas" tabindex="-1">Lo que falló</h2><span id="datito-fallidas-cuenta"></span></div>
-                        <p class="dc-bajada">Las preguntas de los últimos 90 días que Datito no pudo resolver o que alguien marcó que no le sirvieron, con los correos y los números largos tapados (los nombres y las direcciones, no). Se borran solas a los 90 días.</p>
+                        <p class="dc-bajada">Las preguntas de los últimos 90 días que Datito no pudo resolver o que alguien marcó que no le sirvieron, con el archivo que leyó y lo que buscó en él, y con los correos y los números largos tapados (los nombres y las direcciones, no). Se borran solas a los 90 días.</p>
                         <div id="datito-fallidas"></div>
                     </section>
                 </div>
@@ -907,6 +953,6 @@
     <script src="js/usuarios.js?v=20261241"></script>
     <script src="js/areas.js?v=20261205"></script>
     <script src="js/feriados.js?v=20261216"></script>
-    <script src="js/datito-config.js?v=20261241"></script>
+    <script src="js/datito-config.js?v=20261244"></script>
 </body>
 </html>

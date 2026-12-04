@@ -1,9 +1,11 @@
 /**
- * Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, 2.3, 4 y 6): el recorrido de una pregunta y el voto de
- * «¿Te sirvió?». Las reglas están en datitoReglas.js; las tablas, en datitoDatos.js; el catálogo, en datitoCatalogo.js; los
- * archivos, en datitoArchivos.js; las dos llamadas, en datitoModelo.js. Todo eso llega en `deps`, así los tests lo cambian:
+ * Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, 2.3, 4 y 6, y spec 2026-12-03-datito-mejoras-entrega-1, 2,
+ * 4, 5 y 8): el recorrido de una pregunta y el voto de «¿Te sirvió?». Las reglas están en datitoReglas.js; las tablas, en
+ * datitoDatos.js; el catálogo, en datitoCatalogo.js; los archivos, en datitoArchivos.js; las dos llamadas, en datitoModelo.js.
+ * Todo eso llega en `deps`, así los tests lo cambian:
  * - `datos`: las funciones de datitoDatos.js (la configuración la lee de acá);
- * - `catalogo`: `{ cargar() → { catalogo, indice }, existe(id) → boolean }`;
+ * - `catalogo`: `{ cargar() → { catalogo, indice }, existe(id) → boolean }` al preguntar, y `{ archivo(datasetId, recursoId) }` al
+ *   votar (el archivo del catálogo guardado);
  * - `archivos`: `{ bajar(url) → Buffer, leer(recurso, buffer) → { columnas, filas, cortado } }`;
  * - `modelo`: `{ elegir, redactar }` de crearModelo, o null sin la clave;
  * - `secreto`: JWT_SECRET (los hashes de la persona y de la conexión, y la marca);
@@ -11,19 +13,23 @@
  * Devuelven `{ status, cuerpo }`: el controlador solo los manda.
  *
  * El servidor manda: el dataset, el archivo, las filas, los parecidos y el cupo salen del RPAD, del catálogo y del archivo; del
- * modelo, solo la elección (validada) y la frase. Los datos personales se tapan antes del modelo y antes de guardar. No se
- * guardan la IP, el identificador del navegador (solo sus hashes, en los cupos), la memoria ni las preguntas fuera de tema.
+ * modelo, solo la elección (validada) y la frase. El archivo que se lee lo decide `archivoQueSeLee`: el que pidió la persona
+ * («Buscar en este») nunca se cambia, y el que pidió el modelo se cambia por el más nuevo de su tabla salvo que la pregunta
+ * nombre su año. Los datos personales se tapan antes del modelo y antes de guardar. No se guardan la IP, el identificador del
+ * navegador (solo sus hashes, en los cupos), la memoria ni las preguntas fuera de tema.
  */
 import {
   disponible, taparDatosPersonales, ventanaDeHora, ventanaDeDia, vueltaA, hashDe, firmarRespuesta, verificarRespuesta, textoDe,
-  candidatos as candidatosDe, buscar, esLegible, elegirArchivo, masNuevoPrimero, buscarFilas, validarEleccion, validarRedaccion,
-  TOPES_DEL_PEDIDO, MENSAJE_DE_LA_BARRERA
+  candidatos as candidatosDe, buscar, legiblesEnOrden, archivoQueSeLee, archivosDelDataset, buscarFilas, validarEleccion,
+  validarRedaccion, TOPES_DEL_PEDIDO, MENSAJE_DE_LA_BARRERA
 } from './datitoReglas.js';
-import { CLAVE_DEL_SITIO, TablaMuyGrande } from './datitoDatos.js';
+import { CLAVE_DEL_SITIO, MOTIVOS_DE_ARCHIVO, TablaMuyGrande } from './datitoDatos.js';
 import { ModeloNoDisponible } from './datitoModelo.js';
 import { ArchivoNoLegible } from './datitoArchivos.js';
 
 export const MENSAJE_SIN_DATASET = 'No existe ese dataset.';
+// El archivo de «Buscar en este» no es un legible de ese dataset en el catálogo (pudo salir entre un turno y otro)
+export const MENSAJE_SIN_ARCHIVO = 'No existe ese archivo en este dataset.';
 export const MENSAJE_DEL_VOTO = 'Esa respuesta ya no se puede votar.';
 // Una lectura de un archivo del portal por vez, en toda la instancia de la base: el hosting tiene 1 GB para toda la cuenta
 export const CANDADO_DE_LECTURA = 'rpad_datito_lectura';
@@ -39,9 +45,9 @@ export const ESPERA_TRAS_UN_ARCHIVO_FALLIDO = 15 * 60;
 const TOPES_DE_PARECIDOS = Object.freeze({ no_esta: 2, respaldo: 3 });
 // Lo que va al modelo de la descripción de un dataset: alcanza para entenderlo sin gastar de más
 const TOPE_DE_LA_DESCRIPCION = 1000;
-// Lo que va al modelo de los archivos de cada candidato (Ruling 65): los 8 legibles más nuevos, con los nombres de archivo y de
-// columna cortados en 120 caracteres. Sin eso, la primera llamada crece con lo que tenga el portal (hoy, hasta 16 archivos de 13
-// columnas en un dataset)
+// Lo que va al modelo de los archivos de cada candidato (Ruling 65): los 8 primeros de legiblesEnOrden, con los nombres de
+// archivo y de columna cortados en 120 caracteres. Sin eso, la primera llamada crece con lo que tenga el portal (hoy, hasta 16
+// archivos de 13 columnas en un dataset)
 const ARCHIVOS_POR_CANDIDATO = 8;
 const TOPE_DE_UN_NOMBRE = 120;
 
@@ -77,23 +83,33 @@ const anotarUso = async (datos, fecha, uso) => {
   }
 };
 
-// Un candidato para elegir (spec 2.3, paso 5; Ruling 34): solo lo que dice la spec, con los archivos legibles (los más nuevos
-// primero, en el orden en que elige elegirArchivo: masNuevoPrimero). Sin el área que lo publica, como el buscador: el modelo la
-// tomaba por el tema del dataset (docs/temas/datito.md, «El recorrido de una pregunta», paso 5). Redactar sí la recibe
-// (paraRedactar)
-const paraElegir = (dataset) => ({
-  id: dataset.id,
-  titulo: dataset.titulo,
-  descripcion: cortar(dataset.descripcion, TOPE_DE_LA_DESCRIPCION),
-  etiquetas: dataset.etiquetas,
-  archivos: dataset.recursos.filter(esLegible).sort(masNuevoPrimero).slice(0, ARCHIVOS_POR_CANDIDATO).map((recurso) => ({
-    id: recurso.id,
-    nombre: cortar(recurso.nombre, TOPE_DE_UN_NOMBRE),
-    formato: recurso.formato,
-    cargado: recurso.cargado,
-    ...(recurso.columnas.length > 0 ? { columnas: recurso.columnas.map((columna) => cortar(columna, TOPE_DE_UN_NOMBRE)) } : {})
-  }))
-});
+// Un candidato para elegir (spec 2.3, paso 5; Ruling 34): `{ candidato, mostrados }`. `candidato` es lo que va al modelo, solo
+// lo que dice la spec, con los archivos de legiblesEnOrden (el primero es el que se lee si el modelo no pide otro) y un id
+// corto por archivo, su lugar desde "1", en vez del id del portal; `mostrados`, los ids del portal de esos archivos, en ese
+// orden, para que validarEleccion traduzca el que pida. Con `soloRecursoId` («Buscar en este»), solo ese archivo. Sin el área
+// que lo publica, como el buscador: el modelo la tomaba por el tema del dataset (docs/temas/datito.md, «El recorrido de una
+// pregunta», paso 5). Redactar sí la recibe (paraRedactar)
+const paraElegir = (dataset, { hoy, soloRecursoId = null }) => {
+  const legibles = legiblesEnOrden(dataset.recursos, hoy);
+  const archivos = soloRecursoId === null ? legibles.slice(0, ARCHIVOS_POR_CANDIDATO)
+    : legibles.filter((recurso) => recurso.id === soloRecursoId).slice(0, 1);
+  return {
+    candidato: {
+      id: dataset.id,
+      titulo: dataset.titulo,
+      descripcion: cortar(dataset.descripcion, TOPE_DE_LA_DESCRIPCION),
+      etiquetas: dataset.etiquetas,
+      archivos: archivos.map((recurso, lugar) => ({
+        id: String(lugar + 1),
+        nombre: cortar(recurso.nombre, TOPE_DE_UN_NOMBRE),
+        formato: recurso.formato,
+        cargado: recurso.cargado,
+        ...(recurso.columnas.length > 0 ? { columnas: recurso.columnas.map((columna) => cortar(columna, TOPE_DE_UN_NOMBRE)) } : {})
+      }))
+    },
+    mostrados: archivos.map((recurso) => recurso.id)
+  };
+};
 
 // El dataset para redactar (spec 2.3, paso 7): título, descripción (Ruling 37), área, fechas y estado en texto
 const paraRedactar = (dataset) => ({
@@ -118,7 +134,10 @@ const datasetDeLaRespuesta = (dataset) => ({
   url_portal: dataset.url_portal,
   url_ficha: urlDeLaFicha(dataset.id)
 });
-const archivoDeLaRespuesta = (recurso) => ({ nombre: recurso.nombre, formato: recurso.formato, cargado: recurso.cargado, url: recurso.url });
+// El archivo lleva su id del portal: el panel lo guarda en la memoria del turno y lo manda en «Buscar en este»
+const archivoDeLaRespuesta = (recurso) => ({
+  id: recurso.id, nombre: recurso.nombre, formato: recurso.formato, cargado: recurso.cargado, url: recurso.url
+});
 const parecidoDe = (dataset) => ({
   id: dataset.id, titulo: dataset.titulo, area: dataset.area, url_portal: dataset.url_portal, url_ficha: urlDeLaFicha(dataset.id)
 });
@@ -143,8 +162,8 @@ const llamar = async (llamada, uso) => {
 // La memoria del proceso (Ruling 60): una sola copia leída de cada archivo. Las tablas que se recuerdan (las últimas
 // TABLAS_EN_MEMORIA usadas, cada una con el sello de su fila en la caché de la base: si la fila cambió, venció o se borró, la
 // copia no sirve) y se sueltan tras TABLA_OCIOSA_MS sin uso; las lecturas en curso, una promesa por recurso, que esperan todas
-// las preguntas sobre ese archivo sin pedir el candado; y los archivos que no se pudieron leer (Ruling 64), con el `ahora` de la
-// falla. Nada de esto sale de este proceso: con Passenger, cada proceso tiene la suya
+// las preguntas sobre ese archivo sin pedir el candado; y los archivos que no se pudieron leer (Ruling 64), con el `ahora` y el
+// motivo de la falla. Nada de esto sale de este proceso: con Passenger, cada proceso tiene la suya
 const tablas = new Map();
 const lecturasEnCurso = new Map();
 const fallidos = new Map();
@@ -169,22 +188,25 @@ const recordarTabla = (recursoId, tabla, sello) => {
 const segundosDe = (ahora) => Date.parse(`${ahora.replace(' ', 'T')}Z`) / 1000;
 const pasaronDesde = (antes, ahora) => segundosDe(ahora) - segundosDe(antes);
 
-// Un archivo que no se pudo leer hace menos de 15 minutos: no se vuelve a bajar (Ruling 64). Un `ahora` anterior a la falla
-// (un reloj que volvió atrás) no cuenta
+// El motivo de un archivo que no se pudo leer hace menos de 15 minutos, que no se vuelve a bajar (Ruling 64), o null. Un `ahora`
+// anterior a la falla (un reloj que volvió atrás) no cuenta
 const fallaReciente = (recursoId, ahora) => {
   const falla = fallidos.get(recursoId);
-  if (falla === undefined) return false;
-  const pasaron = pasaronDesde(falla, ahora);
-  if (pasaron >= 0 && pasaron < ESPERA_TRAS_UN_ARCHIVO_FALLIDO) return true;
+  if (falla === undefined) return null;
+  const pasaron = pasaronDesde(falla.ahora, ahora);
+  if (pasaron >= 0 && pasaron < ESPERA_TRAS_UN_ARCHIVO_FALLIDO) return falla.motivo;
   fallidos.delete(recursoId);
-  return false;
+  return null;
 };
 
-// Los motivos del archivo mismo, que se recuerdan; 'host' es de la URL y la lectura ocupada, de ese momento
+// Por qué no se pudo leer un archivo: los motivos de la lectura (los de ArchivoNoLegible, que datito_archivos_fallidos guarda
+// tal cual), 'ocupada' (la lectura de otro archivo ocupa el lugar) y 'error' (lo inesperado). Se recuerdan los del archivo
+// mismo; 'host' es de la URL, y la lectura ocupada y lo inesperado, de ese momento
+const MOTIVOS_DE_LA_LECTURA = new Set(MOTIVOS_DE_ARCHIVO);
 const MOTIVOS_QUE_SE_RECUERDAN = new Set(['tamano', 'tiempo', 'formato', 'roto']);
-const recordarFalla = (recursoId, ahora) => {
-  for (const [id, falla] of fallidos) if (!(pasaronDesde(falla, ahora) < ESPERA_TRAS_UN_ARCHIVO_FALLIDO)) fallidos.delete(id);
-  fallidos.set(recursoId, ahora);
+const recordarFalla = (recursoId, ahora, motivo) => {
+  for (const [id, falla] of fallidos) if (!(pasaronDesde(falla.ahora, ahora) < ESPERA_TRAS_UN_ARCHIVO_FALLIDO)) fallidos.delete(id);
+  fallidos.set(recursoId, { ahora, motivo });
 };
 
 /** Para los tests: olvida las tablas y los archivos fallidos de este proceso (no corta las lecturas en curso). */
@@ -193,8 +215,8 @@ export const olvidarLecturas = () => {
   fallidos.clear();
 };
 
-// Si en este proceso ya hay un pedido esperando el candado de la lectura (Ruling 43): uno solo espera, los demás responden
-// «archivo no legible» enseguida, sin tomar una conexión del pool por 5 s (el pool es de 10 para todo el RPAD). Las preguntas
+// Si en este proceso ya hay un pedido esperando el candado de la lectura (Ruling 43): uno solo espera, los demás responden que
+// la lectura está ocupada enseguida, sin tomar una conexión del pool por 5 s (el pool es de 10 para todo el RPAD). Las preguntas
 // sobre el mismo archivo no cuentan: esperan su lectura en curso (Ruling 60)
 let hayQuienEspereLaLectura = false;
 
@@ -211,21 +233,24 @@ const bajarYLeer = async (recurso, ahora, { datos, archivos }) => {
   }
 };
 
-// La tabla guardada de un recurso, si la caché de la base la tiene: la copia de la memoria, si es de esa misma fila; si no, la
-// de la base. `{ tabla, sello }` o null
+// La tabla guardada de un recurso, si la caché de la base la tiene del mismo archivo que el catálogo (la misma URL y, si se
+// sabe, leída después de su carga en el portal: spec 2026-12-03-datito-mejoras-entrega-1, sección 8): la copia de la memoria,
+// si es de esa misma fila; si no, la de la base. `{ tabla, sello }` o null
 const deLaCache = async (recurso, ahora, datos) => {
-  const sello = await datos.selloDelArchivo(recurso.id, ahora);
+  const delCatalogo = { url: recurso.url, modificado: recurso.modificado ?? null };
+  const sello = await datos.selloDelArchivo(recurso.id, ahora, delCatalogo);
   if (sello === null) return null;
   const recordada = tablas.get(recurso.id);
   if (recordada?.sello === sello) return { tabla: recordada.tabla, sello };
-  const tabla = await datos.leerArchivoGuardado(recurso.id, ahora);
+  const tabla = await datos.leerArchivoGuardado(recurso.id, ahora, delCatalogo);
   return tabla === null ? null : { tabla, sello };
 };
 
 // La lectura de un archivo (una por recurso a la vez): la de la memoria o la caché o, si no está, la bajada y leída (de a una
-// lectura por vez en toda la base, esperando el candado hasta 5 s). null si no se pudo: pasa un tope, vence el tiempo, está
-// roto, la lectura sigue ocupada (o ya hay otro pedido de este proceso esperándola) o falló algo más. Nunca rechaza. No se
-// prueba con un archivo más viejo. Una tabla que quedó en la caché de la base queda también en la memoria
+// lectura por vez en toda la base, esperando el candado hasta 5 s). `{ tabla }`, o `{ falla }` si no se pudo: el motivo de la
+// lectura (pasa un tope, vence el tiempo, está roto, no es del portal), 'ocupada' (la lectura sigue ocupada, o ya hay otro
+// pedido de este proceso esperándola) o 'error' (falló algo más). Nunca rechaza. No se prueba con un archivo más viejo. Una
+// tabla que quedó en la caché de la base queda también en la memoria
 const leerTabla = async (recurso, ahora, deps) => {
   const { datos } = deps;
   let esperoYo = false;
@@ -240,7 +265,7 @@ const leerTabla = async (recurso, ahora, deps) => {
     if (leida === null) {
       if (hayQuienEspereLaLectura) {
         console.warn('Datito: otra pregunta ya espera la lectura de archivos.');
-        return null;
+        return { falla: 'ocupada' };
       }
       hayQuienEspereLaLectura = true;
       esperoYo = true;
@@ -252,32 +277,35 @@ const leerTabla = async (recurso, ahora, deps) => {
       });
       if (lectura.ocupado) {
         console.warn('Datito: la lectura de archivos siguió ocupada.');
-        return null;
+        return { falla: 'ocupada' };
       }
       leida = lectura.resultado;
     }
     if (leida.sello === null) soltarTabla(recurso.id);
     else recordarTabla(recurso.id, leida.tabla, leida.sello);
-    return leida.tabla;
+    return { tabla: leida.tabla };
   } catch (error) {
     if (error instanceof ArchivoNoLegible) {
-      console.warn(`Datito: no se pudo leer un archivo del portal (${error.motivo}).`);
-      if (MOTIVOS_QUE_SE_RECUERDAN.has(error.motivo)) recordarFalla(recurso.id, ahora);
-    } else {
-      console.error('Datito: error al leer un archivo del portal.', error?.code ?? '', error?.message ?? '');
+      // Un motivo que no es de la lista se toma como un archivo roto, como hace ArchivoNoLegible con su mensaje
+      const motivo = MOTIVOS_DE_LA_LECTURA.has(error.motivo) ? error.motivo : 'roto';
+      console.warn(`Datito: no se pudo leer un archivo del portal (${motivo}).`);
+      if (MOTIVOS_QUE_SE_RECUERDAN.has(motivo)) recordarFalla(recurso.id, ahora, motivo);
+      return { falla: motivo };
     }
-    return null;
+    console.error('Datito: error al leer un archivo del portal.', error?.code ?? '', error?.message ?? '');
+    return { falla: 'error' };
   } finally {
     dejarDeEsperar();
   }
 };
 
-// La tabla de un archivo para una pregunta: si falló hace poco, null sin bajarlo (Ruling 64); si ya hay una lectura en curso de
-// ese recurso en este proceso, la misma (Ruling 60)
+// La tabla de un archivo para una pregunta, `{ tabla }` o `{ falla }`: si falló hace poco, su motivo sin bajarlo (Ruling 64);
+// si ya hay una lectura en curso de ese recurso en este proceso, la misma (Ruling 60)
 const tablaDe = (recurso, ahora, deps) => {
-  if (fallaReciente(recurso.id, ahora)) {
+  const falla = fallaReciente(recurso.id, ahora);
+  if (falla !== null) {
     console.warn('Datito: ese archivo no se pudo leer hace poco.');
-    return Promise.resolve(null);
+    return Promise.resolve({ falla });
   }
   let lectura = lecturasEnCurso.get(recurso.id);
   if (lectura === undefined) {
@@ -287,11 +315,11 @@ const tablaDe = (recurso, ahora, deps) => {
   return lectura;
 };
 
-// Lo que una pregunta usa de un archivo: sus columnas y las filas que contienen los textos de `buscar`, o null si no se pudo
-// leer. Nunca la tabla entera: así no queda tomada mientras se redacta (Ruling 60)
+// Lo que una pregunta usa de un archivo: sus columnas y las filas que tienen los textos de `buscar`, o `{ falla }` si no se
+// pudo leer. Nunca la tabla entera: así no queda tomada mientras se redacta (Ruling 60)
 const buscarEnElArchivo = async (recurso, textos, ahora, deps) => {
-  const tabla = await tablaDe(recurso, ahora, deps);
-  if (tabla === null) return null;
+  const { tabla, falla } = await tablaDe(recurso, ahora, deps);
+  if (falla !== undefined) return { falla };
   return { columnas: tabla.columnas, encontradas: buscarFilas(tabla, textos) };
 };
 
@@ -301,6 +329,23 @@ const guardarFallida = async (datos, fallida, ahora) => {
     await datos.guardarFallida(fallida, ahora);
   } catch (error) {
     console.error('Datito: no se pudo guardar lo que falló.', error?.code ?? '', error?.message ?? '');
+  }
+};
+
+// Lo que se guarda de un archivo del catálogo (spec 2026-12-03-datito-mejoras-entrega-1, sección 6): el nombre, el formato y la
+// URL de ese momento, así el enlace sigue aunque el catálogo cambie. Null sin archivo
+const archivoParaGuardar = (recurso) => (recurso === null ? null
+  : { nombre: recurso.nombre ?? '', formato: recurso.formato ?? '', url: recurso.url ?? '' });
+
+// Un archivo que no se pudo leer, en datito_archivos_fallidos (spec 2026-12-03, sección 6), también cuando el motivo sale de la
+// memoria de 15 minutos. Solo los motivos de la lectura: la lectura ocupada y lo inesperado no son del archivo. Como lo que
+// falló, sin romper la respuesta
+const anotarArchivoFallido = async (datos, { recurso, datasetId, motivo }, ahora) => {
+  if (!MOTIVOS_DE_LA_LECTURA.has(motivo)) return;
+  try {
+    await datos.sumarArchivoFallido({ recursoId: recurso.id, motivo, datasetId, ...archivoParaGuardar(recurso) }, ahora);
+  } catch (error) {
+    console.error('Datito: no se pudo anotar el archivo que no se pudo leer.', error?.code ?? '', error?.message ?? '');
   }
 };
 
@@ -323,15 +368,27 @@ const cupoLleno = (tipo, limites, ahora) => {
   return { status: 429, cuerpo: { success: false, codigo: `cupo_${tipo}`, vuelve_a: vuelveA, error } };
 };
 
-// Los pasos 3 a 9 de la spec 2.3, con la pregunta ya aceptada y contada
-const recorrer = async ({ pedido, ahora, cupo, uso }, deps) => {
+// El archivo de «Buscar en este» (spec 2026-12-03-datito-mejoras-entrega-1, sección 5), si es un legible de ese dataset en el
+// catálogo, o null: la misma regla con la que después se lo lee
+const archivoDeLaPersona = (catalogo, { datasetId, recursoId }, hoy) => {
+  const dataset = catalogo.find((d) => d.id === datasetId);
+  return dataset === undefined ? null : archivoQueSeLee({ recursos: dataset.recursos, recursoId, deLaPersona: true, hoy }).recurso;
+};
+
+// Los pasos 3 a 9 de la spec 2.3, con la pregunta ya aceptada y contada. `cargado` es el catálogo que responderPregunta ya
+// cargó para mirar el archivo de «Buscar en este» (null: se carga acá)
+const recorrer = async ({ pedido, ahora, cupo, uso, cargado = null }, deps) => {
   const { datos, modelo, secreto } = deps;
   const hoy = ventanaDeDia(ahora);
   const pregunta = taparDatosPersonales(pedido.pregunta);
-  const memoria = pedido.memoria.map((turno) => ({
-    pregunta: taparDatosPersonales(turno.pregunta), respuesta: taparDatosPersonales(turno.respuesta), dataset_id: turno.dataset_id
+  // La memoria del pedido, con el archivo que leyó cada respuesta (null en una pestaña con la página de antes): la mira el
+  // servidor para seguir en ese archivo. Al buscador y al modelo va sin él: el archivo no lo elige el modelo
+  const memoriaDelPedido = pedido.memoria.map((turno) => ({
+    pregunta: taparDatosPersonales(turno.pregunta), respuesta: taparDatosPersonales(turno.respuesta), dataset_id: turno.dataset_id,
+    recurso_id: turno.recurso_id ?? null
   }));
-  const { catalogo, indice } = await deps.catalogo.cargar();
+  const memoria = memoriaDelPedido.map(({ recurso_id: _archivo, ...turno }) => turno);
+  const { catalogo, indice } = cargado ?? await deps.catalogo.cargar();
   const porId = new Map(catalogo.map((dataset) => [dataset.id, dataset]));
   const ids = candidatosDe({ indice, catalogo, pregunta, memoria, datasetId: pedido.datasetId });
   // La memoria que va al modelo (Ruling 57): cada turno con el título de su dataset, del catálogo, si existe. Una respuesta de
@@ -341,11 +398,28 @@ const recorrer = async ({ pedido, ahora, cupo, uso }, deps) => {
     return delTurno === undefined ? turno : { ...turno, dataset_titulo: delTurno.titulo };
   });
 
-  // Toda respuesta 200 tiene la misma forma (Ruling 4). La marca de «¿Te sirvió?» lleva el dataset mostrado (o el del alcance,
-  // en un no_esta); fuera de tema no tiene: un «No» guardaría lo que no se guarda. Un dataset mostrado se cuenta
+  // «Buscar en este» (spec 2026-12-03, sección 5): el archivo que eligió la persona. responderPregunta ya miró, con este mismo
+  // catálogo, que es un legible de ese dataset
+  const recursoDeLaPersona = pedido.recursoId ?? null;
+  const deLaPersona = recursoDeLaPersona !== null;
+  // El archivo de un dataset para esta pregunta (spec 2026-12-03, sección 2), o null si el dataset no tiene un legible: el de
+  // la persona, nunca otro; si no, el que pidió el modelo (el servidor lo cambia por el más nuevo de su tabla, salvo que la
+  // pregunta nombre su año) o, sin pedido, el de la respuesta anterior en una repregunta o el primero de legiblesEnOrden (el
+  // servidor lo cambia por el de su tabla que cubre el año que nombra la pregunta, si ese no lo cubre)
+  const archivoPara = (dataset, eleccion) => archivoQueSeLee({
+    recursos: dataset.recursos, recursoId: deLaPersona ? recursoDeLaPersona : eleccion.recursoId, deLaPersona,
+    datasetId: dataset.id, pregunta, memoria: memoriaDelPedido, usaMemoria: eleccion.usaMemoria, hoy
+  }).recurso;
+
+  // Toda respuesta 200 tiene la misma forma (Ruling 4). `clave` es qué respondió Datito, una de RESPUESTAS_DE_DATITO: va
+  // firmada en la marca de «¿Te sirvió?», con el dataset mostrado (o el del alcance, en un no_esta) y el archivo leído (el de la
+  // respuesta: el que se leyó, el que no se pudo abrir o en el que buscó la persona; en `dataset` no se leyó ninguno, y el que se
+  // ofrece para bajar no va). Un «No» guarda los dos (spec 2026-12-03, sección 6). Sin clave (null) no hay marca: fuera de tema
+  // (un «No» guardaría lo que no se guarda) y la lectura ocupada (es de ese momento, no del dato). `archivos` son los del
+  // dataset para elegir otro (archivosDelDataset), en las respuestas que los llevan. Un dataset mostrado se cuenta
   const responder = async ({
-    tipo, texto, redactadoPorIa = false, dataset = null, archivo = null, filas = null, parecidos = [], textos = SIN_TEXTOS,
-    sigueCon = null, conMarca = true, datasetDeLaMarca = dataset?.id ?? null
+    tipo, clave, texto, redactadoPorIa = false, dataset = null, archivo = null, archivos = [], filas = null, parecidos = [],
+    textos = SIN_TEXTOS, sigueCon = null, datasetDeLaMarca = dataset?.id ?? null, archivoDeLaMarca = archivo?.id ?? null
   }) => {
     if (dataset !== null) {
       try {
@@ -365,40 +439,64 @@ const recorrer = async ({ pedido, ahora, cupo, uso }, deps) => {
           sigue_con: sigueCon,
           dataset: dataset === null ? null : datasetDeLaRespuesta(dataset),
           archivo: archivo === null ? null : archivoDeLaRespuesta(archivo),
+          archivos_del_dataset: archivos,
           filas,
           parecidos: parecidos.map(parecidoDe),
           textos: { ...textos },
           cupo,
-          respuesta_id: conMarca ? firmarRespuesta({ ahora, datasetId: datasetDeLaMarca, pregunta: pedido.pregunta }, secreto) : null
+          respuesta_id: clave === null ? null : firmarRespuesta({
+            ahora, datasetId: datasetDeLaMarca, pregunta: pedido.pregunta, respuesta: clave, recursoId: archivoDeLaMarca
+          }, secreto)
         }
       }
     };
   };
 
-  // El respaldo (spec 2.4): hasta 3 candidatos, con el dataset elegido primero si lo hay. Sin ninguno, no hay nada que mostrar
+  // El respaldo (spec 2.4 y spec 2026-12-03, sección 4): hasta 3 datasets, con el elegido primero si lo hay y después los del
+  // buscador para la pregunta (con alcance, solo ese). Los de la memoria no van: fueron candidatos, pero la pregunta no los
+  // trae. Sin ninguno, no hay nada que mostrar
   const respaldo = (primero = null) => {
-    const lista = [...new Set([...(primero === null ? [] : [primero]), ...ids])]
+    const deLaPregunta = pedido.datasetId !== null ? [pedido.datasetId]
+      : buscar(indice, pregunta, TOPES_DE_PARECIDOS.respaldo).map((r) => r.id);
+    const lista = [...new Set([...(primero === null ? [] : [primero]), ...deLaPregunta])]
       .map((id) => porId.get(id)).filter(Boolean).slice(0, TOPES_DE_PARECIDOS.respaldo);
     if (lista.length === 0) return noDisponible();
-    return responder({ tipo: 'respaldo', texto: textoDe('respaldo'), parecidos: lista });
+    return responder({ tipo: 'respaldo', clave: 'respaldo', texto: textoDe('respaldo'), parecidos: lista });
   };
   // Lo que se responde cuando una llamada no dio una salida: una salida rota o cortada, el respaldo; lo demás, no disponible
   const sinSalida = (motivo, primero) => (motivo === 'formato' ? respaldo(primero) : noDisponible());
 
-  // Llamada 1: elegir
+  // Llamada 1: elegir. Con «Buscar en este», el único candidato va con ese solo archivo. El modelo pide un archivo por su id
+  // corto, que validarEleccion traduce con los mostrados a cada candidato
+  const paraElModelo = ids.map((id) => paraElegir(porId.get(id), { hoy, soloRecursoId: recursoDeLaPersona }));
   const elegida = await llamar(() => modelo.elegir({
-    pregunta, memoria: memoriaDelModelo, candidatos: ids.map((id) => paraElegir(porId.get(id)))
+    pregunta, memoria: memoriaDelModelo, candidatos: paraElModelo.map(({ candidato }) => candidato)
   }), uso);
   if (elegida.motivo !== undefined) return sinSalida(elegida.motivo, null);
-  const validada = validarEleccion(elegida.salida, { candidatos: ids, catalogo });
+  const validada = validarEleccion(elegida.salida, {
+    candidatos: ids, archivos: new Map(ids.map((id, lugar) => [id, paraElModelo[lugar].mostrados]))
+  });
   if (!validada.ok) {
     sumar(uso, 'errores');
     return respaldo();
   }
   const { eleccion } = validada;
 
-  if (eleccion.tipo === 'fuera_de_tema') return responder({ tipo: 'fuera_de_tema', texto: textoDe('fuera_de_tema'), conMarca: false });
-  if (eleccion.tipo === 'sin_contexto') return responder({ tipo: 'sin_contexto', texto: textoDe('sin_contexto') });
+  if (eleccion.tipo === 'fuera_de_tema') return responder({ tipo: 'fuera_de_tema', clave: null, texto: textoDe('fuera_de_tema') });
+  if (eleccion.tipo === 'sin_contexto') {
+    return responder({ tipo: 'sin_contexto', clave: 'sin_contexto', texto: textoDe('sin_contexto') });
+  }
+  if (eleccion.tipo === 'no_esta' && deLaPersona) {
+    // Se buscó en un archivo (spec 2026-12-03, sección 5): va con el dataset, ese archivo y los demás para elegir otro. Sin
+    // parecidos, «¿Querés que se publique?» ni «Preguntar de cualquier cosa»: no se buscó en todo el dataset ni en el portal
+    const dataset = porId.get(pedido.datasetId);
+    const recurso = archivoPara(dataset, eleccion);
+    await guardarFallida(datos, { pregunta, motivo: 'no_esta', datasetId: dataset.id, archivo: archivoParaGuardar(recurso) }, ahora);
+    return responder({
+      tipo: 'no_esta', clave: 'no_esta', texto: textoDe('no_esta_archivo'), dataset, archivo: recurso,
+      archivos: archivosDelDataset(dataset.recursos, { esteId: recurso.id, hoy })
+    });
+  }
   if (eleccion.tipo === 'no_esta') {
     // Con alcance se buscó en un dataset: los parecidos son de todo el portal, sin ese, se guarda con él y se ofrece soltarlo;
     // sin alcance, se ofrece pedir que se publique (spec 2.4)
@@ -409,20 +507,28 @@ const recorrer = async ({ pedido, ahora, cupo, uso }, deps) => {
     let tituloDeLosParecidos = null;
     if (parecidos.length > 0) tituloDeLosParecidos = textoDe(conAlcance ? 'parecidos_en_el_portal' : 'parecidos');
     return responder({
-      tipo: 'no_esta', texto: textoDe(conAlcance ? 'no_esta_alcance' : 'no_esta'), parecidos, datasetDeLaMarca: pedido.datasetId,
+      tipo: 'no_esta', clave: 'no_esta', texto: textoDe(conAlcance ? 'no_esta_alcance' : 'no_esta'), parecidos,
+      datasetDeLaMarca: pedido.datasetId,
       textos: {
         publicar: conAlcance ? null : textoDe('publicar'), parecidos: tituloDeLosParecidos, soltar: conAlcance ? textoDe('soltar') : null
       }
     });
   }
 
-  // dataset, filas y cuenta: con un dataset de los candidatos
+  // dataset, filas y cuenta: con un dataset de los candidatos. Si la persona pidió buscar en un archivo, un `dataset` se trata
+  // como `filas`: se lee ese archivo (spec 2026-12-03, sección 5)
   const dataset = porId.get(eleccion.datasetId);
-  const recurso = elegirArchivo(dataset.recursos, eleccion.recursoId);
+  const recurso = archivoPara(dataset, eleccion);
+  const tipo = deLaPersona && eleccion.tipo === 'dataset' ? 'filas' : eleccion.tipo;
   const sigueCon = eleccion.usaMemoria && memoria.some((turno) => turno.dataset_id === dataset.id) ? dataset.titulo : null;
   const delDataset = { dataset, sigueCon };
+  // Con el archivo de la respuesta van los del dataset, para elegir otro (spec 2026-12-03, sección 5): `marcado` es el de esta
+  // respuesta (el leído, o el que no se pudo abrir), o null si no va ninguno marcado
+  const conSusArchivos = (marcado) => ({
+    ...delDataset, archivo: recurso, archivos: archivosDelDataset(dataset.recursos, { esteId: marcado?.id ?? null, hoy })
+  });
   // Una cuenta se guarda siempre, aunque el archivo no se pueda leer: mide cuántas cuentas se piden
-  if (eleccion.tipo === 'cuenta') await guardarFallida(datos, { pregunta, motivo: 'cuenta', datasetId: dataset.id }, ahora);
+  if (tipo === 'cuenta') await guardarFallida(datos, { pregunta, motivo: 'cuenta', datasetId: dataset.id }, ahora);
 
   // Llamada 2 (redactar), con el archivo leído o null
   const redactar = async ({ archivo, columnas, filas }) => {
@@ -439,44 +545,65 @@ const recorrer = async ({ pedido, ahora, cupo, uso }, deps) => {
     return { redaccion };
   };
 
-  if (eleccion.tipo === 'dataset') {
-    // Sin leer el archivo: la frase sale de lo que dice el dataset, y el archivo más nuevo se ofrece para bajar
+  if (tipo === 'dataset') {
+    // Sin leer el archivo: la frase sale de lo que dice el dataset, y su archivo se ofrece para bajar. Sin los otros archivos
     const { respuesta, redaccion } = await redactar({ archivo: null, columnas: [], filas: [] });
     if (respuesta !== undefined) return respuesta;
-    return responder({ tipo: 'dataset', texto: redaccion.texto, redactadoPorIa: true, archivo: recurso, ...delDataset });
+    return responder({
+      tipo: 'dataset', clave: 'dataset', texto: redaccion.texto, redactadoPorIa: true, archivo: recurso, archivoDeLaMarca: null,
+      ...delDataset
+    });
   }
 
   // filas y cuenta leen el archivo (spec 2.3, paso 6). Si no se puede, pasan a dataset con su texto fijo, sin la llamada 2, y se
   // cuenta como archivo no leído (no es una falla: no va a lo que falló)
   if (recurso === null) {
     sumar(uso, 'archivos_no_leidos');
-    return responder({ tipo: 'dataset', texto: textoDe('sin_archivo'), ...delDataset });
+    return responder({ tipo: 'dataset', clave: 'sin_archivo', texto: textoDe('sin_archivo'), ...delDataset });
   }
   const delArchivo = await buscarEnElArchivo(recurso, eleccion.buscar, ahora, deps);
-  if (delArchivo === null) {
+  if (delArchivo.falla === 'ocupada') {
+    // La lectura de otro archivo ocupa el lugar (spec 2026-12-03, sección 8): es de ese momento, no del archivo. No cuenta como
+    // archivo no leído y va sin marca, con el archivo para bajar y los del dataset sin ninguno marcado
+    return responder({ tipo: 'dataset', clave: null, texto: textoDe('archivo_ocupado'), ...conSusArchivos(null) });
+  }
+  if (delArchivo.falla !== undefined) {
     sumar(uso, 'archivos_no_leidos');
+    await anotarArchivoFallido(datos, { recurso, datasetId: dataset.id, motivo: delArchivo.falla }, ahora);
     // Un recurso sin nombre en el portal se nombra por su formato («CSV»): Ruling 44
     const nombre = recurso.nombre !== '' ? recurso.nombre : recurso.formato;
-    return responder({ tipo: 'dataset', texto: textoDe('archivo_no_legible', { nombre }), archivo: recurso, ...delDataset });
+    return responder({
+      tipo: 'dataset', clave: 'no_legible', texto: textoDe('archivo_no_legible', { nombre }), ...conSusArchivos(recurso)
+    });
   }
-  if (eleccion.tipo === 'cuenta') return responder({ tipo: 'cuenta', texto: textoDe('cuenta'), archivo: recurso, ...delDataset });
+  // La cuenta muestra el archivo que leyó, sin los otros
+  if (tipo === 'cuenta') {
+    return responder({ tipo: 'cuenta', clave: 'cuenta', texto: textoDe('cuenta'), archivo: recurso, ...delDataset });
+  }
 
   const { columnas, encontradas } = delArchivo;
-  if (encontradas.length === 0) await guardarFallida(datos, { pregunta, motivo: 'sin_filas', datasetId: dataset.id }, ahora);
+  if (encontradas.length === 0) {
+    // Con el archivo leído y lo que se buscó en él, con el mismo tapado que la pregunta (spec 2026-12-03, sección 6)
+    await guardarFallida(datos, {
+      pregunta, motivo: 'sin_filas', datasetId: dataset.id, archivo: archivoParaGuardar(recurso),
+      buscado: eleccion.buscar.map(taparDatosPersonales)
+    }, ahora);
+  }
   const { respuesta, redaccion } = await redactar({
     archivo: { nombre: recurso.nombre, cargado: recurso.cargado }, columnas, filas: encontradas
   });
   if (respuesta !== undefined) return respuesta;
-  // Las filas que el modelo dijo que usó, copiadas del archivo por el servidor
+  // Las filas que el modelo dijo que usó, copiadas del archivo por el servidor. La clave de la marca sale de las que muestra la
+  // tarjeta: con filas encontradas y ninguna usada, un «No» es sobre una respuesta sin filas
   const usadas = redaccion.filas.map((indice) => encontradas[indice].fila);
   return responder({
-    tipo: 'filas', texto: redaccion.texto, redactadoPorIa: true, archivo: recurso,
-    filas: usadas.length > 0 ? { columnas, filas: usadas } : null, ...delDataset
+    tipo: 'filas', clave: usadas.length > 0 ? 'filas' : 'sin_filas', texto: redaccion.texto, redactadoPorIa: true,
+    filas: usadas.length > 0 ? { columnas, filas: usadas } : null, ...conSusArchivos(recurso)
   });
 };
 
 // Los pasos 2 a 9, con la pregunta ya disponible y dentro del tope de preguntas en curso
-const contarYRecorrer = async ({ pedido, ip, ahora, config }, deps) => {
+const contarYRecorrer = async ({ pedido, ip, ahora, config, cargado }, deps) => {
   const { datos, secreto } = deps;
   // Los hashes llevan un prefijo por tipo: el mismo secreto firma las sesiones (ver la marca en datitoReglas.js). `ip` llega
   // como la clave de la barrera (una IPv6, por su /56: Ruling 42). Con varios cupos llenos responde el primero de la lista: el
@@ -497,7 +624,7 @@ const contarYRecorrer = async ({ pedido, ip, ahora, config }, deps) => {
   cupo.aviso = avisoDelCupo(cupo);
   const uso = { preguntas: 1 };
   try {
-    return await recorrer({ pedido, ahora, cupo, uso }, deps);
+    return await recorrer({ pedido, ahora, cupo, uso, cargado }, deps);
   } catch (error) {
     sumar(uso, 'errores');
     throw error;
@@ -510,17 +637,20 @@ const contarYRecorrer = async ({ pedido, ip, ahora, config }, deps) => {
 let preguntasEnCurso = 0;
 
 /**
- * POST /api/datito/preguntar, con el pedido ya validado (`validarPedido`: `{ pregunta, memoria, datasetId, persona }`), si quien
- * pregunta es administración, la clave de su conexión (`ip`: la de la barrera, con una IPv6 por su /56, Ruling 42) y `ahora`
- * ('AAAA-MM-DD HH:MM:SS' de Argentina). El recorrido de la spec 2.3:
+ * POST /api/datito/preguntar, con el pedido ya validado (`validarPedido`: `{ pregunta, memoria, datasetId, recursoId, persona }`),
+ * si quien pregunta es administración, la clave de su conexión (`ip`: la de la barrera, con una IPv6 por su /56, Ruling 42) y
+ * `ahora` ('AAAA-MM-DD HH:MM:SS' de Argentina). El recorrido de la spec 2.3:
  * 1. disponible (si no, 503 `no_disponible`); el alcance tiene que ser un dataset activo (si no, 404); con PREGUNTAS_EN_CURSO
- *    preguntas ya en curso en este proceso, 429 con MENSAJE_DE_LA_BARRERA, sin `codigo` y sin contar cupo (Ruling 60);
+ *    preguntas ya en curso en este proceso, 429 con MENSAJE_DE_LA_BARRERA, sin `codigo` y sin contar cupo (Ruling 60); con
+ *    `recursoId` («Buscar en este»), ese archivo tiene que ser un legible de ese dataset en el catálogo (si no, 404 con
+ *    MENSAJE_SIN_ARCHIVO, sin contar cupo);
  * 2. los tres cupos (si alguno se pasó, 429 con `codigo` y `vuelve_a`, sin llamar al modelo; si no, se cuenta la pregunta);
  * 3 a 8. tapar, candidatos, elegir, leer el archivo, redactar y responder 200 `{ tipo, texto, redactado_por_ia, sigue_con,
- *    dataset, archivo, filas, parecidos, textos: { publicar, parecidos, soltar }, cupo: { quedan, limite, vuelve_a, aviso },
- *    respuesta_id }`; una falla del modelo, 503 `no_disponible`;
+ *    dataset, archivo: { id, nombre, formato, cargado, url }, archivos_del_dataset (los de archivosDelDataset, o []), filas,
+ *    parecidos, textos: { publicar, parecidos, soltar }, cupo: { quedan, limite, vuelve_a, aviso }, respuesta_id }`; una falla
+ *    del modelo, 503 `no_disponible`;
  * 9. el uso del día (también si algo falla), lo mostrado y lo que falló.
- * Un error inesperado tira (el controlador responde 500), con el uso anotado.
+ * Un error inesperado tira (el controlador responde 500), con el uso anotado si la pregunta ya se había contado.
  */
 export const responderPregunta = async ({ pedido, esAdmin, ip, ahora }, deps) => {
   const { datos, catalogo, modelo, hayClave } = deps;
@@ -535,7 +665,17 @@ export const responderPregunta = async ({ pedido, esAdmin, ip, ahora }, deps) =>
   if (preguntasEnCurso >= PREGUNTAS_EN_CURSO) return { status: 429, cuerpo: { success: false, error: MENSAJE_DE_LA_BARRERA } };
   preguntasEnCurso++;
   try {
-    return await contarYRecorrer({ pedido, ip, ahora, config }, deps);
+    // «Buscar en este»: el archivo pudo salir del catálogo entre un turno y otro, y eso se responde sin contar la pregunta.
+    // Para mirarlo, el catálogo se carga antes de los cupos, y el recorrido lo reusa. Se carga dentro del tope de preguntas en
+    // curso, no antes: ocupa el pool y la memoria como el resto del recorrido
+    let cargado = null;
+    if ((pedido.recursoId ?? null) !== null) {
+      cargado = await catalogo.cargar();
+      if (archivoDeLaPersona(cargado.catalogo, pedido, ventanaDeDia(ahora)) === null) {
+        return { status: 404, cuerpo: { success: false, error: MENSAJE_SIN_ARCHIVO } };
+      }
+    }
+    return await contarYRecorrer({ pedido, ip, ahora, config, cargado }, deps);
   } finally {
     preguntasEnCurso--;
   }
@@ -548,13 +688,30 @@ const esPregunta = (valor) => {
   return largo >= 1 && largo <= TOPES_DEL_PEDIDO.pregunta;
 };
 
+// El archivo de la marca de un «No» (spec 2026-12-03-datito-mejoras-entrega-1, sección 6), del catálogo guardado
+// (`catalogo.archivo`, el archivoGuardado de datitoCatalogo.js): `{ nombre, formato, url }`, o null si la marca no lleva dataset
+// o archivo (una marca de antes, o una respuesta sin archivo leído), si el catálogo guardado ya no lo tiene (un dataset dado de
+// baja) o si no se pudo leer. Sin el archivo, el voto se guarda igual: con lo respondido alcanza para saber qué falló
+const archivoDelVoto = async (catalogo, { datasetId, recursoId }) => {
+  if (datasetId === null || recursoId === null) return null;
+  try {
+    return archivoParaGuardar(await catalogo.archivo(datasetId, recursoId));
+  } catch (error) {
+    console.error('Datito: no se pudo leer el archivo del voto en el catálogo.', error?.code ?? '', error?.message ?? '');
+    return null;
+  }
+};
+
 /**
- * POST /api/datito/sirvio (spec 6): `{ respuesta_id, pregunta, util }`, con `ahora` y `deps = { datos, secreto }`. Sin una marca
- * válida (firmada, de hace 2 horas o menos y de esa misma pregunta) o sin `util` booleano, 400 y nada guardado: nadie escribe
- * texto libre en «Lo que falló». Un voto por respuesta: el segundo responde `{ contado: false }` y no suma. Con `util` true suma
- * al contador del día; con false, guarda la pregunta tapada como no_sirvio, con el dataset de la marca. No cuenta para los cupos.
+ * POST /api/datito/sirvio (spec 6): `{ respuesta_id, pregunta, util }`, con `ahora` y `deps = { datos, secreto, catalogo }`
+ * (`catalogo.archivo(datasetId, recursoId)`: el archivoGuardado de datitoCatalogo.js). Sin una marca válida (firmada, de hace 2
+ * horas o menos y de esa misma pregunta) o sin `util` booleano, 400 y nada guardado: nadie escribe texto libre en «Lo que
+ * falló». Un voto por respuesta: el segundo responde `{ contado: false }` y no suma. Con `util` true suma al contador del día;
+ * con false, guarda la pregunta tapada como no_sirvio, con el dataset de la marca, qué respondió Datito y el nombre, el formato
+ * y la URL del archivo leído, del catálogo guardado (spec 2026-12-03-datito-mejoras-entrega-1, sección 6). Una marca de antes
+ * (solo la hora y el dataset), sin respuesta ni archivo. No cuenta para los cupos.
  */
-export const registrarVoto = async ({ respuesta_id: marca, pregunta, util, ahora }, { datos, secreto }) => {
+export const registrarVoto = async ({ respuesta_id: marca, pregunta, util, ahora }, { datos, secreto, catalogo }) => {
   const rechazo = { status: 400, cuerpo: { success: false, error: MENSAJE_DEL_VOTO } };
   if (typeof util !== 'boolean' || !esPregunta(pregunta)) return rechazo;
   const verificada = verificarRespuesta({ marca, pregunta, ahora, secreto });
@@ -563,7 +720,8 @@ export const registrarVoto = async ({ respuesta_id: marca, pregunta, util, ahora
   if (util) await datos.sumarUso(ventanaDeDia(ahora), { votos_si: 1 });
   else {
     await datos.guardarFallida({
-      pregunta: taparDatosPersonales(pregunta.trim()), motivo: 'no_sirvio', datasetId: verificada.datasetId
+      pregunta: taparDatosPersonales(pregunta.trim()), motivo: 'no_sirvio', datasetId: verificada.datasetId,
+      archivo: await archivoDelVoto(catalogo, verificada), respuesta: verificada.respuesta
     }, ahora);
   }
   return { status: 200, cuerpo: { success: true, data: { contado: true } } };

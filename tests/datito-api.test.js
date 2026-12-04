@@ -1,4 +1,5 @@
-// Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 2, 3, 4, 6, 7 y 10): la API de Datito de punta a
+// Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 2, 3, 4, 6, 7 y 10, y spec
+// 2026-12-03-datito-mejoras-entrega-1, secciones 2, 4, 5 y 8): la API de Datito de punta a
 // punta (controllers/datitoController.js, services/datito.js y services/datitoCatalogo.js), contra una base de prueba propia
 // (rpad_test_datito_api), la app real, el doble de la API de Anthropic (tests/dobles/anthropic.js) y un portal falso
 // (tests/dobles/portal.js).
@@ -17,11 +18,13 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
+import ExcelJS from 'exceljs';
 import { crearBaseDePrueba, iniciarServidor, crearCliente, crearUsuariosPrueba, cerrarDb, query, db } from './helpers.js';
 import { iniciarDobleDeAnthropic, CLAVE_DE_PRUEBA, mensaje, errorHttp, despuesDe } from './dobles/anthropic.js';
 import { iniciarPortalFalso } from './dobles/portal.js';
 import {
-  textoDe, vueltaA, firmarRespuesta, gastoEstimado, armarIndice, MENSAJES_DEL_PEDIDO, MENSAJES_DE_LA_CONFIG
+  textoDe, vueltaA, firmarRespuesta, gastoEstimado, armarIndice, hashDe, taparDatosPersonales, MENSAJES_DEL_PEDIDO,
+  MENSAJES_DE_LA_CONFIG
 } from '../services/datitoReglas.js';
 import { ahoraArgentina, hoyArgentina, sumarDias } from '../services/notasDigitalesCalendario.js';
 import { crearModelo } from '../services/datitoModelo.js';
@@ -57,7 +60,12 @@ const FIJOS = Object.freeze({
   hoteles: { titulo: 'Hoteles inventados', area: 'pruebas', slug: 'hoteles-inventados', descripcion: 'Establecimientos hoteleros inventados.' },
   escuelas: { titulo: 'Escuelas inventadas', area: 'pruebas', slug: 'escuelas-inventadas', descripcion: 'Escuelas inventadas por barrio.' },
   ferias: { titulo: 'Ferias inventadas', area: 'pruebas', slug: 'ferias-inventadas', descripcion: 'Ferias dadas de baja.', activo: 0 },
-  presupuesto: { titulo: 'Presupuesto inventado', area: 'pruebas', slug: null, descripcion: 'Gastos inventados, sin enlace al portal.' }
+  presupuesto: { titulo: 'Presupuesto inventado', area: 'pruebas', slug: null, descripcion: 'Gastos inventados, sin enlace al portal.' },
+  // El caso real de la spec 2026-12-03: dos planillas de la misma tabla, cada una en XLSX y en CSV
+  guardias: {
+    titulo: 'Guardias ficticias', area: 'pruebas', slug: 'guardias-ficticias',
+    descripcion: 'Planilla ficticia de las guardias de cada sector.'
+  }
 });
 const urlDelPortal = (slug) => (slug === null ? null : `https://datos.comodoro.gov.ar/dataset/${slug}`);
 
@@ -76,7 +84,27 @@ const GEOJSON_PARADAS = JSON.stringify({
   ]
 });
 
-const ARCHIVOS = Object.freeze({
+// Las planillas de Guardias: la de 2026 y la de 2025, con las mismas columnas. El XLSX suma la columna `hoja`
+const COLUMNAS_GUARDIAS = ['sector', 'persona'];
+const GUARDIAS = Object.freeze({
+  2026: [['Sector Norte', 'Persona Inventada Nueva'], ['Sector Sur', 'Otra Persona Inventada Nueva']],
+  2025: [['Sector Norte', 'Persona Inventada Vieja'], ['Sector Sur', 'Otra Persona Inventada Vieja']]
+});
+const HOJA_GUARDIAS = 'Guardias';
+const COLUMNAS_GUARDIAS_XLSX = ['hoja', ...COLUMNAS_GUARDIAS];
+const filaDelXlsx = (anio, i = 0) => [HOJA_GUARDIAS, ...GUARDIAS[anio][i]];
+const csvDeGuardias = (anio) => `${[COLUMNAS_GUARDIAS, ...GUARDIAS[anio]].map((fila) => fila.join(',')).join('\n')}\n`;
+const xlsxDeGuardias = async (anio) => {
+  const libro = new ExcelJS.Workbook();
+  const hoja = libro.addWorksheet(HOJA_GUARDIAS);
+  for (const fila of [COLUMNAS_GUARDIAS, ...GUARDIAS[anio]]) hoja.addRow(fila);
+  return Buffer.from(await libro.xlsx.writeBuffer());
+};
+
+// Los XLSX de Guardias se arman en before() (exceljs los escribe de forma asíncrona), antes de levantar el portal
+const ARCHIVOS = {
+  '/archivos/planilla-2026.csv': csvDeGuardias(2026),
+  '/archivos/planilla-2025.csv': csvDeGuardias(2025),
   '/archivos/directores-2026.csv': CSV_DIRECTORES,
   '/archivos/directores-2025.csv': 'nombre,cargo\nPersona Vieja Inventada,Director\n',
   '/archivos/paradas.geojson': GEOJSON_PARADAS,
@@ -84,7 +112,7 @@ const ARCHIVOS = Object.freeze({
   '/archivos/escuelas-grande.csv': Buffer.alloc(3 * 1024 * 1024 + 1, 'a'),
   '/archivos/escuelas-rota.csv': { estado: 500, cuerpo: 'error del portal falso' },
   '/archivos/escuelas.csv': 'escuela,barrio\nEscuela Inventada 1,Barrio Ficticio\n'
-});
+};
 
 // Los paquetes del portal falso (package_search de CKAN): uno de más, que no está en el RPAD, y el de un dataset dado de baja.
 // Las fechas de CKAN están en UTC: 2026-03-02 01:30 UTC es el 01/03 a las 22:30 en Argentina
@@ -129,6 +157,23 @@ const PAQUETES = (url) => [
     name: 'ferias-inventadas', tags: [], groups: [],
     resources: [{ id: 'rec-fer', name: 'Ferias', format: 'CSV', url: `${url}/archivos/ferias.csv`, created: '2026-01-01T12:00:00' }]
   },
+  {
+    // Como en el caso real: la planilla vieja se cargó después que la nueva, va primero en el portal y es la única con las
+    // columnas descriptas. El CSV gemelo, segundos después de su XLSX
+    name: 'guardias-ficticias', tags: [], groups: [],
+    resources: [
+      {
+        id: 'rec-gua-2025-x', name: 'Planilla inventada 2025', format: 'XLSX', url: `${url}/archivos/planilla-2025.xlsx`,
+        created: '2026-11-13T12:00:00', attributesDescription: JSON.stringify(COLUMNAS_GUARDIAS.map((title) => ({ title })))
+      },
+      {
+        id: 'rec-gua-2025-c', name: 'Planilla inventada 2025', format: 'CSV', url: `${url}/archivos/planilla-2025.csv`,
+        created: '2026-11-13T12:00:07', attributesDescription: JSON.stringify(COLUMNAS_GUARDIAS.map((title) => ({ title })))
+      },
+      { id: 'rec-gua-2026-x', name: 'Planilla inventada 2026', format: 'XLSX', url: `${url}/archivos/planilla-2026.xlsx`, created: '2026-02-04T12:00:00' },
+      { id: 'rec-gua-2026-c', name: 'Planilla inventada 2026', format: 'CSV', url: `${url}/archivos/planilla-2026.csv`, created: '2026-02-04T12:00:07' }
+    ]
+  },
   { name: 'solo-en-el-portal', tags: [], groups: [], resources: [] }
 ];
 
@@ -157,6 +202,8 @@ before(async () => {
   // Este proceso nunca usa la clave del .env: la pisa antes de arrancar nada (Ruling 10)
   process.env.ANTHROPIC_API_KEY = CLAVE_DE_PRUEBA;
   process.env.DATITO_ANTHROPIC_BASE_URL = doble.url;
+  ARCHIVOS['/archivos/planilla-2026.xlsx'] = await xlsxDeGuardias(2026);
+  ARCHIVOS['/archivos/planilla-2025.xlsx'] = await xlsxDeGuardias(2025);
   portal = await iniciarPortalFalso({ paquetes: PAQUETES, archivos: ARCHIVOS });
   const comun = {
     DB_NAME: base.nombre, ANTHROPIC_API_KEY: CLAVE_DE_PRUEBA, DATITO_ANTHROPIC_BASE_URL: doble.url, DATITO_PORTAL_URL: portal.url,
@@ -216,10 +263,18 @@ after(async () => {
   await base?.borrar();
 });
 
+// `datasets.updated_at` es un TIMESTAMP (un instante): se escribe con FROM_UNIXTIME, que no depende de la zona de la sesión
+const segundosDeArgentina = (hora) => Date.parse(`${hora.replace(' ', 'T')}-03:00`) / 1000;
+
 beforeEach(async () => {
-  for (const tabla of ['datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_archivos', 'datito_catalogo']) {
+  const tablas = ['datito_cupos', 'datito_uso', 'datito_fallidas', 'datito_mostrados', 'datito_archivos', 'datito_catalogo',
+    'datito_archivos_fallidos'];
+  for (const tabla of tablas) {
     await query(`DELETE FROM ${tabla}`);
   }
+  // Los datasets, cambiados por última vez antes de todas las horas fijas de los tests: el catálogo vence también con un dataset
+  // cambiado después de leerlo (spec 2026-12-03-datito-mejoras-entrega-1, sección 8), y los de before() tienen la hora real
+  await query('UPDATE datasets SET updated_at = FROM_UNIXTIME(?)', [segundosDeArgentina('2026-01-01 00:00:00')]);
   // Publico, con los límites por defecto, sin catálogo leído y con la limpieza recién hecha (no corre en el medio de un test)
   await query(
     `UPDATE datito_config SET estado = 'publico', limite_persona_hora = 10, limite_conexion_hora = 60, limite_sitio_dia = 500,
@@ -270,6 +325,23 @@ const usoDeHoy = async () => {
   return fila === undefined ? null : Object.fromEntries(COLUMNAS_DE_USO.map((columna) => [columna, Number(fila[columna])]));
 };
 const fallidas = () => query('SELECT pregunta, motivo, dataset_id FROM datito_fallidas ORDER BY id');
+// Lo que una fila de lo que falló guarda del archivo leído, de lo buscado y de lo respondido (spec
+// 2026-12-03-datito-mejoras-entrega-1, sección 6), con lo buscado leído del JSON
+const detalleDeFallidas = async () => (await query(
+  'SELECT motivo, archivo, formato, url, buscado, respuesta FROM datito_fallidas ORDER BY id'
+)).map((fila) => ({ ...fila, buscado: fila.buscado === null ? null : JSON.parse(fila.buscado) }));
+// Los archivos que no se pudieron leer, sin la última vez (que depende del reloj): se controla aparte
+const archivosFallidos = async () => (await query(
+  'SELECT recurso_id, motivo, dataset_id, nombre, formato, url, veces FROM datito_archivos_fallidos ORDER BY recurso_id, motivo'
+)).map((fila) => ({ ...fila, dataset_id: fila.dataset_id === null ? null : Number(fila.dataset_id), veces: Number(fila.veces) }));
+// La fila de un archivo que no se pudo leer, con lo que el catálogo dice de él (todos los de estos tests son CSV)
+const archivoFallido = ({ recursoId, motivo, datasetId, nombre, ruta, veces }) => ({
+  recurso_id: recursoId, motivo, dataset_id: datasetId, nombre, formato: 'CSV', url: `${portal.url}${ruta}`, veces
+});
+// Directores 2026 que no se pudo leer
+const DIRECTORES_FALLIDO = (motivo, veces) => archivoFallido({
+  recursoId: 'rec-dir-2026', motivo, datasetId: D.directores, nombre: 'Directores 2026', ruta: '/archivos/directores-2026.csv', veces
+});
 const mostrados = async () => (await query('SELECT dataset_id, veces FROM datito_mostrados ORDER BY dataset_id'))
   .map(({ dataset_id, veces }) => ({ dataset_id: Number(dataset_id), veces: Number(veces) }));
 const contarCupos = async () => Number((await query("SELECT COUNT(*) AS n FROM datito_cupos WHERE tipo <> 'voto'"))[0].n);
@@ -283,8 +355,26 @@ const parecidoDe = (clave) => ({
   id: D[clave], titulo: FIJOS[clave].titulo, area: AREAS[FIJOS[clave].area].nombre, url_portal: urlDelPortal(FIJOS[clave].slug),
   url_ficha: `dataset.html?id=${D[clave]}`
 });
-const archivoDe = (nombre, formato, cargado, ruta) => ({ nombre, formato, cargado, url: `${portal.url}${ruta}` });
-const ARCHIVO_DIRECTORES = () => archivoDe('Directores 2026', 'CSV', '2026-03-01', '/archivos/directores-2026.csv');
+const archivoDe = (id, nombre, formato, cargado, ruta) => ({ id, nombre, formato, cargado, url: `${portal.url}${ruta}` });
+const ARCHIVO_DIRECTORES = () => archivoDe('rec-dir-2026', 'Directores 2026', 'CSV', '2026-03-01', '/archivos/directores-2026.csv');
+// `archivos_del_dataset` (spec 2026-12-03-datito-mejoras-entrega-1, sección 5): los legibles del dataset, uno por tabla y
+// período, con el de la respuesta marcado (`este`: su id, o null si no va ninguno)
+const ARCHIVOS_DE_DIRECTORES = (este) => [
+  { id: 'rec-dir-2026', nombre: 'Directores 2026', formatos: ['CSV'], cargado: '2026-03-01', rotulo: '2026', este: este === 'rec-dir-2026' },
+  { id: 'rec-dir-2025', nombre: 'Directores 2025', formatos: ['CSV'], cargado: '2025-03-01', rotulo: '2025', este: este === 'rec-dir-2025' }
+];
+// Los de Guardias: los gemelos XLSX y CSV van en un renglón, con el id del que se lee (el leído, o el XLSX, que va primero)
+const ARCHIVOS_DE_GUARDIAS = (este) => [2026, 2025].map((anio) => {
+  const gemelos = [`rec-gua-${anio}-x`, `rec-gua-${anio}-c`];
+  return {
+    id: gemelos.includes(este) ? este : gemelos[0], nombre: `Planilla inventada ${anio}`, formatos: ['XLSX', 'CSV'],
+    cargado: anio === 2026 ? '2026-02-04' : '2026-11-13', rotulo: String(anio), este: gemelos.includes(este)
+  };
+});
+const ARCHIVO_DE_GUARDIAS = (anio, formato = 'XLSX') => archivoDe(`rec-gua-${anio}-${formato === 'XLSX' ? 'x' : 'c'}`,
+  `Planilla inventada ${anio}`, formato, anio === 2026 ? '2026-02-04' : '2026-11-13', `/archivos/planilla-${anio}.${formato.toLowerCase()}`);
+// Lo que lleva la marca de «¿Te sirvió?» (no la firma): la hora, el dataset, qué respondió Datito y el archivo
+const cargaDe = (marca) => JSON.parse(Buffer.from(marca.split('.')[0], 'base64url').toString('utf8'));
 
 // La respuesta sin la marca ni la hora de vuelta (que dependen del reloj): las dos se controlan aparte
 const MARCA = /^[A-Za-z0-9_-]+\.[0-9a-f]{64}$/;
@@ -315,14 +405,14 @@ describe('una pregunta con filas', () => {
     assert.equal(res.body.success, true);
     assert.deepEqual(sinReloj(res.body.data, posibles), {
       tipo: 'filas', texto: SALIDA_REDACTAR.texto, redactado_por_ia: true, sigue_con: null,
-      dataset: datasetDe('directores'), archivo: ARCHIVO_DIRECTORES(),
+      dataset: datasetDe('directores'), archivo: ARCHIVO_DIRECTORES(), archivos_del_dataset: ARCHIVOS_DE_DIRECTORES('rec-dir-2026'),
       filas: { columnas: COLUMNAS_DIRECTORES, filas: [FILA_FULANA] }, parecidos: [], textos: SIN_TEXTOS,
       cupo: { quedan: 9, limite: 10, aviso: null }
     });
     assert.match(res.body.data.respuesta_id, MARCA);
 
     // Las dos llamadas. A elegir, los candidatos recortados a lo de la spec 2.3, paso 5 (Ruling 34), sin el área: solo los
-    // archivos legibles, con las columnas cuando se conocen
+    // archivos legibles, con un id corto por candidato en vez del id del portal y las columnas cuando se conocen
     assert.equal(doble.pedidos.length, 2);
     const [elegir, redactar] = doble.pedidos;
     assert.equal(datoDe(elegir, 'pregunta'), PREGUNTA_DIRECTORA);
@@ -330,10 +420,11 @@ describe('una pregunta con filas', () => {
     assert.deepEqual(candidatos[0], {
       id: D.directores, titulo: FIJOS.directores.titulo, descripcion: FIJOS.directores.descripcion, etiquetas: ['funcionarios'],
       archivos: [
-        { id: 'rec-dir-2026', nombre: 'Directores 2026', formato: 'CSV', cargado: '2026-03-01', columnas: COLUMNAS_DIRECTORES },
-        { id: 'rec-dir-2025', nombre: 'Directores 2025', formato: 'CSV', cargado: '2025-03-01' }
+        { id: '1', nombre: 'Directores 2026', formato: 'CSV', cargado: '2026-03-01', columnas: COLUMNAS_DIRECTORES },
+        { id: '2', nombre: 'Directores 2025', formato: 'CSV', cargado: '2025-03-01' }
       ]
     });
+    assert.ok(!contenido(elegir).includes('rec-dir-'), 'el id del portal no va al modelo');
     // Sin el área que lo publica: el modelo la tomaba por el tema del dataset (docs/temas/datito.md)
     for (const candidato of candidatos) {
       assert.deepEqual(Object.keys(candidato).sort(), ['archivos', 'descripcion', 'etiquetas', 'id', 'titulo']);
@@ -352,7 +443,7 @@ describe('una pregunta con filas', () => {
     assert.deepEqual(await mostrados(), [{ dataset_id: D.directores, veces: 1 }]);
     assert.deepEqual(await fallidas(), []);
     assert.deepEqual((await query('SELECT recurso_id FROM datito_archivos')).map((f) => f.recurso_id), ['rec-dir-2026']);
-    assert.equal(Number((await query('SELECT COUNT(*) AS n FROM datito_catalogo'))[0].n), 6, 'los seis paquetes del portal');
+    assert.equal(Number((await query('SELECT COUNT(*) AS n FROM datito_catalogo'))[0].n), 7, 'los siete paquetes del portal');
   });
 
   it('la segunda pregunta no vuelve a pedir el catálogo ni el archivo: los toma de la base', async () => {
@@ -409,8 +500,12 @@ describe('una pregunta con filas', () => {
     assert.equal(res.body.data.sigue_con, null);
   });
 
-  it('sin filas encontradas, la frase lo dice: se guarda como sin_filas, con el dataset', async () => {
-    responder({ elegir: eleccion({ buscar: ['nadie inventado'] }), redactar: { texto: 'No encontré esa persona en el archivo.', filas: [] } });
+  it('sin filas encontradas, la frase lo dice: se guarda como sin_filas, con el dataset, el archivo leído y lo buscado tapado', async () => {
+    // Un texto de buscar con un teléfono y otro con un correo: se guardan con el mismo tapado que la pregunta
+    responder({
+      elegir: eleccion({ buscar: ['nadie inventado', 'tel 297 444-5555', 'nadie@inventado.com.ar'] }),
+      redactar: { texto: 'No encontré esa persona en el archivo.', filas: [] }
+    });
     const res = await preguntar({ pregunta: '¿Quién dirige Nadie Inventado?', dataset_id: D.directores });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.data.tipo, 'filas');
@@ -418,17 +513,280 @@ describe('una pregunta con filas', () => {
     assert.deepEqual(res.body.data.archivo, ARCHIVO_DIRECTORES());
     assert.deepEqual(renglonesDe(doble.pedidos[1], 'filas'), []);
     assert.deepEqual(await fallidas(), [{ pregunta: '¿Quién dirige Nadie Inventado?', motivo: 'sin_filas', dataset_id: D.directores }]);
+    // El archivo, con la URL del catálogo de ese momento: el enlace sigue aunque el catálogo cambie (spec 2026-12-03, sección 6)
+    assert.deepEqual(await detalleDeFallidas(), [{
+      motivo: 'sin_filas', archivo: 'Directores 2026', formato: 'CSV', url: `${portal.url}/archivos/directores-2026.csv`,
+      buscado: ['nadie inventado', 'tel [dato tapado]', '[dato tapado]'], respuesta: null
+    }]);
+    assert.ok(!JSON.stringify(await query('SELECT * FROM datito_fallidas')).includes('444-5555'), 'el teléfono no queda en la base');
+  });
+});
+
+// =====================================================
+// El archivo que se lee (spec 2026-12-03-datito-mejoras-entrega-1, secciones 2 y 5)
+// =====================================================
+const PREGUNTA_GUARDIA = '¿Quién cubre la guardia del Sector Norte?';
+// Los archivos de Guardias como van a elegir: el período antes que la carga (la planilla 2025 se cargó después y va primero en
+// el portal), los gemelos en el orden del portal y un id corto por lugar. El portal describe solo las columnas de la vieja
+const GUARDIAS_A_ELEGIR = Object.freeze([
+  { id: '1', nombre: 'Planilla inventada 2026', formato: 'XLSX', cargado: '2026-02-04' },
+  { id: '2', nombre: 'Planilla inventada 2026', formato: 'CSV', cargado: '2026-02-04' },
+  { id: '3', nombre: 'Planilla inventada 2025', formato: 'XLSX', cargado: '2026-11-13', columnas: COLUMNAS_GUARDIAS },
+  { id: '4', nombre: 'Planilla inventada 2025', formato: 'CSV', cargado: '2026-11-13', columnas: COLUMNAS_GUARDIAS }
+]);
+const bajados = () => portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/'));
+
+describe('el archivo que se lee: el del período más nuevo, salvo que la pregunta pida otro', () => {
+  it('el caso real: el modelo pide la planilla vieja (la que muestra las columnas) y la pregunta no nombra un año: se lee la 2026', async () => {
+    responder({
+      elegir: eleccion({ dataset_id: D.guardias, recurso_id: '3', buscar: ['sector norte'] }),
+      redactar: { texto: 'La cubre Persona Inventada Nueva.', filas: [0] }
+    });
+    const { res, horas: posibles } = await preguntarYLeer({ pregunta: PREGUNTA_GUARDIA });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(sinReloj(res.body.data, posibles), {
+      tipo: 'filas', texto: 'La cubre Persona Inventada Nueva.', redactado_por_ia: true, sigue_con: null,
+      dataset: datasetDe('guardias'), archivo: ARCHIVO_DE_GUARDIAS(2026), archivos_del_dataset: ARCHIVOS_DE_GUARDIAS('rec-gua-2026-x'),
+      filas: { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2026)] }, parecidos: [], textos: SIN_TEXTOS,
+      cupo: { quedan: 9, limite: 10, aviso: null }
+    });
+    // A elegir fueron en el orden nuevo y con los ids cortos; el servidor tradujo el "3" y lo cambió por el más nuevo de su tabla
+    const [elegir, redactar] = doble.pedidos;
+    const candidato = renglonesDe(elegir, 'candidatos').find((c) => c.id === D.guardias);
+    assert.deepEqual(candidato.archivos, GUARDIAS_A_ELEGIR);
+    assert.deepEqual(bajados(), ['/archivos/planilla-2026.xlsx'], 'la vieja ni se bajó');
+    assert.deepEqual(datoDe(redactar, 'archivo'), { nombre: 'Planilla inventada 2026', cargado: '2026-02-04' });
+    assert.deepEqual(renglonesDe(redactar, 'filas'), [{ n: 0, valores: filaDelXlsx(2026) }]);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, redactadas: 1, ...TOKENS(2) }), 'cambiar el archivo no es un error');
+  });
+
+  it('con el año en la pregunta («… en 2025?»), el archivo que pidió el modelo se respeta: se lee la 2025', async () => {
+    responder({
+      elegir: eleccion({ dataset_id: D.guardias, recurso_id: '3', buscar: ['sector norte'] }),
+      redactar: { texto: 'En 2025 la cubría Persona Inventada Vieja.', filas: [0] }
+    });
+    const res = await preguntar({ pregunta: '¿Quién cubría la guardia del Sector Norte en 2025?' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'filas');
+    assert.deepEqual(data.archivo, ARCHIVO_DE_GUARDIAS(2025));
+    assert.deepEqual(data.archivos_del_dataset, ARCHIVOS_DE_GUARDIAS('rec-gua-2025-x'));
+    assert.deepEqual(data.filas, { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2025)] });
+    assert.deepEqual(bajados(), ['/archivos/planilla-2025.xlsx']);
+  });
+
+  it('la red del servidor: el modelo deja el archivo en blanco y la pregunta nombra el 2025: se lee la 2025', async () => {
+    responder({
+      elegir: eleccion({ dataset_id: D.guardias, recurso_id: null, buscar: ['sector norte'] }),
+      redactar: { texto: 'En 2025 la cubría Persona Inventada Vieja.', filas: [0] }
+    });
+    const res = await preguntar({ pregunta: '¿Quién cubría la guardia del Sector Norte en 2025?' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'filas');
+    assert.equal(data.archivo.nombre, 'Planilla inventada 2025');
+    assert.deepEqual(data.archivo, ARCHIVO_DE_GUARDIAS(2025));
+    assert.deepEqual(data.archivos_del_dataset, ARCHIVOS_DE_GUARDIAS('rec-gua-2025-x'));
+    assert.deepEqual(data.filas, { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2025)] });
+    assert.deepEqual(bajados(), ['/archivos/planilla-2025.xlsx'], 'la 2026 ni se bajó');
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, redactadas: 1, ...TOKENS(2) }), 'la red no es un error');
+  });
+
+  it('el id corto "2" lee el segundo archivo mostrado; "9", que no es de ese candidato, lee el primero sin contar un error', async () => {
+    // El "2" es el CSV gemelo de la planilla 2026: la misma tabla y el mismo período, así que el servidor no lo cambia
+    responder({ elegir: eleccion({ dataset_id: D.guardias, recurso_id: '2', buscar: ['sector sur'] }) });
+    const delSegundo = await preguntar({ pregunta: '¿Quién cubre la guardia del Sector Sur?' });
+    assert.equal(delSegundo.status, 200, JSON.stringify(delSegundo.body));
+    assert.deepEqual(delSegundo.body.data.archivo, ARCHIVO_DE_GUARDIAS(2026, 'CSV'));
+    assert.deepEqual(delSegundo.body.data.filas, { columnas: COLUMNAS_GUARDIAS, filas: [GUARDIAS[2026][1]] });
+    // El renglón de la planilla 2026 lleva el id del que se leyó, el CSV
+    assert.deepEqual(delSegundo.body.data.archivos_del_dataset, ARCHIVOS_DE_GUARDIAS('rec-gua-2026-c'));
+
+    responder({ elegir: eleccion({ dataset_id: D.guardias, recurso_id: '9', buscar: ['sector sur'] }) });
+    const delPrimero = await preguntar({ pregunta: '¿Quién cubre la guardia del Sector Sur?' });
+    assert.equal(delPrimero.status, 200, JSON.stringify(delPrimero.body));
+    assert.equal(delPrimero.body.data.tipo, 'filas');
+    assert.deepEqual(delPrimero.body.data.archivo, ARCHIVO_DE_GUARDIAS(2026));
+    assert.deepEqual(delPrimero.body.data.filas, { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2026, 1)] });
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 2, llamadas: 4, redactadas: 2, ...TOKENS(4) }), 'ningún error');
+  });
+});
+
+describe('la memoria con el archivo de cada respuesta', () => {
+  const memoria = () => [{
+    pregunta: '¿Quién cubría la guardia del Sector Norte en 2025?', respuesta: 'En 2025 la cubría Persona Inventada Vieja.',
+    dataset_id: D.guardias, recurso_id: 'rec-gua-2025-x'
+  }];
+
+  it('una repregunta sigue en el archivo de la respuesta anterior, y la memoria va al modelo sin el archivo', async () => {
+    responder({
+      elegir: eleccion({ dataset_id: D.guardias, buscar: ['sector sur'], usa_memoria: true }),
+      redactar: { texto: 'La del Sector Sur la cubría Otra Persona Inventada Vieja.', filas: [0] }
+    });
+    const res = await preguntar({ pregunta: '¿Y la del Sector Sur?', memoria: memoria() });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.sigue_con, FIJOS.guardias.titulo);
+    assert.deepEqual(data.archivo, ARCHIVO_DE_GUARDIAS(2025));
+    assert.deepEqual(data.archivos_del_dataset, ARCHIVOS_DE_GUARDIAS('rec-gua-2025-x'));
+    assert.deepEqual(data.filas, { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2025, 1)] });
+    // Al modelo, cada turno con su pregunta, su respuesta, su dataset y el título: el archivo es cosa del servidor
+    const { recurso_id: _archivo, ...turno } = memoria()[0];
+    const sinArchivo = [{ ...turno, dataset_titulo: FIJOS.guardias.titulo }];
+    const [elegir, redactar] = doble.pedidos;
+    assert.deepEqual(renglonesDe(elegir, 'memoria'), sinArchivo);
+    assert.deepEqual(renglonesDe(redactar, 'memoria'), sinArchivo);
+    assert.ok(!doble.pedidos.some((pedido) => contenido(pedido).includes('rec-gua-')), 'ningún id del portal va al modelo');
+  });
+
+  it('sin usa_memoria, el archivo del turno no decide: se lee el primero', async () => {
+    responder({ elegir: eleccion({ dataset_id: D.guardias, buscar: ['sector sur'] }) });
+    const res = await preguntar({ pregunta: '¿Quién cubre la guardia del Sector Sur?', memoria: memoria() });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.data.archivo, ARCHIVO_DE_GUARDIAS(2026));
+  });
+});
+
+describe('«Buscar en este»: la pregunta con el archivo que eligió la persona', () => {
+  const NO_EXISTE_EL_ARCHIVO = Object.freeze({ success: false, error: 'No existe ese archivo en este dataset.' });
+  const enLaVieja = (cambios = {}) => ({ pregunta: PREGUNTA_GUARDIA, memoria: [], dataset_id: D.guardias, recurso_id: 'rec-gua-2025-x', ...cambios });
+  // El único candidato, con el único archivo: el que pidió la persona, con el id corto "1"
+  const SOLO_LA_VIEJA = () => [{
+    id: D.guardias, titulo: FIJOS.guardias.titulo, descripcion: FIJOS.guardias.descripcion, etiquetas: [],
+    archivos: [{ ...GUARDIAS_A_ELEGIR[2], id: '1' }]
+  }];
+
+  it('lee ese archivo aunque sea el viejo y nada lo cambia; el modelo recibe un solo candidato con un solo archivo; cuenta el cupo', async () => {
+    // Ni lo que pide el modelo (un id que no mostró nadie) ni el archivo de la respuesta anterior cambian el de la persona
+    responder({
+      elegir: eleccion({ dataset_id: D.guardias, recurso_id: '2', buscar: ['sector norte'], usa_memoria: true }),
+      redactar: { texto: 'En la planilla 2025 la cubría Persona Inventada Vieja.', filas: [0] }
+    });
+    const memoria = [{
+      pregunta: PREGUNTA_GUARDIA, respuesta: 'La cubre Persona Inventada Nueva.', dataset_id: D.guardias, recurso_id: 'rec-gua-2026-x'
+    }];
+    const { res, horas: posibles } = await preguntarYLeer(enLaVieja({ memoria }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(sinReloj(res.body.data, posibles), {
+      tipo: 'filas', texto: 'En la planilla 2025 la cubría Persona Inventada Vieja.', redactado_por_ia: true,
+      sigue_con: FIJOS.guardias.titulo, dataset: datasetDe('guardias'), archivo: ARCHIVO_DE_GUARDIAS(2025),
+      archivos_del_dataset: ARCHIVOS_DE_GUARDIAS('rec-gua-2025-x'),
+      filas: { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2025)] }, parecidos: [], textos: SIN_TEXTOS,
+      cupo: { quedan: 9, limite: 10, aviso: null }
+    });
+    assert.deepEqual(renglonesDe(doble.pedidos[0], 'candidatos'), SOLO_LA_VIEJA());
+    assert.deepEqual(bajados(), ['/archivos/planilla-2025.xlsx']);
+    // Cuenta como cualquier pregunta: los tres cupos y el uso
+    assert.equal(await contarCupos(), 3);
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, redactadas: 1, ...TOKENS(2) }));
+  });
+
+  it('si el modelo dice «dataset», igual se lee el archivo: la persona pidió buscar en él', async () => {
+    responder({
+      elegir: eleccion({ tipo: 'dataset', dataset_id: D.guardias }),
+      redactar: { texto: 'La planilla 2025 tiene las guardias por sector.', filas: [] }
+    });
+    const res = await preguntar(enLaVieja({ pregunta: '¿Qué trae esta planilla?' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { data } = res.body;
+    assert.equal(data.tipo, 'filas');
+    assert.equal(data.texto, 'La planilla 2025 tiene las guardias por sector.');
+    assert.deepEqual(data.archivo, ARCHIVO_DE_GUARDIAS(2025));
+    assert.deepEqual(data.archivos_del_dataset, ARCHIVOS_DE_GUARDIAS('rec-gua-2025-x'));
+    assert.equal(data.filas, null);
+    assert.deepEqual(bajados(), ['/archivos/planilla-2025.xlsx']);
+    // A redactar va el archivo leído, con sus columnas (con «dataset» a secas iría null)
+    assert.deepEqual(datoDe(doble.pedidos[1], 'archivo'), { nombre: 'Planilla inventada 2025', cargado: '2026-11-13' });
+    assert.deepEqual(datoDe(doble.pedidos[1], 'columnas'), COLUMNAS_GUARDIAS_XLSX);
+    assert.deepEqual(await fallidas(), [{ pregunta: '¿Qué trae esta planilla?', motivo: 'sin_filas', dataset_id: D.guardias }]);
+    // Con el archivo leído; el modelo no mandó nada para buscar
+    assert.deepEqual(await detalleDeFallidas(), [{
+      motivo: 'sin_filas', archivo: 'Planilla inventada 2025', formato: 'XLSX', url: `${portal.url}/archivos/planilla-2025.xlsx`,
+      buscado: [], respuesta: null
+    }]);
+  });
+
+  it('si el modelo dice «no_esta»: «No encontré ese dato en este archivo.», con los archivos del dataset y sin parecidos', async () => {
+    responder({ elegir: eleccion({ tipo: 'no_esta', dataset_id: null }) });
+    // La pregunta nombra también las paradas: en un no_esta con alcance irían de parecido. Acá no: se buscó en un archivo
+    const pregunta = '¿Qué paradas de colectivo cubre la guardia del Sector Norte?';
+    const { res, horas: posibles } = await preguntarYLeer(enLaVieja({ pregunta }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(sinReloj(res.body.data, posibles), {
+      tipo: 'no_esta', texto: 'No encontré ese dato en este archivo.', redactado_por_ia: false, sigue_con: null,
+      dataset: datasetDe('guardias'), archivo: ARCHIVO_DE_GUARDIAS(2025), archivos_del_dataset: ARCHIVOS_DE_GUARDIAS('rec-gua-2025-x'),
+      filas: null, parecidos: [], textos: SIN_TEXTOS, cupo: { quedan: 9, limite: 10, aviso: null }
+    });
+    assert.match(res.body.data.respuesta_id, MARCA);
+    // La marca lleva el archivo en que se buscó: un «No» lo guarda
+    const { h: _hora, ...carga } = cargaDe(res.body.data.respuesta_id);
+    assert.deepEqual(carga, { d: D.guardias, t: 'no_esta', r: 'rec-gua-2025-x' });
+    assert.equal(doble.pedidos.length, 1);
+    assert.deepEqual(bajados(), [], 'no se leyó nada');
+    assert.deepEqual(await fallidas(), [{ pregunta, motivo: 'no_esta', dataset_id: D.guardias }]);
+    // Se guarda con el archivo de la persona: no está en ese archivo (spec 2026-12-03, sección 5)
+    assert.deepEqual(await detalleDeFallidas(), [{
+      motivo: 'no_esta', archivo: 'Planilla inventada 2025', formato: 'XLSX', url: `${portal.url}/archivos/planilla-2025.xlsx`,
+      buscado: null, respuesta: null
+    }]);
+  });
+
+  it('cuenta, fuera_de_tema y sin_contexto, como siempre; la cuenta muestra el archivo de la persona', async () => {
+    responder({ elegir: eleccion({ tipo: 'cuenta', dataset_id: D.guardias, buscar: ['sector'] }) });
+    const cuenta = await preguntar(enLaVieja({ pregunta: '¿Cuántas guardias hay?' }));
+    assert.equal(cuenta.status, 200, JSON.stringify(cuenta.body));
+    assert.equal(cuenta.body.data.tipo, 'cuenta');
+    assert.equal(cuenta.body.data.texto, textoDe('cuenta'));
+    assert.deepEqual(cuenta.body.data.archivo, ARCHIVO_DE_GUARDIAS(2025));
+    assert.deepEqual(cuenta.body.data.archivos_del_dataset, []);
+    for (const tipo of ['fuera_de_tema', 'sin_contexto']) {
+      responder({ elegir: eleccion({ tipo, dataset_id: null }) });
+      const res = await preguntar(enLaVieja());
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.data.texto, textoDe(tipo));
+      assert.deepEqual([res.body.data.dataset, res.body.data.archivo, res.body.data.archivos_del_dataset], [null, null, []], tipo);
+    }
+  });
+
+  it('un recurso_id que no es un archivo legible de ese dataset: 404, sin contar la pregunta ni llamar al modelo', async () => {
+    assert.equal(servicio.MENSAJE_SIN_ARCHIVO, NO_EXISTE_EL_ARCHIVO.error);
+    // Un archivo que no se puede leer (el PDF), el de otro dataset, uno que salió del catálogo entre un turno y otro, y un
+    // dataset sin legibles o sin enlace al portal
+    const casos = [
+      [D.directores, 'rec-dir-pdf'], [D.directores, 'rec-gua-2025-x'], [D.directores, 'rec-ya-no-esta'], [D.hoteles, 'rec-hot-pdf'],
+      [D.presupuesto, 'rec-dir-2026']
+    ];
+    for (const [datasetId, recursoId] of casos) {
+      const res = await preguntar({ pregunta: PREGUNTA_DIRECTORA, dataset_id: datasetId, recurso_id: recursoId });
+      assert.equal(res.status, 404, recursoId);
+      assert.deepEqual(res.body, NO_EXISTE_EL_ARCHIVO);
+    }
+    assert.equal(await contarCupos(), 0);
+    assert.equal(doble.pedidos.length, 0);
+    assert.equal(await usoDeHoy(), null);
+    assert.deepEqual(bajados(), []);
+    // El dataset que no existe sigue respondiendo lo suyo
+    const sinDataset = await preguntar({ pregunta: PREGUNTA_DIRECTORA, dataset_id: 999999, recurso_id: 'rec-dir-2026' });
+    assert.equal(sinDataset.status, 404);
+    assert.deepEqual(sinDataset.body, NO_EXISTE_EL_DATASET);
+    // Y el mismo archivo, con su dataset, se lee
+    responder({ elegir: eleccion({ buscar: ['plazas inventadas'] }) });
+    const bien = await preguntar({ pregunta: PREGUNTA_DIRECTORA, dataset_id: D.directores, recurso_id: 'rec-dir-2026' });
+    assert.equal(bien.status, 200, JSON.stringify(bien.body));
+    assert.deepEqual(bien.body.data.archivo, ARCHIVO_DIRECTORES());
   });
 });
 
 describe('el archivo que no se puede leer', () => {
+  // Los archivos de Escuelas van a elegir del más nuevo al más viejo: «Escuelas grande» ("1"), «Escuelas rota» ("2"),
+  // «Escuelas 2026» ("3") y el que no tiene nombre ("4"). Son tablas distintas: el servidor no cambia el que pide el modelo
   const casos = [
-    ['es más grande que el tope', 'rec-esc-grande', 'Escuelas grande'],
-    ['el portal da un error', 'rec-esc-rota', 'Escuelas rota']
+    ['es más grande que el tope', '1', 'rec-esc-grande', 'Escuelas grande', 'tamano', '/archivos/escuelas-grande.csv'],
+    ['el portal da un error', '2', 'rec-esc-rota', 'Escuelas rota', 'roto', '/archivos/escuelas-rota.csv']
   ];
-  for (const [caso, recurso, nombre] of casos) {
+  for (const [caso, idCorto, recurso, nombre, motivo, ruta] of casos) {
     it(`${caso}: da el dataset con «archivo no legible», sin la llamada 2`, async () => {
-      responder({ elegir: eleccion({ dataset_id: D.escuelas, recurso_id: recurso, buscar: ['barrio'] }) });
+      responder({ elegir: eleccion({ dataset_id: D.escuelas, recurso_id: idCorto, buscar: ['barrio'] }) });
       const res = await preguntar({ pregunta: '¿Qué escuelas hay en Barrio Ficticio?', dataset_id: D.escuelas });
       assert.equal(res.status, 200, JSON.stringify(res.body));
       const { data } = res.body;
@@ -437,40 +795,32 @@ describe('el archivo que no se puede leer', () => {
       assert.equal(data.redactado_por_ia, false);
       assert.deepEqual(data.dataset, datasetDe('escuelas'));
       assert.equal(data.archivo.nombre, nombre);
+      assert.equal(data.archivo.id, recurso);
+      // Los archivos del dataset, con el que no se pudo abrir marcado: la persona puede pedir otro
+      assert.deepEqual(data.archivos_del_dataset.map((archivo) => [archivo.id, archivo.rotulo, archivo.este]), [
+        ['rec-esc-grande', 'Escuelas grande', recurso === 'rec-esc-grande'], ['rec-esc-rota', 'Escuelas rota', recurso === 'rec-esc-rota'],
+        ['rec-esc-ok', 'Escuelas 2026', false], ['rec-esc-sin-nombre', 'CSV', false]
+      ]);
+      assert.match(data.respuesta_id, MARCA);
       assert.equal(data.filas, null);
       assert.equal(doble.pedidos.length, 1);
       assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, archivos_no_leidos: 1, ...TOKENS(1) }));
       assert.deepEqual(await fallidas(), [], 'no es una falla del portal');
       assert.deepEqual(await query('SELECT recurso_id FROM datito_archivos'), []);
+      // Sí suma en los archivos que no se pudieron leer, con el motivo de la lectura (spec 2026-12-03, sección 6)
+      assert.deepEqual(await archivosFallidos(), [archivoFallido({ recursoId: recurso, motivo, datasetId: D.escuelas, nombre, ruta, veces: 1 })]);
     });
   }
 
-  it('la lectura está ocupada más de 5 s: también «archivo no legible»', async () => {
-    const conexion = await db().getConnection();
-    try {
-      const [[{ tomado }]] = await conexion.query("SELECT GET_LOCK('rpad_datito_lectura', 0) AS tomado");
-      assert.equal(Number(tomado), 1);
-      responder({ elegir: eleccion({ dataset_id: D.escuelas, recurso_id: 'rec-esc-ok', buscar: ['barrio'] }) });
-      const res = await preguntar({ pregunta: '¿Qué escuelas hay en Barrio Ficticio?', dataset_id: D.escuelas });
-      assert.equal(res.status, 200, JSON.stringify(res.body));
-      assert.equal(res.body.data.texto, textoDe('archivo_no_legible', { nombre: 'Escuelas 2026' }));
-      assert.equal(doble.pedidos.length, 1);
-      assert.ok(!portal.pedidos.includes('/archivos/escuelas.csv'), 'no se bajó');
-    } finally {
-      await conexion.query("SELECT RELEASE_LOCK('rpad_datito_lectura')");
-      conexion.release();
-    }
-  });
-
   it('un archivo sin nombre en el portal se nombra por su formato (Ruling 44)', async () => {
-    responder({ elegir: eleccion({ dataset_id: D.escuelas, recurso_id: 'rec-esc-sin-nombre', buscar: ['barrio'] }) });
+    responder({ elegir: eleccion({ dataset_id: D.escuelas, recurso_id: '4', buscar: ['barrio'] }) });
     const res = await preguntar({ pregunta: '¿Qué escuelas hay en Barrio Ficticio?', dataset_id: D.escuelas });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.data.texto,
       'No pude abrir el archivo «CSV»: es muy grande o el portal no respondió. Te dejo el enlace para bajarlo.');
   });
 
-  it('con la lectura ocupada, espera un solo pedido por proceso: el de otro archivo responde enseguida (Ruling 43)', async () => {
+  it('con la lectura ocupada, espera un solo pedido por proceso: el de otro archivo responde enseguida (Ruling 43), y los dos lo dicen', async () => {
     // El catálogo ya leído: dos pedidos juntos sin nada guardado lo leerían uno (el otro, con el candado del catálogo ocupado,
     // seguiría sin recursos)
     responder({ elegir: eleccion({ tipo: 'fuera_de_tema', dataset_id: null }) });
@@ -481,8 +831,8 @@ describe('el archivo que no se puede leer', () => {
       // Dos archivos distintos: con el mismo, la segunda pregunta espera la lectura de la primera (Ruling 60)
       responder({
         elegir: (pedido) => (renglonesDe(pedido, 'candidatos')[0].id === D.escuelas
-          ? eleccion({ dataset_id: D.escuelas, recurso_id: 'rec-esc-ok', buscar: ['barrio'] })
-          : eleccion({ dataset_id: D.paradas, recurso_id: 'rec-par-csv', buscar: ['calle'] }))
+          ? eleccion({ dataset_id: D.escuelas, recurso_id: '3', buscar: ['barrio'] })
+          : eleccion({ dataset_id: D.paradas, buscar: ['calle'] }))
       });
       const medir = async (pregunta, datasetId) => {
         const desde = Date.now();
@@ -495,12 +845,17 @@ describe('el archivo que no se puede leer', () => {
       const [rapida, lenta] = una.ms < otra.ms ? [una, otra] : [otra, una];
       assert.ok(rapida.ms < 2500, `la que no espera tardó ${rapida.ms} ms`);
       assert.ok(lenta.ms >= 4500, `la que espera tardó ${lenta.ms} ms`);
-      assert.equal(una.res.status, 200, JSON.stringify(una.res.body));
-      assert.equal(una.res.body.data.texto, textoDe('archivo_no_legible', { nombre: 'Escuelas 2026' }));
-      assert.equal(otra.res.status, 200, JSON.stringify(otra.res.body));
-      assert.equal(otra.res.body.data.texto, textoDe('archivo_no_legible', { nombre: 'Paradas 2021' }));
-      assert.ok(!portal.pedidos.includes('/archivos/escuelas.csv'));
-      assert.ok(!portal.pedidos.includes('/archivos/paradas-2021.csv'));
+      // La que esperó los 5 s y la que no esperó dicen lo mismo: la lectura está ocupada (spec 2026-12-03, sección 8)
+      for (const [{ res }, nombre] of [[una, 'Escuelas 2026'], [otra, 'Paradas 2026']]) {
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.data.tipo, 'dataset');
+        assert.equal(res.body.data.texto, 'Estoy leyendo otro archivo en este momento. Probá de nuevo en unos segundos.');
+        assert.equal(res.body.data.archivo.nombre, nombre);
+        assert.equal(res.body.data.respuesta_id, null);
+      }
+      assert.ok(!portal.pedidos.some((ruta) => ruta.startsWith('/archivos/')), 'no se bajó ninguno');
+      assert.equal((await usoDeHoy()).archivos_no_leidos, 0, 'la lectura ocupada no es un archivo que no se pudo leer');
+      assert.deepEqual(await archivosFallidos(), [], 'ni suma en los archivos que no se pudieron leer');
     } finally {
       await conexion.query("SELECT RELEASE_LOCK('rpad_datito_lectura')");
       conexion.release();
@@ -516,6 +871,7 @@ describe('el archivo que no se puede leer', () => {
     assert.equal(data.texto, 'Este dataset no tiene un archivo que yo pueda abrir. Te dejo el enlace al portal.');
     assert.deepEqual(data.dataset, datasetDe('hoteles'));
     assert.equal(data.archivo, null);
+    assert.deepEqual(data.archivos_del_dataset, []);
     assert.equal(doble.pedidos.length, 1);
     assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 1, archivos_no_leidos: 1, ...TOKENS(1) }));
   });
@@ -531,7 +887,7 @@ describe('los otros tipos', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(sinReloj(res.body.data, posibles), {
       tipo: 'no_esta', texto: 'No encontré ese dato en este dataset.', redactado_por_ia: false, sigue_con: null, dataset: null,
-      archivo: null, filas: null, parecidos: [parecidoDe('paradas')],
+      archivo: null, archivos_del_dataset: [], filas: null, parecidos: [parecidoDe('paradas')],
       textos: { publicar: null, parecidos: 'Lo más parecido en el portal', soltar: 'Preguntar de cualquier cosa' },
       cupo: { quedan: 9, limite: 10, aviso: null }
     });
@@ -539,6 +895,8 @@ describe('los otros tipos', () => {
     assert.deepEqual(await fallidas(), [
       { pregunta: '¿Qué paradas de colectivo usan los directores generales?', motivo: 'no_esta', dataset_id: D.directores }
     ]);
+    // Sin un archivo de la persona, sin archivo: no se buscó en ninguno
+    assert.deepEqual(await detalleDeFallidas(), [{ motivo: 'no_esta', archivo: null, formato: null, url: null, buscado: null, respuesta: null }]);
     assert.deepEqual(await mostrados(), []);
   });
 
@@ -568,7 +926,7 @@ describe('los otros tipos', () => {
     assert.deepEqual(res.body.data.textos, { publicar: textoDe('publicar'), parecidos: null, soltar: null });
   });
 
-  it('dataset: redacta sin archivo leído y muestra el archivo más nuevo para bajar', async () => {
+  it('dataset: redacta sin archivo leído y muestra el primer archivo para bajar', async () => {
     responder({
       elegir: eleccion({ tipo: 'dataset', dataset_id: D.paradas }),
       redactar: { texto: 'Las paradas están en el dataset Paradas de colectivo inventadas.', filas: [] }
@@ -577,8 +935,10 @@ describe('los otros tipos', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(sinReloj(res.body.data, posibles), {
       tipo: 'dataset', texto: 'Las paradas están en el dataset Paradas de colectivo inventadas.', redactado_por_ia: true,
-      sigue_con: null, dataset: datasetDe('paradas'), archivo: archivoDe('Paradas 2026', 'GeoJSON', '2026-05-01', '/archivos/paradas.geojson'),
-      filas: null, parecidos: [], textos: SIN_TEXTOS, cupo: { quedan: 9, limite: 10, aviso: null }
+      sigue_con: null, dataset: datasetDe('paradas'),
+      archivo: archivoDe('rec-par-geo', 'Paradas 2026', 'GeoJSON', '2026-05-01', '/archivos/paradas.geojson'),
+      // Con redacción y sin leer el archivo no van, aunque el dataset tenga dos (spec 2026-12-03, sección 5)
+      archivos_del_dataset: [], filas: null, parecidos: [], textos: SIN_TEXTOS, cupo: { quedan: 9, limite: 10, aviso: null }
     });
     assert.equal(datoDe(doble.pedidos[1], 'archivo'), null);
     assert.ok(!portal.pedidos.some((ruta) => ruta.startsWith('/archivos/')), 'no se bajó nada');
@@ -595,6 +955,7 @@ describe('los otros tipos', () => {
     assert.equal(data.texto, textoDe('fuera_de_tema'));
     assert.equal(data.respuesta_id, null);
     assert.equal(data.dataset, null);
+    assert.deepEqual(data.archivos_del_dataset, []);
     assert.deepEqual(await fallidas(), []);
     assert.deepEqual(await mostrados(), []);
     assert.equal(doble.pedidos.length, 1);
@@ -610,6 +971,7 @@ describe('los otros tipos', () => {
     assert.equal(data.redactado_por_ia, false);
     assert.deepEqual(data.dataset, datasetDe('directores'));
     assert.deepEqual(data.archivo, ARCHIVO_DIRECTORES());
+    assert.deepEqual(data.archivos_del_dataset, []);
     assert.equal(data.filas, null);
     assert.ok(portal.pedidos.includes('/archivos/directores-2026.csv'));
     assert.equal(doble.pedidos.length, 1);
@@ -622,6 +984,7 @@ describe('los otros tipos', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.data.tipo, 'sin_contexto');
     assert.equal(res.body.data.texto, textoDe('sin_contexto'));
+    assert.deepEqual(res.body.data.archivos_del_dataset, []);
     assert.deepEqual(await fallidas(), []);
   });
 });
@@ -636,6 +999,7 @@ describe('el respaldo', () => {
     assert.equal(data.texto, textoDe('respaldo'));
     assert.equal(data.redactado_por_ia, false);
     assert.equal(data.dataset, null);
+    assert.deepEqual(data.archivos_del_dataset, []);
     assert.ok(data.parecidos.length >= 1 && data.parecidos.length <= 3);
     assert.deepEqual(data.parecidos[0], parecidoDe('directores'));
     assert.ok(!renglonesDe(doble.pedidos[0], 'candidatos').some((c) => c.id === D.hoteles), 'el elegido no era candidato');
@@ -662,9 +1026,9 @@ describe('el respaldo', () => {
     assert.deepEqual(await mostrados(), [], 'el respaldo no cuenta como mostrado');
   });
 
-  it('una redacción inválida (una fila que no existe) da el respaldo con el dataset elegido primero', async () => {
+  it('una redacción inválida (un texto de más de 700 caracteres) da el respaldo con el dataset elegido primero', async () => {
     // El buscador trae primero las paradas: el elegido (los directores) igual va primero
-    responder({ elegir: eleccion({ buscar: ['directora'] }), redactar: { texto: 'Es Fulana.', filas: [7] } });
+    responder({ elegir: eleccion({ buscar: ['directora'] }), redactar: { texto: 'a'.repeat(701), filas: [0] } });
     const res = await preguntar({ pregunta: '¿Qué paradas de colectivo usan los directores generales?' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(renglonesDe(doble.pedidos[0], 'candidatos').map((c) => c.id), [D.paradas, D.directores]);
@@ -672,6 +1036,128 @@ describe('el respaldo', () => {
     assert.deepEqual(res.body.data.parecidos, [parecidoDe('directores'), parecidoDe('paradas')]);
     assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, errores: 1, ...TOKENS(2) }));
   });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 4: el respaldo muestra lo que trae la pregunta
+  describe('con datasets en la memoria', () => {
+    const memoria = () => [
+      { pregunta: '¿Dónde están las paradas?', respuesta: 'En el dataset de paradas.', dataset_id: D.paradas },
+      { pregunta: '¿Qué escuelas hay?', respuesta: 'Están en el dataset de escuelas.', dataset_id: D.escuelas }
+    ];
+    const PREGUNTA = '¿Quién es la directora general de Plazas?';
+
+    it('son los del buscador para la pregunta, no los de la memoria', async () => {
+      responder({ elegir: mensaje('{"tipo":"filas","dataset_id":') });
+      const res = await preguntar({ pregunta: PREGUNTA, memoria: memoria() });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      // Los de la memoria fueron candidatos (y primero), pero el respaldo no los muestra: no los trae la pregunta
+      assert.deepEqual(renglonesDe(doble.pedidos[0], 'candidatos').map((c) => c.id), [D.paradas, D.escuelas, D.directores]);
+      assert.equal(res.body.data.tipo, 'respaldo');
+      assert.deepEqual(res.body.data.parecidos, [parecidoDe('directores')]);
+    });
+
+    it('con un dataset ya elegido, ese primero y después los del buscador', async () => {
+      responder({ elegir: eleccion({ tipo: 'dataset', dataset_id: D.escuelas }), redactar: mensaje('{"texto": "cortada') });
+      const res = await preguntar({ pregunta: PREGUNTA, memoria: memoria() });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.deepEqual(res.body.data.parecidos, [parecidoDe('escuelas'), parecidoDe('directores')]);
+    });
+
+    it('con alcance, solo ese dataset', async () => {
+      responder({ elegir: mensaje('{"tipo":"filas","dataset_id":') });
+      const res = await preguntar({ pregunta: PREGUNTA, memoria: memoria(), dataset_id: D.paradas });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.data.tipo, 'respaldo');
+      assert.deepEqual(res.body.data.parecidos, [parecidoDe('paradas')]);
+    });
+
+    it('sin nada que traiga la pregunta, «no disponible», aunque haya datasets en la memoria', async () => {
+      responder({ elegir: mensaje('{"tipo":"filas","dataset_id":') });
+      const res = await preguntar({ pregunta: '¿Y el otro?', memoria: memoria() });
+      assert.equal(res.status, 503, JSON.stringify(res.body));
+      assert.deepEqual(res.body, NO_DISPONIBLE);
+    });
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 4: una salida apenas pasada se recorta, y un recorte no suma a «Errores»
+  it('una fila que no existe en la redacción se descarta: la frase se usa, sin el respaldo y sin sumar un error', async () => {
+    responder({
+      elegir: eleccion({ buscar: ['plazas inventadas'] }), redactar: { texto: 'Es la de Plazas Inventadas.', filas: [7, 0, 0] }
+    });
+    const res = await preguntar({ pregunta: PREGUNTA_DIRECTORA });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.tipo, 'filas');
+    assert.equal(res.body.data.texto, 'Es la de Plazas Inventadas.');
+    assert.deepEqual(res.body.data.filas, { columnas: COLUMNAS_DIRECTORES, filas: [FILA_FULANA] });
+    assert.deepEqual(await usoDeHoy(), usoCon({ preguntas: 1, llamadas: 2, redactadas: 1, ...TOKENS(2) }));
+  });
+});
+
+// Spec 2026-12-03-datito-mejoras-entrega-1, sección 6: cada salida del recorrido sabe qué respondió Datito (una clave de
+// RESPUESTAS_DE_DATITO) y lo firma en la marca de «¿Te sirvió?», con el archivo leído (el que se intentó leer, o en el que
+// buscó la persona) o null. Un «No» guarda los dos: el nombre, el formato y la URL del archivo salen del catálogo guardado. La
+// marca sigue sin llevar nada derivado de la pregunta
+describe('la marca dice qué respondió Datito y qué archivo leyó; un «No» lo guarda', () => {
+  const ESCUELAS = '¿Qué escuelas hay en Barrio Ficticio?';
+  const DIRECTORES_2026 = Object.freeze({ id: 'rec-dir-2026', archivo: 'Directores 2026', formato: 'CSV', ruta: '/archivos/directores-2026.csv' });
+  const casos = [
+    { clave: 'filas', elegir: () => eleccion({ buscar: ['plazas inventadas'] }), cuerpo: () => ({ pregunta: PREGUNTA_DIRECTORA }), leido: DIRECTORES_2026 },
+    {
+      clave: 'sin_filas', elegir: () => eleccion({ buscar: ['nadie inventado'] }), redactar: { texto: 'No la encontré.', filas: [] },
+      cuerpo: () => ({ pregunta: PREGUNTA_DIRECTORA }), leido: DIRECTORES_2026
+    },
+    // La clave sale de las filas que la tarjeta mostró: con filas encontradas y ninguna usada, la tarjeta no mostró ninguna
+    {
+      nombre: 'sin_filas, con filas encontradas y ninguna usada en la frase', clave: 'sin_filas',
+      elegir: () => eleccion({ buscar: ['plazas inventadas'] }), redactar: { texto: 'No la encontré.', filas: [] },
+      cuerpo: () => ({ pregunta: PREGUNTA_DIRECTORA }), leido: DIRECTORES_2026
+    },
+    // Sin leer el archivo: el que se ofrece para bajar no va en la marca
+    {
+      clave: 'dataset', elegir: () => eleccion({ tipo: 'dataset' }), redactar: { texto: 'Están en ese dataset.', filas: [] },
+      cuerpo: () => ({ pregunta: PREGUNTA_DIRECTORA }), leido: null
+    },
+    { clave: 'sin_archivo', elegir: () => eleccion({ dataset_id: D.hoteles }), cuerpo: () => ({ pregunta: '¿Qué hoteles hay?', dataset_id: D.hoteles }), leido: null },
+    {
+      clave: 'no_legible', elegir: () => eleccion({ dataset_id: D.escuelas, recurso_id: '2', buscar: ['barrio'] }),
+      cuerpo: () => ({ pregunta: ESCUELAS, dataset_id: D.escuelas }),
+      leido: { id: 'rec-esc-rota', archivo: 'Escuelas rota', formato: 'CSV', ruta: '/archivos/escuelas-rota.csv' }
+    },
+    { clave: 'no_esta', elegir: () => eleccion({ tipo: 'no_esta', dataset_id: null }), cuerpo: () => ({ pregunta: PREGUNTA_DIRECTORA }), leido: null },
+    {
+      nombre: 'no_esta, en el archivo que eligió la persona', clave: 'no_esta', elegir: () => eleccion({ tipo: 'no_esta', dataset_id: null }),
+      cuerpo: () => ({ pregunta: PREGUNTA_GUARDIA, dataset_id: D.guardias, recurso_id: 'rec-gua-2025-x' }),
+      leido: { id: 'rec-gua-2025-x', archivo: 'Planilla inventada 2025', formato: 'XLSX', ruta: '/archivos/planilla-2025.xlsx' }
+    },
+    {
+      clave: 'cuenta', elegir: () => eleccion({ tipo: 'cuenta', buscar: ['directora'] }),
+      cuerpo: () => ({ pregunta: '¿Cuántas directoras hay?', dataset_id: D.directores }), leido: DIRECTORES_2026
+    },
+    { clave: 'sin_contexto', elegir: () => eleccion({ tipo: 'sin_contexto', dataset_id: null }), cuerpo: () => ({ pregunta: '¿Y el otro?' }), leido: null },
+    { clave: 'respaldo', elegir: () => mensaje('{"tipo":'), cuerpo: () => ({ pregunta: PREGUNTA_DIRECTORA }), leido: null }
+  ];
+  for (const { nombre, clave, elegir, redactar, cuerpo, leido } of casos) {
+    it(nombre ?? clave, async () => {
+      responder({ elegir: elegir(), ...(redactar === undefined ? {} : { redactar }) });
+      const pedido = cuerpo();
+      const res = await preguntar(pedido);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const carga = cargaDe(res.body.data.respuesta_id);
+      assert.deepEqual(Object.keys(carga), ['h', 'd', 't', 'r']);
+      assert.equal(carga.t, clave);
+      assert.equal(carga.r, leido?.id ?? null);
+      // Un «No» guarda qué respondió y el archivo, con lo que dice el catálogo guardado
+      const antes = (await detalleDeFallidas()).length;
+      const voto = await votar({ respuesta_id: res.body.data.respuesta_id, pregunta: pedido.pregunta, util: false });
+      assert.deepEqual(voto.body, { success: true, data: { contado: true } });
+      const guardadas = await detalleDeFallidas();
+      assert.equal(guardadas.length, antes + 1);
+      assert.deepEqual(guardadas.at(-1), {
+        motivo: 'no_sirvio', archivo: leido?.archivo ?? null, formato: leido?.formato ?? null,
+        url: leido === null ? null : `${portal.url}${leido.ruta}`, buscado: null, respuesta: clave
+      });
+      assert.equal((await fallidas()).at(-1).dataset_id, carga.d);
+    });
+  }
 });
 
 describe('las fallas del modelo dan «no disponible» y suman un error', () => {
@@ -804,6 +1290,9 @@ describe('el pedido', () => {
       [{ pregunta: 'x'.repeat(301) }, 'pregunta'],
       [{ pregunta: 'Hola', memoria: [turno, turno, turno, turno] }, 'memoria'],
       [{ pregunta: 'Hola', dataset_id: String(D.directores) }, 'dataset_id'],
+      [{ pregunta: 'Hola', recurso_id: 'rec-dir-2026' }, 'recurso_id'],
+      [{ pregunta: 'Hola', dataset_id: D.directores, recurso_id: 'r'.repeat(65) }, 'recurso_id'],
+      [{ pregunta: 'Hola', memoria: [{ ...turno, recurso_id: 5 }] }, 'memoria'],
       [{ pregunta: 'Hola', persona: 'no-es-hex' }, 'persona']
     ];
     for (const [cuerpo, campo] of casos) {
@@ -933,6 +1422,35 @@ describe('¿Te sirvió?', () => {
     assert.equal((await usoDeHoy()).votos_si, 0);
   });
 
+  // Foco de la revisión, 1: una pestaña con la página de antes vota con la marca que recibió antes del despliegue
+  it('una marca de antes (solo la hora y el dataset) se sigue votando: guarda no_sirvio sin archivo ni respuesta', async () => {
+    const secreto = process.env.JWT_SECRET;
+    const carga = Buffer.from(JSON.stringify({ h: ahoraArgentina(), d: D.directores })).toString('base64url');
+    const deLaPregunta = hashDe(`pregunta:${taparDatosPersonales(PREGUNTA.trim())}`, secreto);
+    const deAntes = `${carga}.${hashDe(`marca:${carga}.${deLaPregunta}`, secreto)}`;
+    const res = await votar({ respuesta_id: deAntes, pregunta: PREGUNTA, util: false });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body, { success: true, data: { contado: true } });
+    assert.deepEqual(await fallidas(), [
+      { pregunta: 'Soy el [dato tapado]: ¿quién dirige Plazas Inventadas?', motivo: 'no_sirvio', dataset_id: D.directores }
+    ]);
+    assert.deepEqual(await detalleDeFallidas(), [{ motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: null, respuesta: null }]);
+    // Un voto por marca, como siempre
+    assert.deepEqual((await votar({ respuesta_id: deAntes, pregunta: PREGUNTA, util: true })).body, { success: true, data: { contado: false } });
+  });
+
+  it('un No sobre un dataset dado de baja después de responder: se guarda lo respondido, sin el archivo', async () => {
+    const respuestaId = await unaRespuesta();
+    try {
+      await query('UPDATE datasets SET activo = 0 WHERE id = ?', [D.directores]);
+      const res = await votar({ respuesta_id: respuestaId, pregunta: PREGUNTA, util: false });
+      assert.deepEqual(res.body, { success: true, data: { contado: true } });
+    } finally {
+      await query('UPDATE datasets SET activo = 1 WHERE id = ?', [D.directores]);
+    }
+    assert.deepEqual(await detalleDeFallidas(), [{ motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: null, respuesta: 'filas' }]);
+  });
+
   it('sin marca, con una marca ajena o vencida, con otra pregunta o sin util: 400 y nada guardado', async () => {
     const respuestaId = await unaRespuesta();
     const hace3Horas = ahoraArgentina(new Date(Date.now() - 3 * 60 * 60 * 1000));
@@ -985,6 +1503,26 @@ describe('la configuración', () => {
       [ahora])).insertId;
     const conDataset = (await query("INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id) VALUES (?, '¿Quién es Nadie?', 'sin_filas', ?)",
       [ahora, D.directores])).insertId;
+    // Con el archivo leído y lo buscado (spec 2026-12-03-datito-mejoras-entrega-1, 6), y una que no sirvió, con lo respondido
+    const URL_DIRECTORES = 'https://datos.comodoro.gov.ar/archivos/directores-2026.csv';
+    const conArchivo = (await query(
+      `INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id, archivo, formato, url, buscado)
+       VALUES (?, '¿Quién dirige Nadie Inventado?', 'sin_filas', ?, 'Directores 2026', 'CSV', ?, ?)`,
+      [ahora, D.directores, URL_DIRECTORES, JSON.stringify(['nadie inventado', 'tel [dato tapado]'])]
+    )).insertId;
+    const noSirvio = (await query(
+      `INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id, archivo, formato, url, respuesta)
+       VALUES (?, '¿Quién dirige Plazas Inventadas?', 'no_sirvio', ?, 'Directores 2026', 'CSV', ?, 'filas')`,
+      [ahora, D.directores, URL_DIRECTORES]
+    )).insertId;
+    // Los archivos que no se pudieron leer: de más a menos veces; uno de un dataset que ya no está (sin título)
+    await query(
+      `INSERT INTO datito_archivos_fallidos (recurso_id, motivo, dataset_id, nombre, formato, url, veces, ultima_at)
+       VALUES ('rec-esc-grande', 'tamano', ?, 'Escuelas grande', 'CSV', 'https://datos.comodoro.gov.ar/archivos/escuelas-grande.csv', 3, ?),
+              ('rec-sin-dataset', 'host', NULL, 'Archivo inventado', 'XLSX', 'https://otro.ejemplo.com/inventado.xlsx', 1, ?),
+              ('rec-esc-rota', 'roto', ?, 'Escuelas rota', 'CSV', 'https://datos.comodoro.gov.ar/archivos/escuelas-rota.csv', 5, ?)`,
+      [D.escuelas, ahora, ahora, D.escuelas, ahora]
+    );
 
     const res = await leerConfig();
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -998,15 +1536,37 @@ describe('la configuración', () => {
             { dataset_id: D.directores, titulo: FIJOS.directores.titulo, veces: 3 },
             { dataset_id: D.paradas, titulo: FIJOS.paradas.titulo, veces: 1 }
           ],
+          // Las más nuevas primero; las guardadas antes del despliegue, sin archivo leído, búsqueda ni respuesta
           fallidas: [
-            { id: conDataset, creada: ahora, pregunta: '¿Quién es Nadie?', motivo: 'sin_filas', dataset_id: D.directores, titulo: FIJOS.directores.titulo },
-            { id: sinDataset, creada: ahora, pregunta: '¿Dónde hay ferias inventadas?', motivo: 'no_esta', dataset_id: null, titulo: null }
+            { id: noSirvio, creada: ahora, pregunta: '¿Quién dirige Plazas Inventadas?', motivo: 'no_sirvio', dataset_id: D.directores,
+              titulo: FIJOS.directores.titulo, archivo: 'Directores 2026', formato: 'CSV', url: URL_DIRECTORES, buscado: [], respuesta: 'filas' },
+            { id: conArchivo, creada: ahora, pregunta: '¿Quién dirige Nadie Inventado?', motivo: 'sin_filas', dataset_id: D.directores,
+              titulo: FIJOS.directores.titulo, archivo: 'Directores 2026', formato: 'CSV', url: URL_DIRECTORES,
+              buscado: ['nadie inventado', 'tel [dato tapado]'], respuesta: null },
+            { id: conDataset, creada: ahora, pregunta: '¿Quién es Nadie?', motivo: 'sin_filas', dataset_id: D.directores, titulo: FIJOS.directores.titulo,
+              archivo: null, formato: null, url: null, buscado: [], respuesta: null },
+            { id: sinDataset, creada: ahora, pregunta: '¿Dónde hay ferias inventadas?', motivo: 'no_esta', dataset_id: null, titulo: null,
+              archivo: null, formato: null, url: null, buscado: [], respuesta: null }
           ],
-          fallidas_total: 2
+          fallidas_total: 4,
+          archivos_fallidos: [
+            { recurso_id: 'rec-esc-rota', motivo: 'roto', dataset_id: D.escuelas, titulo: FIJOS.escuelas.titulo, nombre: 'Escuelas rota',
+              formato: 'CSV', url: 'https://datos.comodoro.gov.ar/archivos/escuelas-rota.csv', veces: 5, ultima: ahora },
+            { recurso_id: 'rec-esc-grande', motivo: 'tamano', dataset_id: D.escuelas, titulo: FIJOS.escuelas.titulo, nombre: 'Escuelas grande',
+              formato: 'CSV', url: 'https://datos.comodoro.gov.ar/archivos/escuelas-grande.csv', veces: 3, ultima: ahora },
+            { recurso_id: 'rec-sin-dataset', motivo: 'host', dataset_id: null, titulo: null, nombre: 'Archivo inventado',
+              formato: 'XLSX', url: 'https://otro.ejemplo.com/inventado.xlsx', veces: 1, ultima: ahora }
+          ]
         }
       })
     });
     assert.ok(!JSON.stringify(res.body).includes(CLAVE_DE_PRUEBA), 'nunca la clave');
+  });
+
+  it('GET sin archivos que no se pudieron leer: la lista vacía', async () => {
+    const res = await leerConfig();
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.data.resumen.archivos_fallidos, []);
   });
 
   it('GET sin la clave en el servidor: hay_clave false', async () => {
@@ -1226,10 +1786,10 @@ describe('responderPregunta, con un ahora fijo', () => {
       'Llegaste a las 2 preguntas de esta hora. Datito vuelve a las 11:00. Mientras tanto, el buscador de Datasets sigue andando.']);
   });
 
-  it('si no se puede contar el dataset mostrado ni guardar lo que falló, la respuesta sale igual (Ruling 44)', async () => {
+  it('si no se puede contar el dataset mostrado, guardar lo que falló ni anotar un archivo que no se pudo leer, la respuesta sale igual (Ruling 44)', async () => {
     const deps = depsDePrueba();
     const falla = async () => { throw new Error('la base se cayó'); };
-    deps.datos = { ...datos, sumarMostrado: falla, guardarFallida: falla };
+    deps.datos = { ...datos, sumarMostrado: falla, guardarFallida: falla, sumarArchivoFallido: falla };
     responder({ elegir: eleccion({ buscar: ['nadie inventado'] }), redactar: { texto: 'No encontré esa persona.', filas: [] } });
     const conFilas = await servicio.responderPregunta({
       pedido: pedidoDe({ datasetId: D.directores }), esAdmin: false, ip: '192.0.2.11', ahora: AHORA
@@ -1240,8 +1800,17 @@ describe('responderPregunta, con un ahora fijo', () => {
     const noEsta = await servicio.responderPregunta({ pedido: pedidoDe(), esAdmin: false, ip: '192.0.2.11', ahora: AHORA }, deps);
     assert.equal(noEsta.status, 200, JSON.stringify(noEsta.cuerpo));
     assert.equal(noEsta.cuerpo.data.tipo, 'no_esta');
+    // Un archivo que el portal no da: «No pude abrir…» igual
+    responder({ elegir: eleccion({ dataset_id: D.escuelas, recurso_id: '2', buscar: ['barrio'] }) });
+    const noLegible = await servicio.responderPregunta({
+      pedido: pedidoDe({ pregunta: '¿Qué escuelas hay en Barrio Ficticio?', datasetId: D.escuelas }), esAdmin: false, ip: '192.0.2.11',
+      ahora: AHORA
+    }, deps);
+    assert.equal(noLegible.status, 200, JSON.stringify(noLegible.cuerpo));
+    assert.equal(noLegible.cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: 'Escuelas rota' }));
     assert.deepEqual(await fallidas(), []);
     assert.deepEqual(await mostrados(), []);
+    assert.deepEqual(await archivosFallidos(), []);
     assert.equal((await usoDel('2026-11-30')).errores, 0, 'no es un error del modelo');
   });
 
@@ -1252,6 +1821,154 @@ describe('responderPregunta, con un ahora fijo', () => {
     }, depsDePrueba({ ahora: '2026-11-30 23:40:00' }));
     assert.equal(status, 200);
     assert.deepEqual(cuerpo.data.cupo, { quedan: 9, limite: 10, vuelve_a: '00:00', aviso: null });
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 8: la lectura de otro archivo ocupa el lugar. Es de ese momento
+  it('la lectura ocupada dice lo que pasa: el dataset, el archivo para bajar y los otros archivos, sin marca y sin contar un archivo no leído', async () => {
+    responder({ elegir: eleccion({ dataset_id: D.guardias, buscar: ['sector norte'] }), redactar: { texto: 'La cubre Persona Inventada Nueva.', filas: [0] } });
+    const deps = depsDePrueba();
+    // Sin esperar los 5 s del candado: ocupado es ocupado
+    deps.datos = { ...datos, conCandado: (nombre, _espera, fn) => datos.conCandado(nombre, 0, fn) };
+    const preguntarAhora = (ip) => servicio.responderPregunta({
+      pedido: pedidoDe({ pregunta: PREGUNTA_GUARDIA, datasetId: D.guardias }), esAdmin: false, ip, ahora: AHORA
+    }, deps);
+    const conexion = await db().getConnection();
+    try {
+      const [[{ tomado }]] = await conexion.query("SELECT GET_LOCK('rpad_datito_lectura', 0) AS tomado");
+      assert.equal(Number(tomado), 1);
+      const { status, cuerpo } = await preguntarAhora('192.0.2.20');
+      assert.equal(status, 200, JSON.stringify(cuerpo));
+      assert.deepEqual(cuerpo.data, {
+        tipo: 'dataset', texto: 'Estoy leyendo otro archivo en este momento. Probá de nuevo en unos segundos.', redactado_por_ia: false,
+        sigue_con: null, dataset: datasetDe('guardias'), archivo: ARCHIVO_DE_GUARDIAS(2026),
+        // Los archivos del dataset, sin ninguno marcado: no se leyó ninguno
+        archivos_del_dataset: ARCHIVOS_DE_GUARDIAS(null), filas: null, parecidos: [], textos: SIN_TEXTOS,
+        cupo: { quedan: 9, limite: 10, vuelve_a: '11:00', aviso: null },
+        // Sin «¿Te sirvió?»: no es una falla del dato
+        respuesta_id: null
+      });
+      assert.equal(doble.pedidos.length, 1, 'sin la llamada 2');
+      assert.deepEqual(bajados(), []);
+    } finally {
+      await conexion.query("SELECT RELEASE_LOCK('rpad_datito_lectura')");
+      conexion.release();
+    }
+    assert.deepEqual(await usoDel('2026-11-30'), usoCon({ preguntas: 1, llamadas: 1, ...TOKENS(1) }), 'no suma a los archivos no leídos');
+    assert.deepEqual(await fallidas(), []);
+    assert.equal(Number((await query('SELECT COUNT(*) AS n FROM datito_archivos_fallidos'))[0].n), 0);
+    // No se recuerda: con el candado suelto, la misma pregunta lee el archivo
+    const despues = await preguntarAhora('192.0.2.21');
+    assert.equal(despues.cuerpo.data.tipo, 'filas');
+    assert.deepEqual(despues.cuerpo.data.filas, { columnas: COLUMNAS_GUARDIAS_XLSX, filas: [filaDelXlsx(2026)] });
+  });
+
+  it('lo inesperado al leer el archivo sigue como «No pude abrir…», con el archivo marcado, y no se recuerda (tampoco un archivo fuera del portal)', async () => {
+    responder({ elegir: eleccion({ buscar: ['plazas inventadas'] }) });
+    for (const [caso, error] of [['un error cualquiera', () => new Error('algo inesperado')], ['fuera del portal', () => new ArchivoNoLegible('host')]]) {
+      await query('DELETE FROM datito_uso');
+      await query('DELETE FROM datito_archivos_fallidos');
+      const deps = depsDePrueba();
+      let bajadas = 0;
+      deps.archivos = { ...deps.archivos, bajar: async () => { bajadas++; throw error(); } };
+      // Lo inesperado ni se intenta anotar (no es del archivo); un archivo fuera del portal, sí
+      const anotados = [];
+      deps.datos = { ...datos, sumarArchivoFallido: async (archivo, hora) => { anotados.push(archivo.motivo); return datos.sumarArchivoFallido(archivo, hora); } };
+      for (const ip of ['192.0.2.30', '192.0.2.31']) {
+        const { status, cuerpo } = await servicio.responderPregunta({
+          pedido: pedidoDe({ datasetId: D.directores }), esAdmin: false, ip, ahora: AHORA
+        }, deps);
+        assert.equal(status, 200, caso);
+        assert.equal(cuerpo.data.tipo, 'dataset', caso);
+        assert.equal(cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: 'Directores 2026' }), caso);
+        assert.deepEqual(cuerpo.data.archivo, ARCHIVO_DIRECTORES(), caso);
+        assert.deepEqual(cuerpo.data.archivos_del_dataset, ARCHIVOS_DE_DIRECTORES('rec-dir-2026'), caso);
+        assert.match(cuerpo.data.respuesta_id, MARCA, caso);
+      }
+      assert.equal(bajadas, 2, `${caso}: la segunda lo vuelve a probar`);
+      assert.equal((await usoDel('2026-11-30')).archivos_no_leidos, 2, caso);
+      // Un archivo fuera del portal suma en los archivos que no se pudieron leer, cada vez; lo inesperado no es del archivo
+      assert.deepEqual(await archivosFallidos(), caso === 'fuera del portal' ? [DIRECTORES_FALLIDO('host', 2)] : [], caso);
+      assert.deepEqual(anotados, caso === 'fuera del portal' ? ['host', 'host'] : [], caso);
+    }
+  });
+
+  it('un motivo de lectura que no es de la lista se toma como un archivo roto: no pasa por la lectura ocupada, y se recuerda', async () => {
+    responder({ elegir: eleccion({ buscar: ['plazas inventadas'] }) });
+    const deps = depsDePrueba();
+    let bajadas = 0;
+    deps.archivos = { ...deps.archivos, bajar: async () => { bajadas++; throw new ArchivoNoLegible('ocupada'); } };
+    for (const ip of ['192.0.2.35', '192.0.2.36']) {
+      const { cuerpo } = await servicio.responderPregunta({ pedido: pedidoDe({ datasetId: D.directores }), esAdmin: false, ip, ahora: AHORA }, deps);
+      assert.equal(cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: 'Directores 2026' }));
+      assert.match(cuerpo.data.respuesta_id, MARCA);
+    }
+    assert.equal(bajadas, 1);
+    assert.equal((await usoDel('2026-11-30')).archivos_no_leidos, 2);
+    assert.deepEqual(await archivosFallidos(), [DIRECTORES_FALLIDO('roto', 2)]);
+  });
+
+  describe('«Buscar en este»', () => {
+    it('el catálogo se carga una sola vez, antes de los cupos, y el recorrido lo reusa; con un archivo que no existe, 404 sin contar', async () => {
+      responder({ elegir: eleccion({ dataset_id: D.guardias, buscar: ['sector norte'] }) });
+      const deps = depsDePrueba();
+      const orden = [];
+      const { cargar } = deps.catalogo;
+      deps.catalogo = { ...deps.catalogo, cargar: async () => { orden.push('catalogo'); return cargar(); } };
+      deps.datos = { ...datos, usarCupos: async (...argumentos) => { orden.push('cupos'); return datos.usarCupos(...argumentos); } };
+      const con = (cambios) => servicio.responderPregunta({
+        pedido: pedidoDe({ pregunta: PREGUNTA_GUARDIA, datasetId: D.guardias, ...cambios }), esAdmin: false, ip: '192.0.2.40', ahora: AHORA
+      }, deps);
+
+      const leida = await con({ recursoId: 'rec-gua-2025-c' });
+      assert.equal(leida.status, 200, JSON.stringify(leida.cuerpo));
+      assert.deepEqual(leida.cuerpo.data.archivo, ARCHIVO_DE_GUARDIAS(2025, 'CSV'));
+      assert.deepEqual(orden, ['catalogo', 'cupos']);
+
+      orden.length = 0;
+      assert.deepEqual(await con({ recursoId: 'rec-dir-2026' }),
+        { status: 404, cuerpo: { success: false, error: 'No existe ese archivo en este dataset.' } });
+      assert.deepEqual(orden, ['catalogo'], 'sin contar la pregunta');
+
+      // Sin un archivo pedido, como siempre: la pregunta se cuenta y después se carga el catálogo
+      orden.length = 0;
+      assert.equal((await con({})).status, 200);
+      assert.deepEqual(orden, ['cupos', 'catalogo']);
+      assert.equal((await con({ recursoId: null })).status, 200);
+      assert.deepEqual(orden, ['cupos', 'catalogo', 'cupos', 'catalogo']);
+    });
+
+    // Foco de la revisión, 4: el archivo de la respuesta más allá de los 8 primeros del dataset
+    it('con más de 8 tablas y la leída novena, igual aparece marcada entre los archivos del dataset', async () => {
+      responder({ elegir: eleccion({ dataset_id: D.presupuesto, buscar: ['valor inventado'] }), redactar: { texto: 'Dice «valor inventado».', filas: [0] } });
+      // Diez tablas distintas (sin año: vale el de carga), de la más nueva a la más vieja por el día de carga
+      const recursos = Array.from({ length: 10 }, (_, i) => ({
+        id: `rec-tabla-${i}`, nombre: `Tabla inventada ${'ABCDEFGHIJ'[i]}`, formato: 'CSV', url: `${portal.url}/archivos/tabla-${i}.csv`,
+        cargado: `2026-01-${String(20 - i)}`, modificado: null, columnas: []
+      }));
+      const dataset = {
+        id: D.presupuesto, titulo: FIJOS.presupuesto.titulo, area: AREAS.pruebas.nombre, area_superior: null, descripcion: 'Inventado.',
+        estado: 'actualizado', etiquetas: [], grupos: [], temas: [], ultima_actualizacion: null, datos_al: null, proxima_actualizacion: null,
+        url_portal: null, recursos
+      };
+      const deps = depsDePrueba({ catalogo: { cargar: async () => ({ catalogo: [dataset], indice: armarIndice([dataset]) }), existe: async () => true } });
+      deps.archivos = { ...deps.archivos, bajar: async () => Buffer.from('dato\nvalor inventado\n') };
+      const { status, cuerpo } = await servicio.responderPregunta({
+        pedido: pedidoDe({ pregunta: '¿Qué dice la tabla?', datasetId: D.presupuesto, recursoId: 'rec-tabla-8' }), esAdmin: false,
+        ip: '192.0.2.41', ahora: AHORA
+      }, deps);
+      assert.equal(status, 200, JSON.stringify(cuerpo));
+      assert.equal(cuerpo.data.tipo, 'filas');
+      assert.equal(cuerpo.data.archivo.id, 'rec-tabla-8');
+      assert.deepEqual(cuerpo.data.filas, { columnas: ['dato'], filas: [['valor inventado']] });
+      // Hasta 8 renglones: los siete primeros y, en el último lugar, el de la respuesta
+      assert.deepEqual(cuerpo.data.archivos_del_dataset.map((archivo) => [archivo.id, archivo.este]), [
+        ['rec-tabla-0', false], ['rec-tabla-1', false], ['rec-tabla-2', false], ['rec-tabla-3', false], ['rec-tabla-4', false],
+        ['rec-tabla-5', false], ['rec-tabla-6', false], ['rec-tabla-8', true]
+      ]);
+      // Al modelo fue solo ese archivo, con el id corto "1"
+      assert.deepEqual(renglonesDe(doble.pedidos[0], 'candidatos')[0].archivos,
+        [{ id: '1', nombre: 'Tabla inventada I', formato: 'CSV', cargado: '2026-01-12' }]);
+    });
   });
 });
 
@@ -1282,13 +1999,15 @@ describe('lo que va al modelo para elegir (Ruling 65)', () => {
     }, deps);
     assert.equal(status, 200);
     const [candidato] = renglonesDe(doble.pedidos[0], 'candidatos');
-    assert.deepEqual(candidato.archivos.map((archivo) => archivo.id), ['rec-9', 'rec-8', 'rec-7', 'rec-6', 'rec-5', 'rec-4', 'rec-3', 'rec-2']);
-    assert.equal(candidato.archivos[0].nombre, cortado('A'));
+    // Los ids cortos, del "1" al "8": el lugar de cada archivo, del más nuevo al más viejo (el 9 y el 8 primero)
+    assert.deepEqual(candidato.archivos.map((archivo) => archivo.id), ['1', '2', '3', '4', '5', '6', '7', '8']);
+    assert.deepEqual(candidato.archivos.map((archivo) => archivo.nombre),
+      [cortado('A'), 'Archivo 8', 'Archivo 7', 'Archivo 6', 'Archivo 5', 'Archivo 4', 'Archivo 3', 'Archivo 2']);
     assert.deepEqual(candidato.archivos[1].columnas, [cortado('C'), 'corta']);
-    assert.equal(candidato.archivos[2].nombre, 'Archivo 7');
+    assert.deepEqual(Object.keys(candidato.archivos[0]), ['id', 'nombre', 'formato', 'cargado'], 'sin columnas, sin la clave');
   });
 
-  it('a igual día de carga, primero el año más nuevo del nombre; con el mismo, el orden del portal (como elegirArchivo)', async () => {
+  it('el período manda, aunque se haya cargado antes; con el mismo, el día de carga y el orden del portal (como el que se lee)', async () => {
     responder({ elegir: eleccion({ tipo: 'fuera_de_tema', dataset_id: null }) });
     // Un Consulados inventado: el listado más viejo, primero en el portal; y los gemelos XLSX y CSV del mismo día
     const recurso = (id, nombre, formato, cargado) => ({
@@ -1313,7 +2032,12 @@ describe('lo que va al modelo para elegir (Ruling 65)', () => {
     }, deps);
     assert.equal(status, 200);
     const [candidato] = renglonesDe(doble.pedidos[0], 'candidatos');
-    assert.deepEqual(candidato.archivos.map((archivo) => archivo.id), ['rec-2025', 'rec-2025-csv', 'rec-2021', 'rec-sin-anio', 'rec-viejo']);
+    // «Consulados 2026», cargado en 2024, va primero; «Consulados», sin año, vale su año de carga (2025) y sigue a los 2025 por
+    // el orden del portal; el 2021, al final
+    assert.deepEqual(candidato.archivos.map((archivo) => [archivo.id, archivo.nombre, archivo.formato]), [
+      ['1', 'Consulados 2026', 'CSV'], ['2', 'Consulados 2025 - Listado', 'XLSX'], ['3', 'Consulados 2025 - Listado', 'CSV'],
+      ['4', 'Consulados', 'CSV'], ['5', 'Consulados 2021 - Listado', 'XLSX']
+    ]);
   });
 });
 
@@ -1327,6 +2051,46 @@ describe('registrarVoto, con un ahora fijo', () => {
       { datos, secreto: SECRETO });
     assert.deepEqual(justa, { status: 200, cuerpo: { success: true, data: { contado: true } } });
     assert.equal((await usoDel('2026-11-30')).votos_si, 1);
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 6: el archivo del «No» sale del catálogo guardado (catalogo.archivo, el
+  // archivoGuardado de datitoCatalogo.js), por el dataset y el archivo de la marca
+  it('un No pide al catálogo guardado el archivo de la marca; si no lo tiene o falla, se guarda lo respondido sin el archivo', async () => {
+    const pedidos = [];
+    const conCatalogo = (archivo) => ({ archivo: async (...argumentos) => { pedidos.push(argumentos); return archivo(); } });
+    const URL_INVENTADA = 'https://datos.comodoro.gov.ar/archivos/inventado.csv';
+    const votarNo = (pregunta, marca, catalogoDelVoto, util = false) => servicio.registrarVoto(
+      { respuesta_id: marca, pregunta, util, ahora: '2026-11-30 10:30:00' }, { datos, secreto: SECRETO, catalogo: catalogoDelVoto }
+    );
+    const marcaCon = (pregunta, respuesta, recursoId) => firmarRespuesta(
+      { ahora: AHORA, datasetId: D.directores, pregunta, respuesta, recursoId }, SECRETO
+    );
+    const CONTADO = { status: 200, cuerpo: { success: true, data: { contado: true } } };
+
+    assert.deepEqual(await votarNo('Una', marcaCon('Una', 'filas', 'rec-dir-2026'),
+      conCatalogo(() => ({ nombre: 'Directores inventados', formato: 'CSV', url: URL_INVENTADA }))), CONTADO);
+    assert.deepEqual(pedidos, [[D.directores, 'rec-dir-2026']]);
+    // Sin el archivo en el catálogo guardado (un dataset dado de baja) y con el catálogo caído
+    assert.deepEqual(await votarNo('Dos', marcaCon('Dos', 'no_legible', 'rec-dir-2026'), conCatalogo(() => null)), CONTADO);
+    assert.deepEqual(await votarNo('Tres', marcaCon('Tres', 'cuenta', 'rec-dir-2026'),
+      conCatalogo(() => { throw new Error('la base se cayó'); })), CONTADO);
+    assert.equal(pedidos.length, 3);
+    // Sin archivo en la marca, un Sí o una marca de antes, no se le pide nada
+    assert.deepEqual(await votarNo('Cuatro', marcaCon('Cuatro', 'respaldo', null), conCatalogo(() => null)), CONTADO);
+    assert.deepEqual(await votarNo('Cinco', marcaCon('Cinco', 'filas', 'rec-dir-2026'), conCatalogo(() => null), true), CONTADO);
+    const carga = Buffer.from(JSON.stringify({ h: AHORA, d: D.directores })).toString('base64url');
+    const deAntes = `${carga}.${hashDe(`marca:${carga}.${hashDe('pregunta:Seis', SECRETO)}`, SECRETO)}`;
+    assert.deepEqual(await votarNo('Seis', deAntes, conCatalogo(() => null)), CONTADO);
+    assert.equal(pedidos.length, 3);
+
+    assert.deepEqual(await detalleDeFallidas(), [
+      { motivo: 'no_sirvio', archivo: 'Directores inventados', formato: 'CSV', url: URL_INVENTADA, buscado: null, respuesta: 'filas' },
+      { motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: null, respuesta: 'no_legible' },
+      { motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: null, respuesta: 'cuenta' },
+      { motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: null, respuesta: 'respaldo' },
+      { motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: null, respuesta: null }
+    ]);
+    assert.deepEqual((await fallidas()).map((fila) => fila.dataset_id), Array(5).fill(D.directores));
   });
 });
 
@@ -1415,6 +2179,29 @@ describe('los archivos en la memoria del proceso (Rulings 60 y 64)', () => {
     assert.deepEqual(await query('SELECT recurso_id FROM datito_archivos'), []);
     assert.equal((await usoDel('2026-11-30')).archivos_no_leidos, 2);
     assert.equal(doble.pedidos.length, 2, 'sin la llamada 2');
+    // La tabla demasiado grande es «tamano», como lo bajado de más (spec 2026-12-03, sección 6)
+    assert.deepEqual(await archivosFallidos(), [DIRECTORES_FALLIDO('tamano', 2)]);
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 6. La segunda pregunta responde desde la memoria de 15 minutos (salvo
+  // `host`, que no se recuerda): suma con el motivo guardado, no con otro
+  it('cada archivo que no se pudo leer suma 1 con su motivo en datito_archivos_fallidos, también desde la memoria de 15 minutos', async () => {
+    responder({ elegir: eleccion({ buscar: ['plazas inventadas'] }) });
+    for (const motivo of ['tamano', 'tiempo', 'formato', 'roto', 'host']) {
+      await query('DELETE FROM datito_archivos_fallidos');
+      servicio.olvidarLecturas();
+      const deps = depsDePrueba();
+      const cuenta = conBajadasContadas(deps, { falla: motivo });
+      for (const ahora of [AHORA, '2026-11-30 10:14:59']) {
+        const { status, cuerpo } = await preguntarConDeps(deps, { ahora });
+        assert.equal(status, 200, JSON.stringify(cuerpo));
+        assert.equal(cuerpo.data.texto, textoDe('archivo_no_legible', { nombre: 'Directores 2026' }), motivo);
+      }
+      assert.equal(cuenta.bajadas, motivo === 'host' ? 2 : 1, `${motivo}: la segunda ${motivo === 'host' ? 'lo vuelve a probar' : 'sale de la memoria'}`);
+      assert.deepEqual(await archivosFallidos(), [DIRECTORES_FALLIDO(motivo, 2)], motivo);
+      const [{ ultima }] = await query("SELECT DATE_FORMAT(ultima_at, '%Y-%m-%d %H:%i:%s') AS ultima FROM datito_archivos_fallidos");
+      assert.equal(ultima, '2026-11-30 10:14:59', `${motivo}: la última vez`);
+    }
   });
 
   it('un archivo que no se pudo leer no se vuelve a bajar por 15 minutos; lo demás, sí', async () => {
@@ -1451,8 +2238,11 @@ describe('los archivos en la memoria del proceso (Rulings 60 y 64)', () => {
     let avisar;
     const seisAdentro = new Promise((listo) => { avisar = listo; });
     let cupos = 0;
+    let cargas = 0;
     const deps = depsDePrueba();
     deps.datos = { ...datos, usarCupos: async (...argumentos) => { cupos++; return datos.usarCupos(...argumentos); } };
+    const { cargar } = deps.catalogo;
+    deps.catalogo = { ...deps.catalogo, cargar: async () => { cargas++; return cargar(); } };
     deps.modelo = {
       elegir: async () => {
         if (++adentro === 6) avisar();
@@ -1470,6 +2260,17 @@ describe('los archivos en la memoria del proceso (Rulings 60 y 64)', () => {
       const septima = await Promise.race([preguntarSinAlcance(), pausa(3000).then(() => 'colgada')]);
       assert.deepEqual(septima, { status: 429, cuerpo: { success: false, error: 'Demasiados pedidos. Probá de nuevo en un minuto.' } });
       assert.equal(cupos, 6, 'la séptima no cuenta');
+      // Tampoco un «Buscar en este»: su catálogo se carga antes de los cupos, pero no antes de esta barrera (la memoria del
+      // proceso se cuida igual), ni siquiera para responder que el archivo no existe
+      assert.equal(cargas, 6);
+      for (const recursoId of ['rec-dir-2026', 'rec-no-esta']) {
+        const otra = await servicio.responderPregunta({
+          pedido: pedidoDe({ datasetId: D.directores, recursoId }), esAdmin: false, ip: `198.51.100.${(ips40++ % 250) + 1}`, ahora: AHORA
+        }, deps);
+        assert.deepEqual(otra, { status: 429, cuerpo: { success: false, error: 'Demasiados pedidos. Probá de nuevo en un minuto.' } });
+      }
+      assert.equal(cargas, 6, 'con seis en curso, la séptima no carga el catálogo');
+      assert.equal(cupos, 6);
     } finally {
       soltar();
     }
@@ -1480,6 +2281,91 @@ describe('los archivos en la memoria del proceso (Rulings 60 y 64)', () => {
   });
 });
 
+// Los paquetes del portal con los recursos de Directores cambiados por `cambiar(recursos, url)`
+const conDirectores = (cambiar) => (url) => PAQUETES(url).map((paquete) => (paquete.name === 'directores-inventados'
+  ? { ...paquete, resources: cambiar(paquete.resources, url) } : paquete));
+
+describe('el archivo reemplazado en el portal (spec 2026-12-03-datito-mejoras-entrega-1, sección 8)', () => {
+  const CSV_NUEVO = 'nombre,cargo,area,observacion\nPerengana Inventada,Directora General,Plazas Inventadas,Nueva.\n';
+  const FILA_PERENGANA = ['Perengana Inventada', 'Directora General', 'Plazas Inventadas', 'Nueva.'];
+  const DIRECTORES_2026 = () => `${portal.url}/archivos/directores-2026.csv`;
+  const bajadas = () => portal.pedidos.filter((ruta) => ruta.startsWith('/archivos/')).length;
+  const busquedas = () => portal.pedidos.filter((ruta) => ruta.startsWith('/api/3/action/package_search')).length;
+  let ip = 0;
+  const preguntarA = async (ahora) => {
+    const { status, cuerpo } = await servicio.responderPregunta({
+      pedido: pedidoDe({ datasetId: D.directores }), esAdmin: false, ip: `203.0.113.${(ip++ % 250) + 1}`, ahora
+    }, depsDePrueba({ ahora }));
+    assert.equal(status, 200, JSON.stringify(cuerpo));
+    return cuerpo.data;
+  };
+  // Directores 2026, reemplazado en el portal: con otra URL o con otra hora de carga
+  const reemplazado = (cambios) => conDirectores((recursos, url) => recursos.map((recurso) => (recurso.id === 'rec-dir-2026'
+    ? { ...recurso, ...cambios(url) } : recurso)));
+  // El catálogo se vuelve a leer en la próxima pregunta (como si hubiera vencido)
+  const catalogoVencido = () => query('UPDATE datito_config SET catalogo_at = NULL WHERE id = 1');
+  const leidos = async () => (await query(
+    "SELECT recurso_id, url, DATE_FORMAT(leido_at, '%Y-%m-%d %H:%i:%s') AS leido_at FROM datito_archivos"
+  )).map((fila) => ({ ...fila }));
+
+  beforeEach(() => responder({ elegir: eleccion({ buscar: ['plazas inventadas'] }) }));
+
+  it('con otra URL, la caché no vale: se baja y se lee el archivo nuevo', async () => {
+    assert.deepEqual((await preguntarA(AHORA)).filas, { columnas: COLUMNAS_DIRECTORES, filas: [FILA_FULANA] });
+    assert.equal(bajadas(), 1);
+    const nueva = `${portal.url}/archivos/directores-2026-nuevo.csv`;
+    portal.cambiar({
+      paquetes: reemplazado((url) => ({ url: `${url}/archivos/directores-2026-nuevo.csv` })),
+      archivos: { ...ARCHIVOS, '/archivos/directores-2026-nuevo.csv': CSV_NUEVO }
+    });
+    await catalogoVencido();
+    const data = await preguntarA('2026-11-30 10:05:00');
+    assert.equal(busquedas(), 2);
+    assert.deepEqual(data.filas, { columnas: COLUMNAS_DIRECTORES, filas: [FILA_PERENGANA] });
+    assert.equal(data.archivo.url, nueva);
+    assert.equal(bajadas(), 2);
+    assert.deepEqual(await leidos(), [{ recurso_id: 'rec-dir-2026', url: nueva, leido_at: '2026-11-30 10:05:00' }]);
+    // La siguiente, de la caché nueva
+    assert.deepEqual((await preguntarA('2026-11-30 10:06:00')).filas.filas, [FILA_PERENGANA]);
+    assert.equal(bajadas(), 2);
+  });
+
+  it('con la misma URL y una carga en el portal posterior a la lectura, la caché no vale; con la lectura de después, sí', async () => {
+    assert.deepEqual((await preguntarA(AHORA)).filas.filas, [FILA_FULANA]);
+    assert.equal(bajadas(), 1);
+    // Reemplazado a las 10:03 de Argentina (13:03 en UTC, como lo guarda CKAN), en la misma URL
+    portal.cambiar({
+      paquetes: reemplazado(() => ({ last_modified: '2026-11-30T13:03:00.000000' })),
+      archivos: { ...ARCHIVOS, '/archivos/directores-2026.csv': CSV_NUEVO }
+    });
+    await catalogoVencido();
+    assert.deepEqual((await preguntarA('2026-11-30 10:05:00')).filas.filas, [FILA_PERENGANA]);
+    assert.equal(bajadas(), 2);
+    assert.deepEqual(await leidos(), [{ recurso_id: 'rec-dir-2026', url: DIRECTORES_2026(), leido_at: '2026-11-30 10:05:00' }]);
+    assert.deepEqual((await preguntarA('2026-11-30 10:06:00')).filas.filas, [FILA_PERENGANA]);
+    assert.equal(bajadas(), 2, 'leída después de la carga: vale');
+  });
+
+  it('un catálogo guardado antes del despliegue (recursos sin `modificado`): la caché compara solo la URL y nada se rompe', async () => {
+    const deAntes = PAQUETES(portal.url).map(catalogo.recortarPaquete)
+      .map(({ recursos, ...paquete }) => ({ ...paquete, recursos: recursos.map(({ modificado: _modificado, ...recurso }) => recurso) }));
+    await datos.guardarCatalogo(deAntes, AHORA);
+    const FILA_GUARDADA = ['Guardada Inventada', 'Directora General', 'Plazas Inventadas', 'Caché.'];
+    const guardada = { columnas: COLUMNAS_DIRECTORES, filas: [FILA_GUARDADA], cortado: false };
+    // Con la misma URL, la lectura guardada vale: ni se baja el archivo ni se pide el catálogo
+    await datos.guardarArchivo('rec-dir-2026', DIRECTORES_2026(), guardada, '2026-11-30 09:00:00');
+    assert.deepEqual((await preguntarA('2026-11-30 10:05:00')).filas, { columnas: COLUMNAS_DIRECTORES, filas: [FILA_GUARDADA] });
+    assert.equal(bajadas(), 0);
+    assert.equal(busquedas(), 0);
+    assert.deepEqual(await catalogo.archivoGuardado(D.directores, 'rec-dir-2026'),
+      { nombre: 'Directores 2026', formato: 'CSV', url: DIRECTORES_2026() });
+    // Guardada con otra URL, no vale (tampoco la copia de la memoria): se baja la del catálogo
+    await datos.guardarArchivo('rec-dir-2026', `${portal.url}/archivos/directores-2025.csv`, guardada, '2026-11-30 09:00:00');
+    assert.deepEqual((await preguntarA('2026-11-30 10:06:00')).filas, { columnas: COLUMNAS_DIRECTORES, filas: [FILA_FULANA] });
+    assert.equal(bajadas(), 1);
+  });
+});
+
 describe('el catálogo', () => {
   const contarBusquedas = () => portal.pedidos.filter((ruta) => ruta.startsWith('/api/3/action/package_search')).length;
 
@@ -1487,7 +2373,7 @@ describe('el catálogo', () => {
     const { catalogo: lista, indice } = await catalogo.catalogoDeDatito({ ahora: AHORA, base: portal.url });
     const porId = new Map(lista.map((d) => [d.id, d]));
     assert.ok(!porId.has(D.ferias), 'el dado de baja no está');
-    assert.equal(lista.length, 15, 'cinco activos y diez de relleno');
+    assert.equal(lista.length, 16, 'seis activos y diez de relleno');
     assert.deepEqual(porId.get(D.directores), {
       id: D.directores, slug: 'directores-inventados', titulo: FIJOS.directores.titulo, descripcion: FIJOS.directores.descripcion,
       area: AREAS.pruebas.nombre, area_superior: AREAS.pruebas.superior, estado: 'actualizado', temas: ['Economía y Finanzas'],
@@ -1495,16 +2381,16 @@ describe('el catálogo', () => {
       url_portal: urlDelPortal('directores-inventados'), etiquetas: ['funcionarios'], grupos: ['Gobierno inventado'],
       recursos: [
         { id: 'rec-dir-2026', nombre: 'Directores 2026', formato: 'CSV', url: `${portal.url}/archivos/directores-2026.csv`,
-          cargado: '2026-03-01', columnas: COLUMNAS_DIRECTORES },
+          cargado: '2026-03-01', modificado: '2026-03-01 22:30:00', columnas: COLUMNAS_DIRECTORES },
         { id: 'rec-dir-2025', nombre: 'Directores 2025', formato: 'CSV', url: `${portal.url}/archivos/directores-2025.csv`,
-          cargado: '2025-03-01', columnas: [] },
+          cargado: '2025-03-01', modificado: '2025-03-01 09:00:00', columnas: [] },
         { id: 'rec-dir-pdf', nombre: 'Organigrama', formato: 'PDF', url: `${portal.url}/archivos/organigrama.pdf`,
-          cargado: '2026-06-01', columnas: [] }
+          cargado: '2026-06-01', modificado: '2026-06-01 09:00:00', columnas: [] }
       ]
     });
     assert.deepEqual(porId.get(D.presupuesto).recursos, [], 'sin enlace al portal, sin recursos');
     assert.equal(porId.get(D.presupuesto).slug, null);
-    assert.equal(indice.n, 15);
+    assert.equal(indice.n, 16);
   });
 
   it('se lee del portal una vez cada 24 h', async () => {
@@ -1515,12 +2401,102 @@ describe('el catálogo', () => {
     assert.equal(contarBusquedas(), 2);
   });
 
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 8
+  it('la hora de carga de cada recurso, completa y en hora de Argentina: la de last_modified o, sin ella, la de created', () => {
+    const horasDe = (fechas) => {
+      const [recurso] = catalogo.recortarPaquete({
+        name: 'horas-inventadas', resources: [{ id: 'rec-hora', name: 'Horas', format: 'CSV', url: 'https://datos.test/h.csv', ...fechas }]
+      }).recursos;
+      return { cargado: recurso.cargado, modificado: recurso.modificado };
+    };
+    assert.deepEqual(horasDe({ last_modified: '2026-11-13T17:11:16.123456', created: '2026-01-02T10:00:00' }),
+      { cargado: '2026-11-13', modificado: '2026-11-13 14:11:16' });
+    assert.deepEqual(horasDe({ last_modified: null, created: '2026-03-02T01:30:00.000000' }),
+      { cargado: '2026-03-01', modificado: '2026-03-01 22:30:00' }, 'sin last_modified, la de created (en UTC, del día siguiente)');
+    assert.deepEqual(horasDe({ created: '2026-11-13T17:11' }), { cargado: '2026-11-13', modificado: '2026-11-13 14:11:00' });
+    assert.deepEqual(horasDe({ last_modified: '2026-11-13T17:11:16Z' }), { cargado: '2026-11-13', modificado: '2026-11-13 14:11:16' });
+    assert.deepEqual(horasDe({ last_modified: '2026-11-13T23:30:00-03:00' }), { cargado: '2026-11-13', modificado: '2026-11-13 23:30:00' });
+    assert.deepEqual(horasDe({}), { cargado: null, modificado: null });
+    assert.deepEqual(horasDe({ last_modified: 'ayer', created: 20261113 }), { cargado: null, modificado: null });
+  });
+
+  it('un catálogo guardado: `modificado` con la forma AAAA-MM-DD HH:MM:SS, o null (uno guardado antes del despliegue no lo tiene)', async () => {
+    const recurso = (id, cambios) => ({
+      id, nombre: `Archivo ${id}`, formato: 'CSV', url: `https://datos.test/${id}.csv`, cargado: '2026-11-13', columnas: [], ...cambios
+    });
+    const valores = { bien: '2026-11-13 14:11:16', iso: '2026-11-13T14:11:16', dia: '2026-11-13', numero: 20261113, sin_dia: '2026-02-30 10:00:00' };
+    await datos.guardarCatalogo([{
+      name: 'directores-inventados', etiquetas: [], grupos: [],
+      recursos: [...Object.entries(valores).map(([id, modificado]) => recurso(id, { modificado })), recurso('de_antes', {})]
+    }], AHORA);
+    const { catalogo: lista } = await catalogo.catalogoDeDatito({ ahora: AHORA, base: portal.url });
+    assert.equal(contarBusquedas(), 0, 'lo guardado está al día');
+    assert.deepEqual(lista.find((d) => d.id === D.directores).recursos.map(({ id, modificado }) => [id, modificado]), [
+      ['bien', '2026-11-13 14:11:16'], ['iso', null], ['dia', null], ['numero', null], ['sin_dia', null], ['de_antes', null]
+    ]);
+  });
+
+  it('un dataset cambiado en el RPAD después de leer el catálogo: la próxima pregunta lo vuelve a pedir, una sola vez; sin cambios, no', async () => {
+    responder({ elegir: eleccion({ tipo: 'fuera_de_tema', dataset_id: null }) });
+    let ip = 0;
+    const preguntarA = async (ahora) => {
+      const { status, cuerpo } = await servicio.responderPregunta({
+        pedido: pedidoDe(), esAdmin: false, ip: `203.0.113.${++ip}`, ahora
+      }, depsDePrueba({ ahora }));
+      assert.equal(status, 200, JSON.stringify(cuerpo));
+    };
+    const idsGuardados = async () => JSON.parse((await query(
+      "SELECT datos FROM datito_catalogo WHERE slug = 'directores-inventados'"
+    ))[0].datos).recursos.map((r) => r.id);
+    await preguntarA(AHORA);
+    assert.equal(contarBusquedas(), 1);
+    // El área sube un archivo nuevo al portal: sin nada registrado en el RPAD, sigue lo guardado
+    portal.cambiar({ paquetes: conDirectores((recursos, url) => [...recursos, {
+      id: 'rec-dir-2027', name: 'Directores 2027', format: 'CSV', url: `${url}/archivos/directores-2027.csv`, created: '2026-11-30T13:01:00'
+    }]) });
+    await preguntarA('2026-11-30 10:05:00');
+    assert.equal(contarBusquedas(), 1, 'sin cambios en el RPAD no lo pide');
+    // Se aprueba la actualización del dataset (a mano en la base de prueba, con la hora de ese momento)
+    try {
+      await query('UPDATE datasets SET descripcion = ?, updated_at = FROM_UNIXTIME(?) WHERE id = ?',
+        ['Nómina inventada, actualizada.', segundosDeArgentina('2026-11-30 10:07:00'), D.directores]);
+      await preguntarA('2026-11-30 10:10:00');
+      assert.equal(contarBusquedas(), 2, 'después del cambio lo pide');
+      assert.deepEqual(await idsGuardados(), ['rec-dir-2026', 'rec-dir-2025', 'rec-dir-pdf', 'rec-dir-2027']);
+      await preguntarA('2026-11-30 10:15:00');
+      assert.equal(contarBusquedas(), 2, 'una sola vez');
+    } finally {
+      await query('UPDATE datasets SET descripcion = ? WHERE id = ?', [FIJOS.directores.descripcion, D.directores]);
+    }
+  });
+
+  it('archivoGuardado: el nombre, el formato y la URL de un archivo del catálogo guardado, sin pedir nada al portal', async () => {
+    assert.equal(await catalogo.archivoGuardado(D.directores, 'rec-dir-2026'), null, 'sin catálogo guardado');
+    await catalogo.catalogoDeDatito({ ahora: AHORA, base: portal.url });
+    const pedidos = portal.pedidos.length;
+    assert.deepEqual(await catalogo.archivoGuardado(D.directores, 'rec-dir-2026'),
+      { nombre: 'Directores 2026', formato: 'CSV', url: `${portal.url}/archivos/directores-2026.csv` });
+    assert.deepEqual(await catalogo.archivoGuardado(D.paradas, 'rec-par-geo'),
+      { nombre: 'Paradas 2026', formato: 'GeoJSON', url: `${portal.url}/archivos/paradas.geojson` });
+    // Un recurso que no está o es de otro dataset; un dataset sin enlace al portal, dado de baja (fuera del catálogo de Datito)
+    // o que no existe; y lo que no es un id
+    const casos = [
+      [D.directores, 'rec-no-esta'], [D.directores, 'rec-par-geo'], [D.presupuesto, 'rec-dir-2026'], [D.ferias, 'rec-fer'],
+      [999999, 'rec-dir-2026'], [0, 'rec-dir-2026'], [-1, 'rec-dir-2026'], [String(D.directores), 'rec-dir-2026'], [1.5, 'rec-dir-2026'],
+      [D.directores, ''], [D.directores, null], [D.directores, ' rec-dir-2026']
+    ];
+    for (const [datasetId, recursoId] of casos) {
+      assert.equal(await catalogo.archivoGuardado(datasetId, recursoId), null, `${datasetId} ${recursoId}`);
+    }
+    assert.equal(portal.pedidos.length, pedidos, 'no pidió nada al portal');
+  });
+
   it('0 paquetes es una falla: no reemplaza lo guardado (Ruling 28)', async () => {
     await catalogo.catalogoDeDatito({ ahora: '2026-10-01 08:00:00', base: portal.url });
     portal.cambiar({ paquetes: [] });
     const { catalogo: lista } = await catalogo.catalogoDeDatito({ ahora: '2026-10-02 09:00:00', base: portal.url });
     assert.equal(lista.find((d) => d.id === D.directores).recursos.length, 3, 'sigue con lo guardado');
-    assert.equal(Number((await query('SELECT COUNT(*) AS n FROM datito_catalogo'))[0].n), 6);
+    assert.equal(Number((await query('SELECT COUNT(*) AS n FROM datito_catalogo'))[0].n), 7);
   });
 
   it('con el portal caído usa lo guardado y no vuelve a probar hasta 5 minutos después', async () => {
@@ -1545,7 +2521,7 @@ describe('el catálogo', () => {
       const { catalogo: lista } = await catalogo.catalogoDeDatito({ ahora: '2026-08-01 08:00:00', base: portal.url });
       assert.equal(contarBusquedas(), 0);
       assert.ok(lista.every((d) => d.recursos.length === 0));
-      assert.equal(lista.length, 15);
+      assert.equal(lista.length, 16);
     } finally {
       await conexion.query("SELECT RELEASE_LOCK('rpad_datito_catalogo')");
       conexion.release();

@@ -50,6 +50,27 @@ const MOTIVOS_DE_DATITO = Object.freeze({
   cuenta: Object.freeze(['Pide una cuenta', 'Pide una cuenta sobre ']),
   no_sirvio: Object.freeze(['No le sirvió la respuesta', 'No le sirvió la respuesta sobre '])
 });
+// Por qué no se pudo leer un archivo (MOTIVOS_DE_ARCHIVO del servidor, spec 2026-12-03-datito-mejoras-entrega-1, 6). `tamano` cubre lo
+// bajado, lo descomprimido, el GeoJSON y la tabla: por eso no dice cuántos MB
+const MOTIVOS_DE_ARCHIVO_DATITO = Object.freeze({
+  tamano: 'Es demasiado grande para abrirlo',
+  tiempo: 'Tardó más de 10 segundos',
+  formato: 'No tiene el formato que dice el portal',
+  roto: 'Está roto o no se pudo bajar',
+  host: 'Está fuera del portal'
+});
+// Qué respondió Datito en una pregunta que no sirvió (RESPUESTAS_DE_DATITO del servidor: un contrato, queda en la base)
+const RESPUESTAS_DE_DATITO_CONFIG = Object.freeze({
+  filas: 'Respondió con filas del archivo',
+  sin_filas: 'No encontró filas en el archivo',
+  dataset: 'Mostró el dataset',
+  sin_archivo: 'Mostró el dataset, sin un archivo para abrir',
+  no_legible: 'No pudo abrir el archivo',
+  no_esta: 'No lo encontró',
+  cuenta: 'Mostró el archivo para bajar',
+  sin_contexto: 'Pidió la pregunta completa',
+  respaldo: 'Mostró lo más parecido'
+});
 // Los textos de la pestaña. Los de la spec (7) van tal cual
 const TEXTOS_DE_DATITO_CONFIG = Object.freeze({
   ayuda_del_estado: 'Piloto: solo lo ve administración con la sesión iniciada.',
@@ -58,6 +79,8 @@ const TEXTOS_DE_DATITO_CONFIG = Object.freeze({
   nota_del_gasto: 'Estimado, sin impuestos. El gasto real está en la Consola de Anthropic.',
   sin_consultados: 'En los últimos 30 días Datito no mostró ningún dataset.',
   sin_fallidas: 'No hay preguntas guardadas de los últimos 90 días.',
+  sin_archivos_fallidos: 'No hubo archivos que no se pudieran leer en los últimos 90 días.',
+  otra_pestana: ' (se abre en otra pestaña)',
   sin_cambios: 'No hay cambios para guardar.',
   guardado: 'Cambios guardados',
   borrada: 'Pregunta borrada.',
@@ -71,6 +94,8 @@ const ICONOS_DE_DATITO_CONFIG = Object.freeze({
   cargada: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
   falta: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
 });
+// Ícono de Lucide (external-link), decorativo: el texto para lectores de pantalla dice «se abre en otra pestaña»
+const ICONO_AFUERA_DATITO = '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
 const SPINNER_DE_DATITO = '<div class="loading"><div class="spinner"></div></div>';
 
 // =====================================================
@@ -211,6 +236,48 @@ const motivoDeFallida = (fallida) => {
   return titulo === null ? sinDataset : `${conDataset}${titulo}`;
 };
 
+// Un archivo del portal: su nombre enlazado a su URL (solo https://, en otra pestaña) y su formato entre paréntesis. Un recurso sin
+// nombre en el portal (el servidor lo guarda vacío) muestra su formato en lugar del nombre; sin URL https://, el nombre va como texto.
+// '' si no hay ni nombre ni formato
+const htmlDelArchivoDatito = (nombre, formato, url) => {
+  const nombreTexto = textoDatito(nombre);
+  const formatoTexto = textoDatito(formato);
+  const visible = nombreTexto || formatoTexto;
+  if (visible === '') return '';
+  const segura = typeof url === 'string' && /^https:\/\/\S+$/.test(url) ? url : null;
+  const entreParentesis = nombreTexto && formatoTexto ? ` <span class="dc-formato">(${escDatito(formatoTexto)})</span>` : '';
+  const enlace = segura === null
+    ? `<span class="dc-archivo-nombre">${escDatito(visible)}</span>`
+    : `<a class="dc-enlace" href="${escDatito(segura)}" target="_blank" rel="noopener noreferrer">${escDatito(visible)}${ICONO_AFUERA_DATITO}<span class="sr-only">${escDatito(TEXTOS_DE_DATITO_CONFIG.otra_pestana)}</span></a>`;
+  return enlace + entreParentesis;
+};
+
+// Lo que se sabe de una pregunta guardada, debajo del motivo. sin_filas: el archivo leído y lo que se buscó en él (cada texto entre
+// comillas, en una etiqueta). no_sirvio: qué respondió Datito, en palabras, y el archivo si hubo (en no_legible, es el que no se pudo
+// abrir). no_esta: el archivo, si lo tiene (el de «Buscar en este»). Los demás motivos y las filas de antes, sin detalle. Una clave
+// de respuesta que no se conoce no se muestra
+const htmlDelDetalleDeFallida = (fallida) => {
+  const motivo = textoDatito(fallida?.motivo);
+  const renglones = [];
+  const conocida = typeof fallida?.respuesta === 'string' && Object.hasOwn(RESPUESTAS_DE_DATITO_CONFIG, fallida.respuesta);
+  const respuesta = motivo === 'no_sirvio' && conocida ? fallida.respuesta : null;
+  if (respuesta !== null) {
+    renglones.push(`<span class="dc-detalle">${escDatito(RESPUESTAS_DE_DATITO_CONFIG[respuesta])}</span>`);
+  }
+  if (motivo === 'sin_filas' || motivo === 'no_sirvio' || motivo === 'no_esta') {
+    const archivo = typeof fallida.archivo === 'string' ? htmlDelArchivoDatito(fallida.archivo, fallida.formato, fallida.url) : '';
+    if (archivo !== '') {
+      const rotulo = respuesta === 'no_legible' ? 'Archivo que no se pudo abrir:' : 'Archivo leído:';
+      renglones.push(`<span class="dc-detalle"><span class="dc-rotulo">${rotulo}</span> ${archivo}</span>`);
+    }
+  }
+  const buscado = (Array.isArray(fallida?.buscado) ? fallida.buscado : []).filter((texto) => typeof texto === 'string' && texto !== '');
+  if (motivo === 'sin_filas' && buscado.length > 0) {
+    renglones.push(`<span class="dc-detalle"><span class="dc-rotulo">Buscó:</span> ${buscado.map((texto) => `<q class="dc-buscado">${escDatito(texto)}</q>`).join(' ')}</span>`);
+  }
+  return renglones.join('');
+};
+
 const htmlDeFallidaDatito = (fallida) => {
   const cuando = fechaHoraDatito(fallida.creada);
   const borrar = esIdDatito(fallida.id)
@@ -220,7 +287,7 @@ const htmlDeFallidaDatito = (fallida) => {
       <tr>
         <td class="dc-fecha">${cuando ? `${cuando.fecha} ${cuando.hora}` : '—'}</td>
         <td class="t">${escDatito(fallida.pregunta)}</td>
-        <td class="dc-motivo">${escDatito(motivoDeFallida(fallida))}</td>
+        <td class="dc-motivo"><span class="dc-motivo-texto">${escDatito(motivoDeFallida(fallida))}</span>${htmlDelDetalleDeFallida(fallida)}</td>
         <td class="accion">${borrar}</td>
       </tr>`;
 };
@@ -235,6 +302,41 @@ const htmlDeFallidas = (fallidas) => {
     <tbody>${lista.map(htmlDeFallidaDatito).join('')}
     </tbody>
   </table></div>`;
+};
+
+// La tarjeta «Archivos que no se pudieron leer» (los últimos 90 días): un renglón por archivo, en el orden del servidor (el que más
+// veces falló primero y, con las mismas, el más reciente), con el archivo enlazado al portal, su dataset, el motivo en palabras, las
+// veces y la última vez; una celda sin dato, «—». Con 640 px o menos cada renglón se apila (configuracion.html)
+const htmlDeArchivosFallidos = (lista) => {
+  const filas = (Array.isArray(lista) ? lista : []).filter(esObjetoDatito);
+  if (filas.length === 0) return `<p class="ar-vacio">${escDatito(TEXTOS_DE_DATITO_CONFIG.sin_archivos_fallidos)}</p>`;
+  return `
+  <div class="ar-tabla-marco"><table class="ar-tabla dc-no-leidos">
+    <thead><tr><th scope="col">Archivo</th><th scope="col">Dataset</th><th scope="col">Motivo</th><th scope="col" class="num">Veces</th><th scope="col">Última vez</th></tr></thead>
+    <tbody>${filas.map((fila) => {
+      const cuando = fechaHoraDatito(fila.ultima);
+      const motivo = textoDatito(fila.motivo);
+      const palabras = Object.hasOwn(MOTIVOS_DE_ARCHIVO_DATITO, motivo) ? MOTIVOS_DE_ARCHIVO_DATITO[motivo] : motivo;
+      const archivo = htmlDelArchivoDatito(fila.nombre, fila.formato, fila.url);
+      const titulo = textoDatito(fila.titulo);
+      return `
+      <tr>
+        <td class="dc-archivo">${archivo || '—'}</td>
+        <td class="dc-dataset">${titulo === '' ? '—' : escDatito(titulo)}</td>
+        <td class="dc-motivo-no-leido">${escDatito(palabras)}</td>
+        <td class="num" data-rotulo="Veces">${escDatito(numeroDatito(fila.veces))}</td>
+        <td class="dc-fecha" data-rotulo="Última vez">${cuando ? `${cuando.fecha} ${cuando.hora}` : '—'}</td>
+      </tr>`;
+    }).join('')}
+    </tbody>
+  </table></div>`;
+};
+
+// «N archivos» en la cabeza de la tarjeta; sin ninguno, ''
+const cuentaDeArchivosFallidos = (lista) => {
+  const largo = Array.isArray(lista) ? lista.filter(esObjetoDatito).length : 0;
+  if (largo === 0) return '';
+  return largo === 1 ? '1 archivo' : `${numeroDatito(largo)} archivos`;
 };
 
 // «N de M», con M el mayor entre el total y la lista: salen de dos lecturas sueltas (Ruling 32). Sin ninguna, ''
@@ -345,12 +447,14 @@ function pintarSinSesionDatito() {
   anunciarDatito(TEXTOS_DE_DATITO_CONFIG.sesion);
 }
 
-// Las cuatro tarjetas con la configuración que llegó
+// Las tarjetas con la configuración que llegó
 function dibujarDatito() {
   const { resumen } = configDeDatito;
   porIdDatito('datito-estado').innerHTML = htmlDelEstado(configDeDatito);
   porIdDatito('datito-mes').innerHTML = htmlDelResumen(resumen);
   porIdDatito('datito-consultados').innerHTML = htmlDeConsultados(resumen.mas_consultados);
+  porIdDatito('datito-archivos-fallidos').innerHTML = htmlDeArchivosFallidos(resumen.archivos_fallidos);
+  porIdDatito('datito-archivos-fallidos-cuenta').textContent = cuentaDeArchivosFallidos(resumen.archivos_fallidos);
   dibujarFallidasDatito();
   porIdDatito('datito-aviso').innerHTML = '';
   porIdDatito('datito-tarjetas').hidden = false;

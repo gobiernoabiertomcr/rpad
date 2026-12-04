@@ -1,6 +1,7 @@
 /* =====================================================
    DATITO EN DATASETS Y EN EL DETALLE (spec 2026-11-30-datito-en-datasets, 1): el panel lateral, el botón flotante y los
-   llamados, como la forma A de la maqueta. Solo la cargan datasets.html y dataset.html, después de main.css y publico.css, y
+   llamados, como la forma A de la maqueta; la tarjeta de una respuesta, la reordenada (spec 2026-12-03-datito-mejoras-entrega-1,
+   sección 7: la variante C de su maqueta). Solo la cargan datasets.html y dataset.html, después de main.css y publico.css, y
    usa sus tokens (--tinta, --cielo, --sol, --f-titulo, --borde-control…). Todo lleva el prefijo dt-: ningún nombre empieza
    con ad- (los bloqueadores de anuncios los ocultan).
    4,5:1 o más en todo texto, el foco visible y, con prefers-reduced-motion, nada se mueve. A 390 px, sin scroll horizontal.
@@ -178,7 +179,6 @@
     height: 26px;
 }
 
-.dt-ia,
 .dt-sigue {
     display: inline-flex;
     align-items: center;
@@ -192,13 +192,8 @@
     color: var(--tinta);
 }
 
-.dt-ia svg,
 .dt-sigue svg {
     flex-shrink: 0;
-}
-
-.dt-ia {
-    background: var(--cielo);
 }
 
 .dt-sigue {
@@ -215,7 +210,45 @@
     overflow-wrap: anywhere;
 }
 
-/* Las filas: un recuadro punteado que se despliega */
+/* Las filas: cada una como lista «columna, valor» (la columna en --suave, el valor en --tinta), nunca como tabla de costado.
+   De 1 a 3, abiertas bajo su rótulo chico; con más, en un recuadro punteado que se despliega con la cantidad */
+.dt-filas-abiertas,
+.dt-filas-adentro {
+    display: grid;
+    gap: 6px;
+}
+
+.dt-fila {
+    display: grid;
+    gap: 5px;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--bruma);
+    font-size: 0.86rem;
+    line-height: 1.35;
+}
+
+.dt-fila > div {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 10px;
+}
+
+.dt-fila dt {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--suave);
+    overflow-wrap: anywhere;
+}
+
+.dt-fila dd {
+    margin: 0;
+    font-weight: 600;
+    color: var(--tinta);
+    overflow-wrap: anywhere;
+}
+
 .dt-filas {
     border: 1px dashed var(--borde-control);
     border-radius: 12px;
@@ -256,79 +289,152 @@
     transform: rotate(180deg);
 }
 
-/* La tabla se desplaza dentro de su marco (el panel no) */
-.dt-tabla-marco {
+/* Adentro del desplegable, sobre el fondo punteado, cada fila en papel con su borde */
+.dt-filas-adentro {
     margin: 0 10px 10px;
+}
+
+.dt-filas-adentro .dt-fila {
     border: 1px solid var(--linea);
-    border-radius: 10px;
     background: var(--papel);
-    overflow-x: auto;
 }
 
-.dt-tabla {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.8rem;
-    line-height: 1.35;
+/* La fuente, en una pieza: el dataset (a su ficha), los botones de sus archivos, el renglón del archivo, los enlaces y la
+   insignia. Mismos tokens, radios y bordes; ninguna sombra nueva */
+.dt-fuente {
+    display: grid;
+    gap: 9px;
+    padding: 12px;
+    border: 1px solid var(--linea);
+    border-radius: 12px;
+    background: var(--papel);
 }
 
-.dt-tabla th,
-.dt-tabla td {
-    min-width: 7em;
-    padding: 7px 10px;
-    border-bottom: 1px solid var(--linea);
-    text-align: left;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-}
-
-.dt-tabla th {
-    background: var(--bruma);
-    font-size: 0.74rem;
-    font-weight: 700;
-    color: var(--tinta);
-}
-
-.dt-tabla tr:last-child td {
-    border-bottom: 0;
-}
-
-/* El archivo y el dataset */
-.dt-archivo,
-.dt-fuente,
 .dt-parecidos {
     display: grid;
     gap: 6px;
 }
 
-.dt-archivo-nombre {
+.dt-fuente-dataset {
     display: flex;
-    align-items: flex-start;
-    gap: 7px;
-    font-size: 0.9rem;
-    line-height: 1.35;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+}
+
+.dt-fuente-titulo {
+    min-width: 0;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--tinta);
     overflow-wrap: anywhere;
 }
 
-.dt-archivo-nombre svg {
+a.dt-fuente-titulo {
+    text-decoration: underline;
+    text-decoration-color: var(--cielo-medio);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+}
+
+a.dt-fuente-titulo:hover {
+    text-decoration-color: var(--tinta);
+}
+
+/* Los archivos del dataset: el de esta respuesta relleno en tinta y con el tilde; los otros, con la lupa. El color nunca es lo
+   único que distingue: el ícono y aria-pressed también */
+.dt-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dt-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-height: 34px;
+    padding: 4px 12px;
+    border: 1px solid var(--borde-control);
+    border-radius: 999px;
+    background: var(--papel);
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: left;
+    color: var(--tinta);
+    cursor: pointer;
+}
+
+.dt-chip svg {
+    flex-shrink: 0;
+}
+
+.dt-chip span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.dt-chip[aria-pressed="false"]:hover {
+    border-color: var(--tinta);
+    background: var(--cielo);
+}
+
+.dt-chip[aria-pressed="true"] {
+    border-color: var(--tinta);
+    background: var(--tinta);
+    color: #fff;
+    cursor: default;
+}
+
+/* Mientras espera la respuesta de «Buscar en este» */
+.dt-chip:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
+
+/* «XLSX, cargado en el portal el 13/11/2026»; sin un botón marcado, con el nombre del archivo */
+.dt-fuente-archivo {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: var(--suave);
+    overflow-wrap: anywhere;
+}
+
+.dt-fuente-archivo svg {
     flex-shrink: 0;
     margin-top: 1px;
     color: var(--tinta);
 }
 
-.dt-archivo-nombre strong {
+.dt-fuente-archivo span {
+    min-width: 0;
+}
+
+.dt-fuente-archivo strong {
     color: var(--tinta);
 }
 
-.dt-origen {
-    font-weight: 500;
+.dt-fuente-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    margin: 0;
+    font-size: 0.84rem;
 }
 
-.dt-archivo .dt-enlace {
-    width: fit-content;
-    font-size: 0.86rem;
+.dt-fuente-acciones .badge {
+    white-space: normal;
 }
 
+/* Los parecidos (no_esta y el respaldo) */
 .dt-lista-datasets {
     display: grid;
     gap: 8px;
@@ -392,28 +498,6 @@
     color: var(--suave);
 }
 
-.dt-dataset-datos {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
-    margin-top: 4px;
-    font-size: 0.78rem;
-    color: var(--suave);
-}
-
-.dt-dataset-datos .badge {
-    white-space: normal;
-}
-
-.dt-dataset-enlaces {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 16px;
-    margin-top: 4px;
-    font-size: 0.84rem;
-}
-
 /* «¿Querés que se publique?» */
 .dt-publicar {
     display: flex;
@@ -446,20 +530,47 @@
     white-space: normal;
 }
 
-/* «¿Te sirvió?» */
+/* El pie de la tarjeta, tras una línea fina: «Redactado con IA» a la izquierda y «¿Te sirvió?» a la derecha */
+.dt-pie-tarjeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--linea);
+}
+
+.dt-redactado {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--suave);
+}
+
+.dt-redactado svg {
+    flex-shrink: 0;
+}
+
+/* «¿Te sirvió?»: el piso de alto es el de los botones, así el pie no se achica cuando «Gracias por avisar.» los reemplaza. Con el
+   relleno y la línea del pie, la zona es de 45 px */
 .dt-sirvio {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    min-height: 36px;
-    padding-top: 10px;
-    border-top: 1px solid var(--linea);
+    min-height: 34px;
+    margin-left: auto;
     font-size: 0.84rem;
     color: var(--suave);
 }
 
+/* «Sí» y «No» se ven de 34 px y se tocan en 44: el ::after va 6 px más allá del relleno arriba y abajo (32 + 12; el borde es
+   de 1 px), sin cambiar el dibujo */
 .dt-voto {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -472,6 +583,12 @@
     font-weight: 600;
     color: var(--tinta);
     cursor: pointer;
+}
+
+.dt-voto::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
 }
 
 .dt-voto:hover {
@@ -795,6 +912,26 @@
     animation: dt-entra 0.22s ease both;
 }
 
+/* «Buscar en este»: «En: <nombre del archivo>», dentro del globo, debajo de la pregunta (tinta sobre cielo, 10:1) */
+.dt-yo-en {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 5px;
+    margin-top: 6px;
+    padding: 3px 9px;
+    border-radius: 10px;
+    background: var(--cielo);
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--tinta);
+}
+
+.dt-yo-en svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
 .dt-turno > .dt-tarjeta {
     padding: 14px;
     border: 1.5px solid transparent;
@@ -809,11 +946,12 @@
     to { opacity: 1; transform: none; }
 }
 
-/* El pie: la memoria, el cupo, el campo y los avisos fijos */
+/* El pie compacto (spec 2026-12-03-datito-mejoras-entrega-1, sección 7): la memoria en una línea chica arriba del campo, el cupo,
+   el campo y los avisos fijos en dos renglones chicos debajo */
 .dt-panel-pie {
     display: grid;
-    gap: 8px;
-    padding: 10px 14px 12px;
+    gap: 6px;
+    padding: 8px 14px 10px;
     border-top: 1px solid var(--linea);
     background: var(--papel);
     box-shadow: 0 -8px 20px -14px rgba(26, 54, 93, 0.3);
@@ -822,9 +960,9 @@
 .dt-memoria {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 0.78rem;
-    line-height: 1.3;
+    gap: 6px;
+    font-size: 0.72rem;
+    line-height: 1.25;
     color: var(--suave);
 }
 
@@ -835,10 +973,10 @@
 }
 
 .dt-memoria-puntos i {
-    width: 9px;
-    height: 9px;
+    width: 7px;
+    height: 7px;
     border: 1.5px solid var(--borde-control);
-    border-radius: 3px;
+    border-radius: 2px;
 }
 
 .dt-memoria-puntos i.dt-lleno {
@@ -922,17 +1060,25 @@
     color: var(--texto-atrasado);
 }
 
+/* Dos renglones: «No escribas datos personales.» con «Cómo usamos tus preguntas» a la derecha (abajo, si no entra), y «Datito
+   puede equivocarse…» */
 .dt-avisos {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 14px;
-    font-size: 0.76rem;
+    display: grid;
+    gap: 2px;
+    font-size: 0.74rem;
     line-height: 1.35;
     color: var(--suave);
 }
 
 .dt-avisos > p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 12px;
+}
+
+.dt-avisos > p > span {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -942,8 +1088,16 @@
     flex-shrink: 0;
 }
 
+/* En el teléfono, mientras se escribe, se pliega solo «Datito puede equivocarse…» y vuelve al salir del campo: «No escribas datos
+   personales.» queda a la vista justo cuando se escribe (spec 2026-12-03-datito-mejoras-entrega-1, sección 7; la maqueta plegaba
+   los dos renglones) */
+@media (max-width: 767.98px) {
+    .dt-form:focus-within ~ .dt-avisos .dt-se-pliega {
+        display: none;
+    }
+}
+
 .dt-privacidad {
-    flex-basis: 100%;
     margin-top: 4px;
     padding: 10px 12px;
     border-radius: 10px;
@@ -1108,7 +1262,7 @@
     }
 }
 
-/* Más angosto que 768 px: el panel a pantalla completa (es modal), y cada fila de la tabla como una lista */
+/* Más angosto que 768 px: el panel a pantalla completa (es modal) */
 @media (max-width: 767.98px) {
     .dt-panel {
         inset: 0;
@@ -1134,40 +1288,6 @@
         width: 40px;
         height: 40px;
         padding: 0;
-    }
-
-    .dt-tabla thead {
-        display: none;
-    }
-
-    .dt-tabla,
-    .dt-tabla tbody,
-    .dt-tabla tr,
-    .dt-tabla td {
-        display: block;
-    }
-
-    .dt-tabla tr {
-        padding: 10px 12px;
-        border-bottom: 1px solid var(--linea);
-    }
-
-    .dt-tabla tr:last-child {
-        border-bottom: 0;
-    }
-
-    .dt-tabla td {
-        min-width: 0;
-        padding: 2px 0;
-        border: 0;
-    }
-
-    .dt-tabla td::before {
-        content: attr(data-rotulo);
-        display: block;
-        font-size: 0.72rem;
-        font-weight: 600;
-        color: var(--suave);
     }
 
     .dt-flotante {

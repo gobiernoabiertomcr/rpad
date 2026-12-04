@@ -90,11 +90,16 @@ export const REGLAS_ELEGIR = [
   'Los campos:',
   '- "dataset_id": con "filas", "dataset" y "cuenta", el id de uno de los candidatos, tal como figura en <candidatos>; con '
     + 'los demás tipos, null. Nunca un id que no esté en <candidatos>.',
-  '- "recurso_id": el id del archivo de ese dataset que más probablemente tenga el dato, tal como figura entre sus archivos; '
-    + 'null si no se pueden distinguir (se usa el más nuevo). Con "no_esta", "fuera_de_tema" y "sin_contexto", null.',
+  // El archivo lo decide el servidor (spec 2026-12-03-datito-mejoras-entrega-1, sección 2): con «el que más probablemente tenga
+  // el dato», el modelo elegía el archivo viejo porque era el único con las columnas descriptas en el portal
+  '- Los archivos de cada candidato van del más nuevo al más viejo. "recurso_id": null, salvo que la pregunta pida un año o un '
+    + 'período que está en otro archivo, o un dato de otra tabla del dataset (otro nombre de archivo). Con null se lee el '
+    + 'primero. Si pedís otro, va su id tal como figura entre los archivos de ese candidato ("1", "2"…). Con "no_esta", '
+    + '"fuera_de_tema" y "sin_contexto", null.',
   '- "buscar": con "filas" y "cuenta", de 0 a 5 textos cortos, de hasta 60 caracteres, para buscar en las filas del archivo; '
     + 'con los demás tipos, []. Cada texto se busca dentro de una sola celda, sin tildes ni mayúsculas: usá lo que aparecería '
-    + 'entero en una celda (un nombre, un área, un cargo, una palabra), nunca una frase que mezcle columnas. Por ejemplo, para '
+    + 'entero en una celda (un nombre, un área, un cargo, una palabra), nunca una frase que mezcle columnas, con las palabras '
+    + 'como aparecerían en la celda, sin abreviar («dirección general», no «dir. gral.»). Por ejemplo, para '
     + '«¿Quién es el director general de Parques y Paseos?», ["parques y paseos", "director"], y no '
     + '["director general de parques y paseos"].',
   '- "usa_memoria": true si entendiste la pregunta gracias a la memoria; si no, false.',
@@ -277,7 +282,8 @@ const llamar = async (conectar, { modelo, reglas, esquema, tope, contenido }) =>
  * sin valor, API_DE_ANTHROPIC, nunca la del entorno); `tiempoLimite`, en milisegundos (los tests lo achican). El cliente se arma
  * con la primera llamada, cuando se carga el SDK.
  * Devuelve `{ elegir(entrada), redactar(entrada) }`, cada una → `Promise<{ salida, uso }>` o rechazo con ModeloNoDisponible:
- * - elegir({ pregunta, memoria, candidatos }), con los candidatos ya recortados a lo que dice la spec 2.3, paso 5, sin el área;
+ * - elegir({ pregunta, memoria, candidatos }), con los candidatos ya recortados a lo que dice la spec 2.3, paso 5, sin el área,
+ *   y con sus archivos del más nuevo al más viejo, cada uno con un id corto ("1", "2"…) en vez del id del portal;
  * - redactar({ pregunta, memoria, dataset, archivo, columnas, filas }), con `filas` como listas de celdas en el orden de
  *   `columnas` (o el `{ indice, fila }` de buscarFilas). Los números de fila de la salida son su lugar en esa lista, desde 0.
  * `uso` es `{ tokens_entrada, tokens_salida, tokens_cache_escritura, tokens_cache_lectura }`, siempre con números.

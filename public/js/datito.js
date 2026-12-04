@@ -1,5 +1,6 @@
 // Datito en Datasets y en el detalle (spec 2026-11-30-datito-en-datasets, 1, 2.2 y 6): el botón «Consultale a Datito» y el panel
-// lateral, la forma A de la maqueta. Lo cargan datasets.html y dataset.html, después de api.js (Utils).
+// lateral, la forma A de la maqueta; la tarjeta de una respuesta, la reordenada (spec 2026-12-03-datito-mejoras-entrega-1, sección
+// 7: la variante C de su maqueta). Lo cargan datasets.html y dataset.html, después de api.js (Utils).
 // Al cargarse solo declara y registra su DOMContentLoaded (tests/datito-frontend.test.js lo carga en un vm): lo que arma HTML es
 // puro; lo que toca el DOM o la API va al final, con los eventos delegados en contenedores fijos: el panel, el botón flotante y los
 // tres contenedores del HTML (#datito-llamado y #datito-vacio en Datasets, #datito-detalle en el detalle), así datasets.js y
@@ -12,6 +13,9 @@
 // Los topes de POST /api/datito/preguntar (TOPES_DEL_PEDIDO de services/datitoReglas.js, atados por paridad): caracteres de la
 // pregunta y de cada respuesta de la memoria, contados con Array.from sin los espacios de los extremos, y turnos de la memoria
 const TOPES_DE_DATITO = Object.freeze({ pregunta: 300, respuesta: 700, memoria: 3 });
+// Los caracteres del id de un archivo del portal (TOPE_DEL_RECURSO de services/datitoReglas.js, el varchar(64) de la caché; atado
+// por paridad con validarPedido en el test): el `recurso_id` de cada turno de la memoria y el de «Buscar en este»
+const TOPE_DEL_RECURSO_DE_DATITO = 64;
 
 // El identificador anónimo del navegador (spec 2.2): 32 caracteres hexadecimales, al azar
 const CLAVE_DE_LA_PERSONA = 'rpad_datito_persona';
@@ -24,6 +28,9 @@ const ESPERA_DE_DATITO_MS = 60000;
 // La ficha de un dataset del RPAD: relativa y exacta (los enlaces de afuera, en cambio, solo https://)
 const FICHA_DE_DATITO = /^dataset\.html\?id=[1-9]\d*$/;
 const DE_AFUERA_DE_DATITO = /^https:\/\/\S+$/;
+
+// Las filas de una respuesta van abiertas hasta 3; con más, plegadas con la cantidad (spec 2026-12-03-datito-mejoras-entrega-1, 7)
+const FILAS_ABIERTAS_DE_DATITO = 3;
 
 // Los textos de la página. Los de la spec (1 y 6) van tal cual; «Cómo usamos tus preguntas» dice lo que hace el código, ni más ni
 // menos (Ruling 62): el servidor tapa los correos y los números largos, no los nombres ni las direcciones. `largo` y `sin_conexion`
@@ -54,24 +61,26 @@ const TEXTOS_DEL_PANEL = Object.freeze({
   como_usamos: 'Cómo usamos tus preguntas',
   privacidad: 'Datito responde con Claude, un modelo de inteligencia artificial de la empresa Anthropic. No te pedimos tu nombre y no '
     + 'guardamos tu dirección de conexión: para el límite de preguntas usamos un contador anónimo que se borra a los dos días. Si Datito '
-    + 'no encuentra lo que buscás, si le pedís una cuenta o si marcás que no te sirvió, guardamos tu pregunta durante 90 días para saber '
-    + 'qué datos faltan en el portal. Antes de guardarla le tapamos los correos y los números largos, como documentos y teléfonos, pero '
-    + 'no los nombres ni las direcciones: no los escribas. Anthropic borra las preguntas a los 30 días y no las usa para entrenar sus '
-    + 'modelos.',
+    + 'no encuentra lo que buscás, si le pedís una cuenta o si marcás que no te sirvió, guardamos tu pregunta, el archivo que leyó y lo '
+    + 'que buscó en él durante 90 días para saber qué datos faltan en el portal. Antes de guardarla le tapamos los correos y los números '
+    + 'largos, como documentos y teléfonos, pero no los nombres ni las direcciones: no los escribas. Anthropic borra las preguntas a los '
+    + '30 días y no las usa para entrenar sus modelos.',
   memoria: 'Me acuerdo de lo último que hablamos mientras esto esté abierto',
   ya_no_me_acuerdo: 'De acá para arriba ya no me acuerdo',
   preguntaste: 'Preguntaste: ',
   buscando: 'Datito está buscando…',
-  redactado: 'Redactado con inteligencia artificial',
+  redactado: 'Redactado con IA',
   sigo_con: 'Sigo con:',
-  sale_de: 'Sale de este dataset',
-  cargado_en_el_portal: 'Cargado en el portal',
   ver_en_el_portal: 'Ver en el portal',
-  ver_la_ficha: 'Ver la ficha',
-  // Con `filas`, el archivo se leyó; con `dataset` o `cuenta`, se ofrece para bajarlo (puede no haberse leído)
-  archivo_leido: 'Archivo leído',
-  archivo_para_bajar: 'Archivo para bajar',
   abrir_el_archivo: 'Abrir el archivo',
+  // La fuente de la tarjeta (spec 2026-12-03-datito-mejoras-entrega-1, secciones 5 y 7): el renglón del archivo («XLSX, cargado en
+  // el portal el 13/11/2026»), los botones de los archivos del dataset con su nombre accesible («2025, buscar en este archivo: …»)
+  // y, en el globo del turno de «Buscar en este», «En: <nombre del archivo>»
+  cargado_el: 'cargado en el portal el',
+  archivos_del_dataset: 'Archivos de este dataset',
+  buscar_en_este_archivo: 'buscar en este archivo',
+  este_archivo: 'el archivo de esta respuesta',
+  en_archivo: 'En:',
   otra_pestana: ' (se abre en otra pestaña)',
   fila_del_archivo: 'Fila del archivo',
   filas_del_archivo: 'Filas del archivo',
@@ -162,63 +171,132 @@ function datitoEnlaceDeAfuera(url, texto, icono) {
     + `<span class="solo-lectores">${TEXTOS_DEL_PANEL.otra_pestana}</span></a>`;
 }
 
-// La cabeza de una tarjeta: el isotipo y «Datito»; «Redactado con inteligencia artificial» solo con el true literal, y «Sigo con»
-function datitoCabeza({ ia = false, sigueCon = null } = {}) {
+// La cabeza de una tarjeta: el isotipo y «Datito» y, si viene, «Sigo con». «Redactado con IA» va al pie (datitoPieDeTarjeta)
+function datitoCabeza({ sigueCon = null } = {}) {
   const T = TEXTOS_DEL_PANEL;
   return `<div class="dt-tarjeta-cabeza"><span class="dt-firma">${ISOTIPO}<strong>Datito</strong></span>`
-    + (ia ? `<span class="dt-ia">${datitoSvg(ICONOS_DE_DATITO.brillo, 13)}${T.redactado}</span>` : '')
     + (typeof sigueCon === 'string' && sigueCon
       ? `<span class="dt-sigue">${datitoSvg(ICONOS_DE_DATITO.sigue, 14)}${T.sigo_con} ${datitoEsc(sigueCon)}</span>` : '')
     + '</div>';
 }
 
+// Una fila del archivo como lista «columna, valor». Una celda vacía (null, undefined o solo espacios) no se lista; el 0 es un
+// valor. Una celda sin columna tampoco. Sin ningún valor, nada
+function datitoFila(columnas, fila) {
+  const pares = columnas.map((columna, i) => {
+    const valor = fila[i] === null || fila[i] === undefined ? '' : String(fila[i]).trim();
+    return valor === '' ? '' : `<div><dt>${datitoEsc(columna)}</dt><dd>${datitoEsc(valor)}</dd></div>`;
+  }).join('');
+  return pares ? `<dl class="dt-fila">${pares}</dl>` : '';
+}
+
 /**
- * Las filas que usó la respuesta: una tabla con sus columnas dentro de «Fila del archivo», desplegable y cerrada (en el teléfono,
- * datito.css apila cada fila como una lista con el nombre de cada columna). Una celda que falta queda vacía; nada sin filas.
+ * Las filas que usó la respuesta (spec 2026-12-03-datito-mejoras-entrega-1, sección 7), a la vista y cada una como lista «columna,
+ * valor», nunca como tabla de costado (tampoco en la computadora): de 1 a 3, abiertas bajo el rótulo chico «Fila del archivo» o
+ * «Filas del archivo»; con más, plegadas en un desplegable cerrado «Filas del archivo (N)». El rótulo y la cantidad se arman acá:
+ * son fijos por la cantidad de un arreglo que ya llegó, no una regla. Una fila sin ningún valor no se muestra ni se cuenta.
  */
 function htmlDeFilas(datos) {
+  const T = TEXTOS_DEL_PANEL;
   const columnas = Array.isArray(datos?.columnas) ? datos.columnas : [];
   const filas = Array.isArray(datos?.filas) ? datos.filas.filter(Array.isArray) : [];
-  if (columnas.length === 0 || filas.length === 0) return '';
-  const rotulo = filas.length === 1 ? TEXTOS_DEL_PANEL.fila_del_archivo : TEXTOS_DEL_PANEL.filas_del_archivo;
-  const encabezado = columnas.map(columna => `<th scope="col">${datitoEsc(columna)}</th>`).join('');
-  const cuerpo = filas.map(fila => `<tr>${columnas.map((columna, i) => `<td data-rotulo="${datitoEsc(columna)}">${datitoEsc(fila[i])}</td>`).join('')}</tr>`).join('');
-  return `<details class="dt-filas"><summary>${datitoSvg(ICONOS_DE_DATITO.archivo, 16)}<span>${rotulo}</span>`
-    + `${datitoSvg(ICONOS_DE_DATITO.abajo, 16)}</summary><div class="dt-tabla-marco" tabindex="0" role="region" aria-label="${rotulo}">`
-    + `<table class="dt-tabla"><thead><tr>${encabezado}</tr></thead><tbody>${cuerpo}</tbody></table></div></details>`;
+  const listas = filas.map(fila => datitoFila(columnas, fila)).filter(Boolean);
+  if (listas.length === 0) return '';
+  if (listas.length <= FILAS_ABIERTAS_DE_DATITO) {
+    return `<div class="dt-filas-abiertas"><p class="dt-mini">${listas.length === 1 ? T.fila_del_archivo : T.filas_del_archivo}</p>`
+      + `${listas.join('')}</div>`;
+  }
+  return `<details class="dt-filas"><summary>${datitoSvg(ICONOS_DE_DATITO.archivo, 16)}<span>${T.filas_del_archivo} (${listas.length})</span>`
+    + `${datitoSvg(ICONOS_DE_DATITO.abajo, 16)}</summary><div class="dt-filas-adentro">${listas.join('')}</div></details>`;
 }
 
-// El archivo: su nombre y formato, la fecha de carga y «Abrir el archivo». Sin nombre (el portal lo permite), el formato
-function datitoArchivo(archivo, { leido = false } = {}) {
+// Un texto del servidor sin los espacios de los extremos, o '' si no es un texto
+function datitoTexto(valor) {
+  return typeof valor === 'string' ? valor.trim() : '';
+}
+
+// Los formatos de un archivo del dataset, como se dicen: «XLSX», «XLSX y CSV», «XLSX, CSV y ODS»; sin ninguno, ''
+function datitoFormatos(formatos) {
+  const lista = Array.isArray(formatos) ? formatos.map(datitoTexto).filter(Boolean) : [];
+  return lista.length < 2 ? (lista[0] ?? '') : `${lista.slice(0, -1).join(', ')} y ${lista.at(-1)}`;
+}
+
+// Los archivos del dataset que van como botones (`archivos_del_dataset`): los que traen un id (el que manda «Buscar en este») y un
+// rótulo o un nombre (lo que dice el botón)
+function datitoArchivosConBoton(archivos) {
+  if (!Array.isArray(archivos)) return [];
+  return archivos.filter(archivo => archivo && typeof archivo === 'object' && datitoTexto(archivo.id) !== ''
+    && (datitoTexto(archivo.rotulo) !== '' || datitoTexto(archivo.nombre) !== ''));
+}
+
+/**
+ * Un botón de los archivos del dataset: dice su rótulo (lo arma el servidor: el período o el nombre). El nombre accesible y el title
+ * empiezan con ese rótulo (WCAG 2.5.3: quien lo nombra por lo que ve, lo encuentra) y siguen con qué es y el nombre entero con los
+ * formatos: «2025, buscar en este archivo: <nombre> (XLSX y CSV)». El de esta respuesta va relleno, con el tilde,
+ * aria-pressed="true", «<rótulo>, el archivo de esta respuesta: …» y sin acción; los otros, con la lupa, aria-pressed="false" y lo
+ * que lee el clic delegado del panel (data-dt="buscar-en" y data-recurso).
+ */
+function datitoBotonDeArchivo(archivo) {
   const T = TEXTOS_DEL_PANEL;
-  const nombre = archivo.nombre || archivo.formato;
-  const formato = archivo.nombre && archivo.formato ? ` (${datitoEsc(archivo.formato)})` : '';
+  const nombre = datitoTexto(archivo.nombre) || datitoTexto(archivo.rotulo);
+  const rotulo = datitoTexto(archivo.rotulo) || nombre;
+  const formatos = datitoFormatos(archivo.formatos);
+  const completo = formatos ? `${nombre} (${formatos})` : nombre;
+  if (archivo.este === true) {
+    const delLeido = datitoEsc(`${rotulo}, ${T.este_archivo}: ${completo}`);
+    return `<button type="button" class="dt-chip" aria-pressed="true" aria-label="${delLeido}" title="${delLeido}">`
+      + `${datitoSvg(ICONOS_DE_DATITO.tilde, 15)}<span>${datitoEsc(rotulo)}</span></button>`;
+  }
+  const buscar = datitoEsc(`${rotulo}, ${T.buscar_en_este_archivo}: ${completo}`);
+  return `<button type="button" class="dt-chip" aria-pressed="false" data-dt="buscar-en" data-recurso="${datitoEsc(archivo.id)}" `
+    + `aria-label="${buscar}" title="${buscar}">${datitoSvg(ICONOS_DE_DATITO.lupa, 15)}<span>${datitoEsc(rotulo)}</span></button>`;
+}
+
+// El renglón del archivo de la respuesta: «XLSX, cargado en el portal el 13/11/2026». Si ningún botón lo marca (un solo archivo en
+// el dataset, o la lectura ocupada), también su nombre: «<nombre> (XLSX), cargado en el portal el …». Sin formato ni fecha, nada
+function datitoRenglonDelArchivo(archivo, { conNombre = false } = {}) {
+  const T = TEXTOS_DEL_PANEL;
+  const formato = datitoTexto(archivo.formato);
+  const nombre = conNombre ? datitoTexto(archivo.nombre) || formato : '';
+  const que = nombre
+    ? `<strong>${datitoEsc(nombre)}</strong>${nombre !== formato && formato ? ` (${datitoEsc(formato)})` : ''}`
+    : datitoEsc(formato);
   const fecha = datitoFecha(archivo.cargado);
-  return `<div class="dt-archivo"><p class="dt-mini">${leido ? T.archivo_leido : T.archivo_para_bajar}</p>`
-    + `<p class="dt-archivo-nombre">${datitoSvg(ICONOS_DE_DATITO.archivo, 16)}<span><strong>${datitoEsc(nombre)}</strong>${formato}</span></p>`
-    + (fecha ? `<p class="dt-mini dt-origen">${T.cargado_en_el_portal} ${fecha}</p>` : '')
-    + datitoEnlaceDeAfuera(archivo.url, T.abrir_el_archivo, ICONOS_DE_DATITO.archivo)
-    + '</div>';
+  if (!que && !fecha) return '';
+  let texto = que;
+  if (fecha) texto = que ? `${que}, ${T.cargado_el} ${fecha}` : `${T.cargado_el.charAt(0).toUpperCase()}${T.cargado_el.slice(1)} ${fecha}`;
+  return `<p class="dt-fuente-archivo">${nombre ? datitoSvg(ICONOS_DE_DATITO.archivo, 15) : ''}<span>${texto}</span></p>`;
 }
 
-// El dataset: título, área, la insignia de estado con las etiquetas públicas de hoy, «Cargado en el portal», «Ver la ficha» y
-// «Ver en el portal»
-function datitoDataset(dataset) {
+/**
+ * La fuente de la respuesta, en una pieza (spec 2026-12-03-datito-mejoras-entrega-1, sección 7): el título del dataset, enlazado a
+ * su ficha del RPAD; los botones de sus archivos, si hay más de uno; el renglón del archivo; y «Abrir el archivo», «Ver en el
+ * portal» (los dos solo https://) y la insignia de estado con las etiquetas públicas de hoy. Sin el área ni la fecha del dataset:
+ * la tarjeta tenía dos «Cargado en el portal» con fechas distintas. Sin dataset, nada.
+ */
+function datitoFuente({ dataset = null, archivo = null, archivos = [] } = {}) {
+  if (!dataset || typeof dataset !== 'object') return '';
   const T = TEXTOS_DEL_PANEL;
-  const fecha = datitoFecha(dataset.ultima_actualizacion);
+  const ficha = datitoFicha(dataset.url_ficha);
+  const titulo = ficha
+    ? `<a class="dt-fuente-titulo" href="${datitoEsc(ficha)}">${datitoEsc(dataset.titulo)}</a>`
+    : `<span class="dt-fuente-titulo">${datitoEsc(dataset.titulo)}</span>`;
+  const conBoton = datitoArchivosConBoton(archivos);
+  const botones = conBoton.length > 1
+    ? `<div class="dt-chips" role="group" aria-label="${T.archivos_del_dataset}">${conBoton.map(datitoBotonDeArchivo).join('')}</div>`
+    : '';
+  const marcado = botones !== '' && conBoton.some(renglon => renglon.este === true);
+  const conArchivo = Boolean(archivo) && typeof archivo === 'object';
   const insignia = dataset.estado
     ? `<span class="badge ${Utils.getEstadoClase(dataset.estado)}">${datitoEsc(Utils.getEstadoTexto(dataset.estado))}</span>` : '';
-  const datos = insignia + (fecha ? `<span>${T.cargado_en_el_portal} ${fecha}</span>` : '');
-  const ficha = datitoFicha(dataset.url_ficha);
-  const enlaces = (ficha ? `<a class="dt-enlace" href="${datitoEsc(ficha)}">${datitoSvg(ICONOS_DE_DATITO.base, 15)}${T.ver_la_ficha}</a>` : '')
-    + datitoEnlaceDeAfuera(dataset.url_portal, T.ver_en_el_portal, ICONOS_DE_DATITO.afuera);
-  return `<div class="dt-fuente"><p class="dt-mini">${T.sale_de}</p><div class="dt-dataset">`
-    + `<span class="dt-dataset-icono">${datitoSvg(ICONOS_DE_DATITO.base, 16)}</span><div class="dt-dataset-texto">`
-    + `<p class="dt-dataset-titulo">${datitoEsc(dataset.titulo)}</p>`
-    + (dataset.area ? `<p class="dt-dataset-area">${datitoEsc(dataset.area)}</p>` : '')
-    + (datos ? `<p class="dt-dataset-datos">${datos}</p>` : '')
-    + (enlaces ? `<p class="dt-dataset-enlaces">${enlaces}</p>` : '')
-    + '</div></div></div>';
+  const acciones = (conArchivo ? datitoEnlaceDeAfuera(archivo.url, T.abrir_el_archivo, ICONOS_DE_DATITO.archivo) : '')
+    + datitoEnlaceDeAfuera(dataset.url_portal, T.ver_en_el_portal, ICONOS_DE_DATITO.afuera) + insignia;
+  return '<div class="dt-fuente">'
+    + `<p class="dt-fuente-dataset"><span class="dt-dataset-icono">${datitoSvg(ICONOS_DE_DATITO.base, 16)}</span>${titulo}</p>`
+    + botones
+    + (conArchivo ? datitoRenglonDelArchivo(archivo, { conNombre: !marcado }) : '')
+    + (acciones ? `<p class="dt-fuente-acciones">${acciones}</p>` : '')
+    + '</div>';
 }
 
 // Los parecidos (no_esta y respaldo): cada uno va a su ficha; sin ficha, al portal en otra pestaña; sin ninguno de los dos, sin
@@ -252,28 +330,36 @@ function datitoSirvio() {
     + `<button type="button" class="dt-voto" data-dt="sirvio" data-valor="no">${datitoSvg(ICONOS_DE_DATITO.no, 15)}${T.no}</button></div>`;
 }
 
+// El pie de la tarjeta, tras una línea fina: «Redactado con IA» a la izquierda (solo con el true literal: la frase la escribió el
+// modelo) y «¿Te sirvió?» a la derecha (solo con la marca). Sin ninguno de los dos, nada
+function datitoPieDeTarjeta({ ia = false, conVoto = false } = {}) {
+  const pie = (ia === true ? `<span class="dt-redactado">${datitoSvg(ICONOS_DE_DATITO.brillo, 13)}${TEXTOS_DEL_PANEL.redactado}</span>` : '')
+    + (conVoto === true ? datitoSirvio() : '');
+  return pie ? `<div class="dt-pie-tarjeta">${pie}</div>` : '';
+}
+
 /**
- * La tarjeta de una respuesta 200 de POST /api/datito/preguntar (spec 1, «Cada respuesta»; la forma, en el reporte de la Tarea 7):
- * la cabeza, la frase, las filas, el archivo, el dataset, los parecidos, «¿Querés que se publique?» con el enlace a Contacto,
- * el botón que suelta el alcance y «¿Te sirvió?» (sin marca, como fuera_de_tema, no va). Todo lo del servidor, escapado.
+ * La tarjeta de una respuesta 200 de POST /api/datito/preguntar, de arriba a abajo (spec 2026-12-03-datito-mejoras-entrega-1,
+ * sección 7): la cabeza (el isotipo y «Datito»), la frase, las filas, la fuente, los parecidos, «¿Querés que se publique?» con el
+ * enlace a Contacto, el botón que suelta el alcance y el pie. Sin marca (fuera de tema, la lectura ocupada), sin «¿Te sirvió?».
+ * Todo lo del servidor, escapado.
  */
 function htmlDeRespuesta(respuesta) {
   const r = respuesta && typeof respuesta === 'object' ? respuesta : {};
   const textos = r.textos && typeof r.textos === 'object' ? r.textos : {};
   const T = TEXTOS_DEL_PANEL;
   return [
-    datitoCabeza({ ia: r.redactado_por_ia === true, sigueCon: r.sigue_con }),
+    datitoCabeza({ sigueCon: r.sigue_con }),
     `<p class="dt-texto">${datitoEsc(r.texto)}</p>`,
     htmlDeFilas(r.filas),
-    r.archivo && typeof r.archivo === 'object' ? datitoArchivo(r.archivo, { leido: r.tipo === 'filas' }) : '',
-    r.dataset && typeof r.dataset === 'object' ? datitoDataset(r.dataset) : '',
+    datitoFuente({ dataset: r.dataset, archivo: r.archivo, archivos: r.archivos_del_dataset }),
     Array.isArray(r.parecidos) ? datitoParecidos(r.parecidos, textos.parecidos) : '',
     typeof textos.publicar === 'string' && textos.publicar
       ? `<div class="dt-publicar">${datitoSvg(ICONOS_DE_DATITO.megafono, 22)}<p>${datitoEsc(textos.publicar)}</p>`
         + `<a class="btn-tinta btn-chico" href="contacto.html">${T.pedir_que_se_publique}</a></div>` : '',
     typeof textos.soltar === 'string' && textos.soltar
       ? `<button type="button" class="btn-borde btn-chico dt-soltar" data-dt="soltar">${datitoEsc(textos.soltar)}</button>` : '',
-    typeof r.respuesta_id === 'string' && r.respuesta_id ? datitoSirvio() : ''
+    datitoPieDeTarjeta({ ia: r.redactado_por_ia === true, conVoto: typeof r.respuesta_id === 'string' && r.respuesta_id !== '' })
   ].join('');
 }
 
@@ -315,10 +401,22 @@ function largoDeLaPregunta(texto) {
   return Array.from(String(texto ?? '').trim()).length;
 }
 
+// Un dataset_id del servidor: un entero positivo
+function datitoEsDataset(valor) {
+  return Number.isSafeInteger(valor) && valor > 0;
+}
+
+// El id de un archivo del portal como lo acepta el servidor (esIdDeRecurso de services/datitoReglas.js): un texto de 1 a 64
+// caracteres contados con Array.from, tal cual, sin recortar
+function datitoEsRecurso(valor) {
+  return typeof valor === 'string' && valor.length > 0 && Array.from(valor).length <= TOPE_DEL_RECURSO_DE_DATITO;
+}
+
 /**
- * La memoria que va en el pedido (spec 2.2): los últimos 3 turnos, `{ pregunta, respuesta, dataset_id }`, recortados a los topes
- * del servidor. Un turno sin pregunta o sin respuesta no va (el servidor rechazaría toda la memoria); un dataset_id que no es un
- * entero positivo va null.
+ * La memoria que va en el pedido (spec 2.2 y spec 2026-12-03-datito-mejoras-entrega-1, sección 5): los últimos 3 turnos,
+ * `{ pregunta, respuesta, dataset_id, recurso_id }`, recortados a los topes del servidor. Un turno sin pregunta o sin respuesta no
+ * va (el servidor rechazaría toda la memoria); un dataset_id que no es un entero positivo va null, y un recurso_id (el archivo que
+ * leyó esa respuesta) que no es un texto de 1 a 64 caracteres, también.
  */
 function memoriaParaEnviar(turnos) {
   if (!Array.isArray(turnos)) return [];
@@ -326,20 +424,20 @@ function memoriaParaEnviar(turnos) {
     .map(turno => ({
       pregunta: datitoRecortar(turno?.pregunta, TOPES_DE_DATITO.pregunta),
       respuesta: datitoRecortar(turno?.respuesta, TOPES_DE_DATITO.respuesta),
-      dataset_id: Number.isSafeInteger(turno?.dataset_id) && turno.dataset_id > 0 ? turno.dataset_id : null
+      dataset_id: datitoEsDataset(turno?.dataset_id) ? turno.dataset_id : null,
+      recurso_id: datitoEsRecurso(turno?.recurso_id) ? turno.recurso_id : null
     }))
     .filter(turno => turno.pregunta !== '' && turno.respuesta !== '')
     .slice(-TOPES_DE_DATITO.memoria);
 }
 
-// El cuerpo de POST /api/datito/preguntar: con alcance (el detalle), su dataset_id
-function cuerpoDelPedido({ pregunta, turnos, alcance = null, persona }) {
-  return {
-    pregunta,
-    memoria: memoriaParaEnviar(turnos),
-    ...(alcance ? { dataset_id: alcance.id } : {}),
-    persona
-  };
+// El cuerpo de POST /api/datito/preguntar: con alcance (el detalle), su dataset_id; con `archivo` («Buscar en este»: `{ dataset_id,
+// recurso_id }`), esos dos en lugar del alcance, solo en este pedido
+function cuerpoDelPedido({ pregunta, turnos, alcance = null, persona, archivo = null }) {
+  let donde = {};
+  if (archivo) donde = { dataset_id: archivo.dataset_id, recurso_id: archivo.recurso_id };
+  else if (alcance) donde = { dataset_id: alcance.id };
+  return { pregunta, memoria: memoriaParaEnviar(turnos), ...donde, persona };
 }
 
 // 32 caracteres hexadecimales al azar
@@ -349,9 +447,14 @@ function idAlAzar() {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// La pregunta, en el globo de quien pregunta
-function htmlDePregunta(pregunta) {
-  return `<p><span class="solo-lectores">${TEXTOS_DEL_PANEL.preguntaste}</span>${datitoEsc(pregunta)}</p>`;
+// La pregunta, en el globo de quien pregunta; con «Buscar en este» (`en`, el nombre del archivo), «En: <nombre del archivo>» adentro
+function htmlDePregunta(pregunta, { en = null } = {}) {
+  const T = TEXTOS_DEL_PANEL;
+  const archivo = datitoTexto(en);
+  return `<p><span class="solo-lectores">${T.preguntaste}</span>${datitoEsc(pregunta)}</p>`
+    + (archivo
+      ? `<p class="dt-yo-en">${datitoSvg(ICONOS_DE_DATITO.archivo, 13)}<span>${T.en_archivo} <strong>${datitoEsc(archivo)}</strong></span></p>`
+      : '');
 }
 
 // Mientras espera: «Datito está buscando…» con un esqueleto
@@ -376,8 +479,11 @@ function htmlDelAlcance(alcance) {
 
 /**
  * El panel (spec 1, «El panel»): un diálogo con nombre (el logo, alt="Datito"); la cabecera con «Asistente con inteligencia
- * artificial», «Empezar de nuevo» (oculto hasta que hay charla) y cerrar; el alcance; la bienvenida y el hilo (aria-live); al pie,
- * la memoria, el cupo, el campo y los avisos fijos, con «Cómo usamos tus preguntas» desplegable.
+ * artificial», «Empezar de nuevo» (oculto hasta que hay charla) y cerrar; el alcance; la bienvenida y el hilo (aria-live); y el pie
+ * compacto (spec 2026-12-03-datito-mejoras-entrega-1, sección 7): la memoria en una línea chica arriba del campo, el cupo, el campo
+ * y, debajo, dos renglones chicos: «No escribas datos personales.» con «Cómo usamos tus preguntas» (desplegable) y «Datito puede
+ * equivocarse…». Debajo de 768 px, con el foco en el campo, se pliega solo ese último (dt-se-pliega, en datito.css): el de los datos
+ * personales queda a la vista justo cuando se escribe.
  */
 function htmlDelPanel() {
   const T = TEXTOS_DEL_PANEL;
@@ -395,8 +501,9 @@ function htmlDelPanel() {
     + `<input type="text" id="dt-entrada" class="dt-entrada" placeholder="${T.campo}" autocomplete="off" enterkeyhint="send">`
     + `<button type="submit" class="dt-enviar" aria-label="${T.enviar}">${datitoSvg(I.enviar, 18)}</button></form>`
     + '<p class="dt-largo" role="alert" hidden></p>'
-    + `<div class="dt-avisos"><p>${datitoSvg(I.escudo, 14)}${T.no_datos_personales}</p><p>${datitoSvg(I.info, 14)}${T.puede_equivocarse}</p>`
-    + `<button type="button" class="dt-link" data-dt="privacidad" aria-expanded="false" aria-controls="dt-privacidad">${T.como_usamos}</button>`
+    + `<div class="dt-avisos"><p><span>${datitoSvg(I.escudo, 13)}${T.no_datos_personales}</span>`
+    + `<button type="button" class="dt-link" data-dt="privacidad" aria-expanded="false" aria-controls="dt-privacidad">${T.como_usamos}</button></p>`
+    + `<p class="dt-se-pliega"><span>${datitoSvg(I.info, 13)}${T.puede_equivocarse}</span></p>`
     + `<div class="dt-privacidad" id="dt-privacidad" hidden><p>${T.privacidad}</p></div></div>`
     + '</footer>';
 }
@@ -438,8 +545,9 @@ const datitoUi = {
   largo: null, cupo: null, puntos: null, nuevo: null, privacidad: null, flotante: null
 };
 
-// La charla: los turnos que respondió (la memoria sale de los últimos 3), el alcance del detalle, si hay un pedido en curso y si el
-// límite trabó el campo. `vuelta` sube al cerrar o al empezar de nuevo: la respuesta de un pedido de antes ya no se dibuja
+// La charla: los turnos que respondió (la memoria sale de los últimos 3; cada uno con el archivo que leyó y los del dataset, para
+// «Buscar en este»), el alcance del detalle, si hay un pedido en curso y si el límite trabó el campo. `vuelta` sube al cerrar o al
+// empezar de nuevo: la respuesta de un pedido de antes ya no se dibuja
 const datitoCharla = {
   enDatasets: false, detalle: null, alcance: null, turnos: [], vuelta: 0, ocupado: false, trabado: false, persona: null, quienAbrio: null
 };
@@ -554,6 +662,7 @@ function datitoArmarPanel() {
     cupo: de('.dt-cupo'), puntos: de('.dt-memoria-puntos'), nuevo: de('[data-dt="nuevo"]'), privacidad: de('.dt-privacidad')
   });
   panel.addEventListener('click', datitoAlHacerClic);
+  panel.addEventListener('mousedown', datitoAlApretar);
   panel.addEventListener('submit', datitoAlEnviar);
   panel.addEventListener('close', datitoAlCerrar);
   // En el documento: Esc cierra también con el foco en la página de atrás (Ruling 50)
@@ -561,12 +670,17 @@ function datitoArmarPanel() {
   datitoUi.entrada.addEventListener('input', () => { datitoUi.largo.hidden = true; });
 }
 
+// Más angosta que 768 px, el panel va a pantalla completa y es modal (el teléfono)
+function datitoEsModal() {
+  return !(globalThis.matchMedia?.('(min-width: 768px)').matches ?? true);
+}
+
 // Abre el panel (si ya está abierto, solo pone el texto). En el detalle, con el alcance del dataset y su título de la página. En
 // una pantalla de 768 px o más, al costado y sin modal (la página sigue usable); más angosta, a pantalla completa y modal
 function datitoAbrir({ texto = '', desde = null } = {}) {
   const { panel, entrada } = datitoUi;
   if (!panel) return;
-  const modal = !(globalThis.matchMedia?.('(min-width: 768px)').matches ?? true);
+  const modal = datitoEsModal();
   if (!panel.open) {
     datitoDestrabar();
     datitoCharla.quienAbrio = desde ?? document.activeElement;
@@ -610,12 +724,14 @@ function datitoOlvidar() {
   datitoDibujarMemoria();
 }
 
-// El límite (Ruling 63): con su tarjeta a la vista, el campo y el botón quedan trabados. Se destraban al empezar de nuevo o al
-// volver a abrir el panel: el navegador no cuenta horas, y si el límite sigue, el servidor responde con su 429 y se traba otra vez
+// El límite (Ruling 63): con su tarjeta a la vista, el campo y el botón quedan trabados, y los archivos de las tarjetas («Buscar en
+// este» también pregunta). Se destraban al empezar de nuevo o al volver a abrir el panel, con el hilo vacío: el navegador no cuenta
+// horas, y si el límite sigue, el servidor responde con su 429 y se traba otra vez
 function datitoTrabar() {
   datitoCharla.trabado = true;
   datitoUi.entrada.disabled = true;
   datitoUi.enviar.disabled = true;
+  datitoUi.hilo.querySelectorAll('[data-dt="buscar-en"]').forEach((boton) => { boton.disabled = true; });
 }
 
 function datitoDestrabar() {
@@ -665,8 +781,8 @@ function datitoAlVer(nodo) {
   if (datitoUi.cuerpo) datitoUi.cuerpo.scrollTop = Math.max(0, (nodo.offsetTop ?? 0) - 12);
 }
 
-// El turno nuevo: la marca de la memoria (oculta), la pregunta y la tarjeta con la espera
-function datitoSumarTurno(pregunta) {
+// El turno nuevo: la marca de la memoria (oculta), la pregunta (con «En: …», si es de «Buscar en este») y la tarjeta con la espera
+function datitoSumarTurno(pregunta, { en = null } = {}) {
   const nodo = document.createElement('div');
   nodo.className = 'dt-turno';
   const corte = document.createElement('p');
@@ -675,7 +791,7 @@ function datitoSumarTurno(pregunta) {
   corte.hidden = true;
   const yo = document.createElement('div');
   yo.className = 'dt-yo';
-  yo.innerHTML = htmlDePregunta(pregunta);
+  yo.innerHTML = htmlDePregunta(pregunta, { en });
   const tarjeta = document.createElement('div');
   tarjeta.className = 'dt-tarjeta dt-cargando';
   tarjeta.innerHTML = htmlDeLaEspera();
@@ -705,15 +821,18 @@ function datitoSumarLimite(texto) {
   datitoUi.hilo.append(nodo);
 }
 
-// La respuesta, en la tarjeta del turno. Un 200 entra en la memoria; un error (o nada legible) muestra su texto y no entra
-function datitoMostrarRespuesta(turno, pregunta, respuesta) {
+// La respuesta, en la tarjeta del turno. Un 200 entra en la memoria, con el archivo que leyó (`recurso_id`) y los del dataset (de
+// ahí sale el nombre de «En: …» si se toca uno); un error (o nada legible) muestra su texto y no entra. Con `sinSoltar`, la tarjeta
+// no ofrece «Preguntar de cualquier cosa»
+function datitoMostrarRespuesta(turno, pregunta, respuesta, { sinSoltar = false } = {}) {
   const { ok, status, json } = respuesta ?? {};
   const datos = json?.data;
   if (ok && json?.success === true && datos && typeof datos === 'object') {
     turno.tarjeta.className = 'dt-tarjeta';
-    turno.tarjeta.innerHTML = htmlDeRespuesta(datos);
+    turno.tarjeta.innerHTML = htmlDeRespuesta(sinSoltar ? { ...datos, textos: { ...datos.textos, soltar: null } } : datos);
     datitoCharla.turnos.push({
       pregunta, respuesta: typeof datos.texto === 'string' ? datos.texto : '', dataset_id: datos.dataset?.id ?? null,
+      recurso_id: datos.archivo?.id ?? null, archivos: Array.isArray(datos.archivos_del_dataset) ? datos.archivos_del_dataset : [],
       respuesta_id: typeof datos.respuesta_id === 'string' ? datos.respuesta_id : null, corte: turno.corte
     });
     turno.nodo.dataset.turno = String(datitoCharla.turnos.length - 1);
@@ -742,8 +861,46 @@ function datitoMostrarRespuesta(turno, pregunta, respuesta) {
   datitoAlVer(turno.nodo);
 }
 
-// Enviar: un pedido por vez (un doble Enter manda uno solo) y el botón deshabilitado hasta la respuesta; trabado por el límite, nada.
-// Lo que se escriba mientras espera queda en el campo
+/**
+ * Una pregunta al servidor, escrita o de «Buscar en este» (`archivo`: `{ dataset_id, recurso_id }`; `en`, el nombre del archivo
+ * para el globo; `botones`, los de los archivos de esa tarjeta): el mismo turno, la misma espera, el mismo cupo y los mismos
+ * errores. Un pedido por vez: el botón de enviar y esos botones quedan deshabilitados hasta la respuesta (un doble Enter o un doble
+ * clic manda uno solo); al volver, los botones se habilitan si la tarjeta sigue y el límite no trabó el campo.
+ * En Datasets (sin alcance), «Buscar en este» manda el dataset solo en ese pedido: el panel sigue sin alcance y la tarjeta no ofrece
+ * «Preguntar de cualquier cosa» (el servidor tampoco lo manda con un archivo pedido por la persona).
+ */
+async function datitoPreguntar(pregunta, { archivo = null, en = null, botones = [] } = {}) {
+  const ui = datitoUi;
+  datitoCharla.ocupado = true;
+  ui.enviar.disabled = true;
+  botones.forEach((boton) => { boton.disabled = true; });
+  const { vuelta } = datitoCharla;
+  const sinSoltar = archivo !== null && !datitoCharla.alcance;
+  try {
+    const cuerpo = cuerpoDelPedido({
+      pregunta, turnos: datitoCharla.turnos, alcance: datitoCharla.alcance, persona: datitoPersona(), archivo
+    });
+    const turno = datitoSumarTurno(pregunta, { en });
+    let respuesta = null;
+    try {
+      respuesta = await datitoPedir('POST', '/datito/preguntar', cuerpo, { espera: ESPERA_DE_DATITO_MS });
+    } catch {
+      respuesta = null;
+    }
+    // Se cerró o se empezó de nuevo mientras esperaba
+    if (vuelta !== datitoCharla.vuelta) return;
+    datitoMostrarRespuesta(turno, pregunta, respuesta, { sinSoltar });
+  } finally {
+    if (vuelta === datitoCharla.vuelta) {
+      datitoCharla.ocupado = false;
+      ui.enviar.disabled = datitoCharla.trabado;
+    }
+    botones.forEach((boton) => { if (boton.isConnected && !datitoCharla.trabado) boton.disabled = false; });
+  }
+}
+
+// Enviar: trabado por el límite o con un pedido en curso, nada (lo que se escriba mientras espera queda en el campo); una pregunta
+// de más de 300 caracteres no sale y se avisa con el texto del servidor
 async function datitoAlEnviar(evento) {
   evento.preventDefault();
   const ui = datitoUi;
@@ -756,28 +913,32 @@ async function datitoAlEnviar(evento) {
     return;
   }
   ui.largo.hidden = true;
-  datitoCharla.ocupado = true;
-  ui.enviar.disabled = true;
   ui.entrada.value = '';
-  const { vuelta } = datitoCharla;
-  try {
-    const cuerpo = cuerpoDelPedido({ pregunta, turnos: datitoCharla.turnos, alcance: datitoCharla.alcance, persona: datitoPersona() });
-    const turno = datitoSumarTurno(pregunta);
-    let respuesta = null;
-    try {
-      respuesta = await datitoPedir('POST', '/datito/preguntar', cuerpo, { espera: ESPERA_DE_DATITO_MS });
-    } catch {
-      respuesta = null;
-    }
-    // Se cerró o se empezó de nuevo mientras esperaba
-    if (vuelta !== datitoCharla.vuelta) return;
-    datitoMostrarRespuesta(turno, pregunta, respuesta);
-  } finally {
-    if (vuelta === datitoCharla.vuelta) {
-      datitoCharla.ocupado = false;
-      ui.enviar.disabled = datitoCharla.trabado;
-    }
-  }
+  await datitoPreguntar(pregunta);
+}
+
+/**
+ * «Buscar en este» (spec 2026-12-03-datito-mejoras-entrega-1, sección 5): la pregunta y el dataset del turno de ese botón, leyendo el
+ * archivo de data-recurso, como un turno nuevo con «En: <nombre>» (el nombre, de los archivos del dataset que guardó ese turno).
+ * Con un pedido en curso o el límite trabado, nada; un botón de un turno que no está en la memoria o sin un recurso válido, tampoco.
+ * Los botones de esa tarjeta se deshabilitan hasta la respuesta: el foco, si estaba en uno, va al campo, como después de escribir
+ * una pregunta (en el teléfono, al título, como al abrir: el teclado no tapa la respuesta).
+ */
+async function datitoBuscarEn(boton) {
+  if (datitoCharla.ocupado || datitoCharla.trabado) return;
+  const turno = datitoCharla.turnos[Number(boton.closest('.dt-turno')?.dataset.turno)];
+  const recurso = boton.dataset?.recurso;
+  if (!turno || !datitoEsDataset(turno.dataset_id) || !datitoEsRecurso(recurso)) return;
+  const renglon = datitoArchivosConBoton(turno.archivos).find((archivo) => archivo.id === recurso);
+  const deLaTarjeta = [...(boton.closest('.dt-tarjeta')?.querySelectorAll('[data-dt="buscar-en"]') ?? [])];
+  const botones = deLaTarjeta.includes(boton) ? deLaTarjeta : [boton, ...deLaTarjeta];
+  if (botones.includes(document.activeElement)) (datitoEsModal() ? datitoUi.titulo : datitoUi.entrada)?.focus();
+  // Sin await antes de acá: un segundo clic ya encuentra el pedido en curso
+  await datitoPreguntar(turno.pregunta, {
+    archivo: { dataset_id: turno.dataset_id, recurso_id: recurso },
+    en: renglon ? datitoTexto(renglon.nombre) || datitoTexto(renglon.rotulo) : null,
+    botones
+  });
 }
 
 // «¿Te sirvió?»: un voto por respuesta, con su marca y la misma pregunta
@@ -823,6 +984,16 @@ function datitoHayOtroModal() {
   }
 }
 
+// En el teléfono, con el foco en el formulario (el campo o enviar), «Datito puede equivocarse…» está plegado (datito.css,
+// :focus-within). Si el toque en enviar o en «Cómo usamos tus preguntas» le sacara el foco al formulario en el mousedown, el renglón
+// volvería, el pie crecería y el control se correría antes del clic, que caería afuera (en Chrome de Android, el primer toque en
+// «Cómo usamos…» no abría nada). Sin el cambio de foco nada se mueve: el clic llega, el foco queda donde estaba y Enter sigue
+// enviando
+function datitoAlApretar(evento) {
+  if (!datitoUi.form?.contains?.(document.activeElement)) return;
+  if (evento.target?.closest?.('.dt-enviar, [data-dt="privacidad"]')) evento.preventDefault();
+}
+
 function datitoAlHacerClic(evento) {
   const boton = evento.target?.closest?.('[data-dt]');
   if (!boton) return;
@@ -859,6 +1030,9 @@ function datitoAlHacerClic(evento) {
     }
     case 'sirvio':
       datitoVotar(boton);
+      break;
+    case 'buscar-en':
+      datitoBuscarEn(boton);
       break;
     default:
       break;

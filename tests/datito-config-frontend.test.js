@@ -7,7 +7,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import vm from 'vm';
-import { RANGOS, MENSAJES_DE_LA_CONFIG, validarCambioDeConfig } from '../services/datitoReglas.js';
+import { RANGOS, MENSAJES_DE_LA_CONFIG, RESPUESTAS_DE_DATITO, validarCambioDeConfig } from '../services/datitoReglas.js';
+import { MOTIVOS_DE_ARCHIVO } from '../services/datitoDatos.js';
 
 const leer = (ruta) => fs.readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
 
@@ -78,7 +79,12 @@ const CONFIG = Object.freeze({
       { dataset_id: 5, titulo: 'Paradas de colectivo inventadas', veces: 1 }
     ]),
     fallidas: Object.freeze([FALLIDA_SIN_DATASET, FALLIDA_EN_EL_DETALLE]),
-    fallidas_total: 2
+    fallidas_total: 2,
+    archivos_fallidos: Object.freeze([
+      { recurso_id: 'r-1', motivo: 'tamano', dataset_id: 3, titulo: 'Directores generales inventados', nombre: 'Directores 2026', formato: 'XLSX',
+        url: 'https://datos.example.gob.ar/dataset/directores/resource/r-1/download/directores.xlsx', veces: 3, ultima: '2026-12-01 10:00:00' },
+      { recurso_id: 'r-2', motivo: 'roto', dataset_id: null, titulo: null, nombre: '', formato: 'CSV', url: null, veces: 1, ultima: '2026-11-20 08:30:00' }
+    ])
   })
 });
 const config = (cambios = {}) => ({ ...CONFIG, ...cambios });
@@ -405,6 +411,254 @@ describe('htmlDeFallidas: lo que falló', () => {
   });
 });
 
+// El detalle de «Lo que falló» y la tarjeta «Archivos que no se pudieron leer» (spec 2026-12-03-datito-mejoras-entrega-1, 6). Los
+// textos en palabras de los motivos de archivo y de lo respondido son un mapa de la página, atado por paridad a las claves del servidor
+const CON_ARCHIVO = Object.freeze({
+  archivo: 'Sucursales 2026 - Listado', formato: 'XLSX', url: 'https://datos.example.gob.ar/dataset/sucursales/resource/abc/download/sucursales.xlsx'
+});
+const SIN_FILAS = Object.freeze({
+  ...FALLIDA_EN_EL_DETALLE, id: 21, motivo: 'sin_filas', ...CON_ARCHIVO, buscado: ['Km 8', 'Kilómetro 8'], respuesta: null
+});
+const NO_SIRVIO = Object.freeze({
+  ...FALLIDA_EN_EL_DETALLE, id: 22, motivo: 'no_sirvio', archivo: null, formato: null, url: null, buscado: [], respuesta: 'dataset'
+});
+const FALLIDO_1 = Object.freeze({
+  recurso_id: 'r-1', motivo: 'tamano', dataset_id: 3, titulo: 'Comercios inventados', nombre: 'Comercios 2024', formato: 'CSV',
+  url: 'https://datos.example.gob.ar/dataset/comercios/resource/r-1/download/comercios.csv', veces: 7, ultima: '2026-12-02 18:40:12'
+});
+const FALLIDO_2 = Object.freeze({
+  recurso_id: 'r-2', motivo: 'tiempo', dataset_id: 5, titulo: 'Gasto inventado', nombre: 'Gasto 2025', formato: 'XLSX',
+  url: 'https://datos.example.gob.ar/dataset/gasto/resource/r-2/download/gasto.xlsx', veces: 4, ultima: '2026-12-01 18:22:00'
+});
+const FALLIDO_3 = Object.freeze({
+  recurso_id: 'r-3', motivo: 'host', dataset_id: null, titulo: null, nombre: '', formato: 'CSV',
+  url: 'javascript:alert(1)', veces: 1, ultima: '2026-11-18 21:14:59'
+});
+
+describe('los textos en palabras de los motivos de archivo y de lo respondido', () => {
+  it('MOTIVOS_DE_ARCHIVO_DATITO: los cinco de la spec, uno por motivo del servidor', () => {
+    assert.deepEqual(plano(D.MOTIVOS_DE_ARCHIVO_DATITO), {
+      tamano: 'Es demasiado grande para abrirlo', tiempo: 'Tardó más de 10 segundos', formato: 'No tiene el formato que dice el portal',
+      roto: 'Está roto o no se pudo bajar', host: 'Está fuera del portal'
+    });
+    assert.deepEqual(Object.keys(plano(D.MOTIVOS_DE_ARCHIVO_DATITO)).sort(), [...MOTIVOS_DE_ARCHIVO].sort());
+  });
+
+  it('RESPUESTAS_DE_DATITO_CONFIG: los nueve de la spec, uno por clave del servidor', () => {
+    assert.deepEqual(plano(D.RESPUESTAS_DE_DATITO_CONFIG), {
+      filas: 'Respondió con filas del archivo', sin_filas: 'No encontró filas en el archivo', dataset: 'Mostró el dataset',
+      sin_archivo: 'Mostró el dataset, sin un archivo para abrir', no_legible: 'No pudo abrir el archivo', no_esta: 'No lo encontró',
+      cuenta: 'Mostró el archivo para bajar', sin_contexto: 'Pidió la pregunta completa', respaldo: 'Mostró lo más parecido'
+    });
+    assert.deepEqual(Object.keys(plano(D.RESPUESTAS_DE_DATITO_CONFIG)).sort(), [...RESPUESTAS_DE_DATITO].sort());
+  });
+});
+
+describe('htmlDeFallidaDatito: el detalle debajo del motivo', () => {
+  it('sin_filas con archivo: «Archivo leído:» con el enlace (https, otra pestaña) y su formato, y «Buscó:» con cada texto entre comillas', () => {
+    const pedazo = D.htmlDeFallidaDatito(SIN_FILAS);
+    assert.match(pedazo, /No encontró filas en Directores generales inventados/);
+    assert.match(pedazo, /Archivo leído:<\/span> <a class="dc-enlace" href="https:\/\/datos\.example\.gob\.ar\/dataset\/sucursales\/resource\/abc\/download\/sucursales\.xlsx" target="_blank" rel="noopener noreferrer">Sucursales 2026 - Listado/);
+    assert.match(pedazo, /<span class="sr-only"> \(se abre en otra pestaña\)<\/span><\/a> <span class="dc-formato">\(XLSX\)<\/span>/);
+    assert.match(pedazo, /Buscó:<\/span> <q class="dc-buscado">Km 8<\/q> <q class="dc-buscado">Kilómetro 8<\/q>/);
+    assert.deepEqual(filasDe(D.htmlDeFallidas([SIN_FILAS]))[0].slice(2), [
+      'No encontró filas en Directores generales inventados Archivo leído: Sucursales 2026 - Listado (se abre en otra pestaña) (XLSX) Buscó: Km 8 Kilómetro 8', 'Borrar'
+    ]);
+  });
+
+  it('sin_filas sin archivo (una fila de antes): como hoy, sin detalle', () => {
+    for (const vieja of [{ ...FALLIDA_EN_EL_DETALLE, motivo: 'sin_filas' },
+      { ...FALLIDA_EN_EL_DETALLE, motivo: 'sin_filas', archivo: null, formato: null, url: null, buscado: [], respuesta: null }]) {
+      const pedazo = D.htmlDeFallidaDatito(vieja);
+      assert.doesNotMatch(pedazo, /dc-detalle|Archivo leído|Buscó/);
+      assert.equal(filasDe(`<tbody>${pedazo}</tbody>`)[0][2], 'No encontró filas en Directores generales inventados');
+    }
+  });
+
+  it('sin_filas con archivo pero sin lo buscado: solo «Archivo leído:»', () => {
+    const pedazo = D.htmlDeFallidaDatito({ ...SIN_FILAS, buscado: [] });
+    assert.match(pedazo, /Archivo leído:/);
+    assert.doesNotMatch(pedazo, /Buscó:|dc-buscado/);
+  });
+
+  it('un archivo sin nombre en el portal (archivo vacío) muestra su formato en lugar del nombre, sin repetirlo entre paréntesis', () => {
+    const pedazo = D.htmlDeFallidaDatito({ ...SIN_FILAS, archivo: '' });
+    assert.match(pedazo, /target="_blank" rel="noopener noreferrer">XLSX<svg /);
+    assert.doesNotMatch(pedazo, /dc-formato/);
+  });
+
+  it('una URL que no es https:// no se enlaza: el nombre va como texto', () => {
+    for (const url of ['http://datos.example.gob.ar/a.xlsx', 'javascript:alert(1)', 'data:text/html,x', '', null, 'https://']) {
+      const pedazo = D.htmlDeFallidaDatito({ ...SIN_FILAS, url });
+      assert.doesNotMatch(pedazo, /<a |href=/, String(url));
+      assert.match(pedazo, /<span class="dc-archivo-nombre">Sucursales 2026 - Listado<\/span> <span class="dc-formato">\(XLSX\)<\/span>/);
+    }
+  });
+
+  it('no_sirvio: qué respondió Datito, en palabras, una por clave; sin archivo, sin «Archivo leído:»', () => {
+    for (const [clave, texto] of Object.entries(plano(D.RESPUESTAS_DE_DATITO_CONFIG))) {
+      const pedazo = D.htmlDeFallidaDatito({ ...NO_SIRVIO, respuesta: clave });
+      assert.equal(filasDe(`<tbody>${pedazo}</tbody>`)[0][2], `No le sirvió la respuesta sobre Directores generales inventados ${texto}`, clave);
+      assert.doesNotMatch(pedazo, /Archivo leído/);
+    }
+  });
+
+  it('no_sirvio con el archivo leído: la respuesta y «Archivo leído:»; «Buscó:» no sale', () => {
+    const pedazo = D.htmlDeFallidaDatito({ ...NO_SIRVIO, respuesta: 'filas', ...CON_ARCHIVO, buscado: ['x'] });
+    assert.match(pedazo, /Respondió con filas del archivo/);
+    assert.match(pedazo, /Archivo leído:<\/span> <a class="dc-enlace"/);
+    assert.doesNotMatch(pedazo, /Buscó:/);
+  });
+
+  it('no_sirvio con no_legible: el archivo es el que no se pudo abrir y lo dice', () => {
+    const pedazo = D.htmlDeFallidaDatito({ ...NO_SIRVIO, respuesta: 'no_legible', ...CON_ARCHIVO });
+    assert.match(pedazo, /No pudo abrir el archivo/);
+    assert.match(pedazo, /Archivo que no se pudo abrir:<\/span> <a class="dc-enlace"/);
+    assert.doesNotMatch(pedazo, /Archivo leído/);
+  });
+
+  it('una clave de respuesta que no se conoce, vacía o heredada de Object no se muestra', () => {
+    for (const respuesta of ['otra_nueva', '', null, undefined, 'constructor', '__proto__', 'toString', 7]) {
+      const pedazo = D.htmlDeFallidaDatito({ ...NO_SIRVIO, respuesta });
+      assert.equal(filasDe(`<tbody>${pedazo}</tbody>`)[0][2], 'No le sirvió la respuesta sobre Directores generales inventados', String(respuesta));
+      assert.doesNotMatch(pedazo, /dc-detalle/);
+    }
+  });
+
+  it('cuenta, y no_esta sin archivo, como hoy: ni respuesta ni archivo ni lo buscado', () => {
+    const pedazo = D.htmlDeFallidaDatito({ ...SIN_FILAS, motivo: 'cuenta', respuesta: 'filas' });
+    assert.doesNotMatch(pedazo, /dc-detalle|Archivo|Buscó|Respondió/);
+    for (const archivo of [null, undefined]) {
+      const sinArchivo = D.htmlDeFallidaDatito({ ...SIN_FILAS, motivo: 'no_esta', archivo, formato: null, url: null, respuesta: 'filas' });
+      assert.doesNotMatch(sinArchivo, /dc-detalle|Archivo|Buscó|Respondió/, String(archivo));
+    }
+  });
+
+  it('no_esta con archivo (el de «Buscar en este»): «Archivo leído:», sin respuesta ni lo buscado', () => {
+    const pedazo = D.htmlDeFallidaDatito({ ...SIN_FILAS, motivo: 'no_esta', respuesta: 'no_legible' });
+    assert.match(pedazo, /Archivo leído:<\/span> <a class="dc-enlace"/);
+    assert.match(pedazo, />Sucursales 2026 - Listado</);
+    assert.doesNotMatch(pedazo, /Buscó:|dc-buscado|Respondió|No pudo abrir|Archivo que no se pudo abrir/);
+    assert.equal(filasDe(`<tbody>${pedazo}</tbody>`)[0][2].startsWith('No estaba en Directores generales inventados Archivo leído:'), true);
+  });
+
+  it('todo lo que llega del servidor va escapado, también en los atributos', () => {
+    const rara = { ...SIN_FILAS, archivo: '<img src=x onerror=1>', formato: '<b>X</b>',
+      url: 'https://datos.example.gob.ar/a?x="1"&y=<2>', buscado: ['<script>alert(1)</script>', '"comillas" & \'otras\''] };
+    const pedazo = D.htmlDeFallidaDatito(rara);
+    assert.doesNotMatch(pedazo, /<img|<script|<b>/);
+    assert.match(pedazo, /href="https:\/\/datos\.example\.gob\.ar\/a\?x=&quot;1&quot;&amp;y=&lt;2&gt;"/);
+    assert.match(pedazo, /&lt;img src=x onerror=1&gt;/);
+    assert.match(pedazo, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.match(pedazo, /&quot;comillas&quot; &amp; &#39;otras&#39;/);
+  });
+
+  it('lo buscado que no es una lista de textos (o con textos vacíos) no rompe nada', () => {
+    for (const buscado of [null, undefined, 'x', {}, [null, 7, '']]) {
+      const pedazo = D.htmlDeFallidaDatito({ ...SIN_FILAS, buscado });
+      assert.doesNotMatch(pedazo, /dc-buscado/);
+    }
+  });
+});
+
+describe('htmlDeArchivosFallidos: los archivos que no se pudieron leer', () => {
+  it('un renglón por archivo, en el orden que llega: archivo enlazado, dataset, motivo en palabras, veces y última vez', () => {
+    const pedazo = D.htmlDeArchivosFallidos([FALLIDO_1, FALLIDO_2, FALLIDO_3]);
+    assert.deepEqual(filasDe(pedazo), [
+      ['Comercios 2024 (se abre en otra pestaña) (CSV)', 'Comercios inventados', 'Es demasiado grande para abrirlo', '7', '02/12/2026 18:40'],
+      ['Gasto 2025 (se abre en otra pestaña) (XLSX)', 'Gasto inventado', 'Tardó más de 10 segundos', '4', '01/12/2026 18:22'],
+      ['CSV', '—', 'Está fuera del portal', '1', '18/11/2026 21:14']
+    ]);
+    assert.match(pedazo, /<thead><tr><th scope="col">Archivo<\/th><th scope="col">Dataset<\/th><th scope="col">Motivo<\/th><th scope="col" class="num">Veces<\/th><th scope="col">Última vez<\/th><\/tr><\/thead>/);
+    assert.match(pedazo, /<a class="dc-enlace" href="https:\/\/datos\.example\.gob\.ar\/dataset\/comercios\/resource\/r-1\/download\/comercios\.csv" target="_blank" rel="noopener noreferrer">Comercios 2024/);
+    assert.equal(pedazo.match(/<a /g).length, 2, 'la URL que no es https:// no se enlaza');
+    assert.match(pedazo, /class="dc-archivo-nombre">CSV<\/span>/, 'sin nombre, el formato, sin repetirlo');
+  });
+
+  it('cada uno de los cinco motivos en palabras; uno que no se conoce, tal cual (escapado)', () => {
+    const textos = plano(D.MOTIVOS_DE_ARCHIVO_DATITO);
+    for (const [motivo, texto] of Object.entries(textos)) {
+      assert.equal(filasDe(D.htmlDeArchivosFallidos([{ ...FALLIDO_1, motivo }]))[0][2], texto, motivo);
+    }
+    const pedazo = D.htmlDeArchivosFallidos([{ ...FALLIDO_1, motivo: '<nuevo>' }, { ...FALLIDO_1, motivo: 'constructor' }]);
+    assert.deepEqual(filasDe(pedazo).map((fila) => fila[2]), ['<nuevo>', 'constructor']);
+    assert.match(pedazo, /&lt;nuevo&gt;/);
+  });
+
+  it('sin dataset o sin archivo, la celda dice «—», como el resto de la tabla', () => {
+    for (const titulo of [null, undefined, '']) {
+      assert.match(D.htmlDeArchivosFallidos([{ ...FALLIDO_1, titulo }]), /<td class="dc-dataset">—<\/td>/, String(titulo));
+    }
+    assert.match(D.htmlDeArchivosFallidos([{ ...FALLIDO_1, nombre: '', formato: null }]), /<td class="dc-archivo">—<\/td>/);
+  });
+
+  it('las celdas del renglón llevan su rótulo para apilarse en el teléfono, y la fecha mala se ve como «—»', () => {
+    const pedazo = D.htmlDeArchivosFallidos([{ ...FALLIDO_1, ultima: '2026-13-01 10:00:00', veces: null }]);
+    assert.match(pedazo, /<td class="num" data-rotulo="Veces">—<\/td>/);
+    assert.match(pedazo, /<td class="dc-fecha" data-rotulo="Última vez">—<\/td>/);
+    assert.equal(D.htmlDeArchivosFallidos([{ ...FALLIDO_1, veces: 7 }]).includes('data-rotulo="Veces">7<'), true);
+  });
+
+  it('vacía (o sin lista): «No hubo archivos que no se pudieran leer en los últimos 90 días.»', () => {
+    for (const lista of [[], null, undefined, 'x']) {
+      assert.equal(D.htmlDeArchivosFallidos(lista), '<p class="ar-vacio">No hubo archivos que no se pudieran leer en los últimos 90 días.</p>');
+    }
+  });
+
+  it('«N archivos» arriba; con uno, «1 archivo»; sin ninguno, nada', () => {
+    assert.equal(D.cuentaDeArchivosFallidos([FALLIDO_1, FALLIDO_2, FALLIDO_3]), '3 archivos');
+    assert.equal(D.cuentaDeArchivosFallidos([FALLIDO_1]), '1 archivo');
+    assert.equal(D.cuentaDeArchivosFallidos(Array.from({ length: 100 }, () => FALLIDO_1)), '100 archivos');
+    assert.equal(D.cuentaDeArchivosFallidos([]), '');
+    assert.equal(D.cuentaDeArchivosFallidos(null), '');
+  });
+
+  it('todo lo que llega va escapado', () => {
+    const rara = { ...FALLIDO_1, nombre: '<img src=x>', formato: '<b>', titulo: '"><script>1</script>', url: 'https://a.example/?q="x"&z=<1>' };
+    const pedazo = D.htmlDeArchivosFallidos([rara]);
+    assert.doesNotMatch(pedazo, /<img|<script|<b>/);
+    assert.match(pedazo, /href="https:\/\/a\.example\/\?q=&quot;x&quot;&amp;z=&lt;1&gt;"/);
+  });
+});
+
+describe('configuracion.html: las tarjetas de Datito', () => {
+  const html = leer('configuracion.html');
+
+  it('«Archivos que no se pudieron leer» va entre «Los más consultados» y «Lo que falló», con su bajada y los dos contenedores que dibuja el script', () => {
+    const orden = ['titulo-datito-consultados', 'titulo-datito-archivos-fallidos', 'titulo-datito-fallidas'].map((id) => html.indexOf(`id="${id}"`));
+    assert.ok(orden.every((i) => i > 0) && orden[0] < orden[1] && orden[1] < orden[2], String(orden));
+    assert.match(html, /<span id="datito-archivos-fallidos-cuenta"><\/span>/);
+    assert.match(html, /<div id="datito-archivos-fallidos"><\/div>/);
+    assert.ok(html.includes('Los archivos del portal que Datito no pudo abrir en los últimos 90 días, para pedirle al área que los vuelva a publicar.'));
+  });
+
+  it('la bajada de «Lo que falló» suma «con el archivo que leyó y lo que buscó en él»', () => {
+    assert.ok(html.includes('con el archivo que leyó y lo que buscó en él, y con los correos y los números largos tapados'));
+  });
+
+  it('a 640 px o menos las dos tablas se apilan', () => {
+    const bloque = html.match(/@media \(max-width: 640px\) \{([\s\S]*?)\n        \}/)?.[1] ?? '';
+    assert.match(bloque, /\.dc-fallidas tbody, \.dc-no-leidos, \.dc-no-leidos tbody \{ display: block; \}/);
+    assert.match(bloque, /\.dc-fallidas tr \{ display: grid/);
+    assert.match(bloque, /\.dc-no-leidos tr \{ display: flex; flex-wrap: wrap/);
+  });
+
+  it('una pregunta o un nombre de archivo sin espacios (una URL pegada) se corta: sin desplazamiento de costado', () => {
+    assert.match(html, /\.dc-fallidas \.t \{ overflow-wrap: anywhere; \}/);
+    assert.match(html, /\.dc-archivo-nombre \{ overflow-wrap: anywhere; \}/);
+    const bloque = html.match(/@media \(max-width: 640px\) \{([\s\S]*?)\n        \}/)?.[1] ?? '';
+    assert.match(bloque, /\.ar-tabla\.dc-fallidas td \{ display: block; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; \}/);
+    assert.match(bloque, /\.ar-tabla\.dc-no-leidos td \{ display: block;[^}]*overflow-wrap: anywhere; \}/);
+  });
+
+  it('a 640 px o menos, el renglón lleva 6 px a los costados: el marco recorta y el anillo del foco (5 px) no se corta', () => {
+    const bloque = html.match(/@media \(max-width: 640px\) \{([\s\S]*?)\n        \}/)?.[1] ?? '';
+    assert.match(bloque, /\.dc-fallidas tr \{ display: grid;[^}]*padding: 12px 6px;/);
+    assert.match(bloque, /\.dc-no-leidos tr \{ display: flex;[^}]*padding: 12px 6px;/);
+    assert.match(html, /#vista-datito :focus-visible \{ outline: 3px solid var\(--tinta\); outline-offset: 2px; box-shadow: 0 0 0 5px var\(--sol-fuerte\); \}/);
+  });
+});
+
 // =====================================================
 // Con un DOM falso: la carga, «Guardar» y «Borrar»
 // =====================================================
@@ -487,6 +741,8 @@ describe('datito-config.js con un DOM: cargarDatito', () => {
     assert.equal(pagina.elemento('datito-consultados').innerHTML, D.htmlDeConsultados(CONFIG.resumen.mas_consultados));
     assert.equal(pagina.elemento('datito-fallidas').innerHTML, D.htmlDeFallidas(CONFIG.resumen.fallidas));
     assert.equal(pagina.elemento('datito-fallidas-cuenta').textContent, '2 de 2');
+    assert.equal(pagina.elemento('datito-archivos-fallidos').innerHTML, D.htmlDeArchivosFallidos(CONFIG.resumen.archivos_fallidos));
+    assert.equal(pagina.elemento('datito-archivos-fallidos-cuenta').textContent, '2 archivos');
     assert.equal(pagina.elemento('datito-tarjetas').hidden, false);
     assert.equal(pagina.elemento('datito-aviso').innerHTML, '');
   });

@@ -1,9 +1,12 @@
 /**
- * Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 3, 4, 6 y 7): las consultas de las siete tablas
- * de Datito, parametrizadas. Las reglas y los textos están en `services/datitoReglas.js`.
+ * Datito en Datasets, entrega 1 (spec 2026-11-30-datito-en-datasets, secciones 3, 4, 6 y 7, y spec
+ * 2026-12-03-datito-mejoras-entrega-1, secciones 6 y 8): las consultas de las ocho tablas de Datito, parametrizadas. Las reglas
+ * y los textos están en `services/datitoReglas.js`.
  *
  * - Las horas se escriben con el `ahora` que llega (texto 'AAAA-MM-DD HH:MM:SS' de `ahoraArgentina()`), nunca con NOW() (en el
  *   Docker local da UTC), y se leen como texto con DATE_FORMAT (el pool no tiene `dateStrings`). Las fechas son 'AAAA-MM-DD'.
+ *   La única hora de otra tabla, `datasets.updated_at` (un TIMESTAMP, que pone la base), se lee con UNIX_TIMESTAMP y se pasa a
+ *   hora argentina con ahoraArgentina.
  * - Las antigüedades se miden en la base, contra ese `ahora` pasado como parámetro (`CAST(? AS DATETIME) - INTERVAL …`, que
  *   usa los índices de las horas, o TIMESTAMPDIFF).
  * - Los nombres de columna que se arman (la configuración y el uso) salen de listas fijas de acá, nunca de lo que llega.
@@ -16,7 +19,8 @@
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import pool from '../config/database.js';
-import { ESTADOS, LIMITES_POR_DEFECTO, RANGOS, ventanaDeDia } from './datitoReglas.js';
+import { ESTADOS, LIMITES_POR_DEFECTO, RANGOS, RESPUESTAS_DE_DATITO, ventanaDeDia } from './datitoReglas.js';
+import { ahoraArgentina } from './notasDigitalesCalendario.js';
 
 const comprimir = promisify(zlib.gzip);
 const descomprimir = promisify(zlib.gunzip);
@@ -32,6 +36,8 @@ const exigirFecha = (fecha) => {
 };
 const esIdPositivo = (valor) => Number.isSafeInteger(valor) && valor > 0;
 const textoDe1A = (valor, tope) => typeof valor === 'string' && valor.length >= 1 && valor.length <= tope;
+// Un texto cortado en `tope` caracteres, contados con Array.from (un emoji es uno, como en la base)
+const cortado = (texto, tope) => Array.from(texto).slice(0, tope).join('');
 
 // =====================================================
 // La configuración (spec 7): la fila 1 de datito_config
@@ -249,21 +255,71 @@ export const sumarUso = async (fecha, campos) => {
 export const MOTIVOS_DE_FALLIDA = Object.freeze(['no_esta', 'sin_filas', 'cuenta', 'no_sirvio']);
 // El largo de la columna `pregunta`: la pregunta tiene hasta 300 caracteres, pero tapar los datos personales la puede alargar
 const LARGO_DE_LA_PREGUNTA = 600;
+// Los largos de las columnas del archivo, en datito_fallidas y en datito_archivos_fallidos (spec 2026-12-03, 6)
+const LARGOS_DEL_ARCHIVO = Object.freeze({ nombre: 255, formato: 20, url: 1000 });
+
+const esListaDeTextos = (valor) => Array.isArray(valor) && valor.every((texto) => typeof texto === 'string');
+const sonTextos = (...valores) => valores.every((valor) => typeof valor === 'string');
 
 /**
  * Guarda lo que falló (spec 6): la pregunta (ya tapada por quien llama; cortada en 600 caracteres, contados con Array.from),
  * el motivo, de MOTIVOS_DE_FALLIDA, y el dataset, si hay (un id o null). La hora es `ahora`. Resuelve el id de la fila.
+ * Con las mejoras de la entrega 1 (spec 2026-12-03, 6), también, si hay:
+ * - `archivo`, el archivo leído, `{ nombre, formato, url }` (tres textos, cortados en 255, 20 y 1000 caracteres): la URL se
+ *   guarda con la fila, así el enlace sigue aunque el catálogo cambie;
+ * - `buscado`, los textos que se buscaron en él (una lista de textos, ya tapados por quien llama), guardada en JSON;
+ * - `respuesta`, qué respondió Datito, una clave de RESPUESTAS_DE_DATITO.
+ * Sin ellos (null), NULL. Uno mal armado es TypeError, sin escribir.
  */
-export const guardarFallida = async ({ pregunta, motivo, datasetId = null } = {}, ahora) => {
+export const guardarFallida = async ({ pregunta, motivo, datasetId = null, archivo = null, buscado = null, respuesta = null } = {},
+  ahora) => {
   exigirAhora(ahora);
-  if (typeof pregunta !== 'string' || !MOTIVOS_DE_FALLIDA.includes(motivo) || !(datasetId === null || esIdPositivo(datasetId))) {
+  if (typeof pregunta !== 'string' || !MOTIVOS_DE_FALLIDA.includes(motivo) || !(datasetId === null || esIdPositivo(datasetId))
+    || !(archivo === null || sonTextos(archivo?.nombre, archivo?.formato, archivo?.url))
+    || !(buscado === null || esListaDeTextos(buscado)) || !(respuesta === null || RESPUESTAS_DE_DATITO.includes(respuesta))) {
     throw new TypeError('Lo que falló no es válido');
   }
   const [resultado] = await pool.query(
-    'INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id) VALUES (?, ?, ?, ?)',
-    [ahora, Array.from(pregunta).slice(0, LARGO_DE_LA_PREGUNTA).join(''), motivo, datasetId]
+    `INSERT INTO datito_fallidas (creada_at, pregunta, motivo, dataset_id, archivo, formato, url, buscado, respuesta)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      ahora, cortado(pregunta, LARGO_DE_LA_PREGUNTA), motivo, datasetId,
+      archivo === null ? null : cortado(archivo.nombre, LARGOS_DEL_ARCHIVO.nombre),
+      archivo === null ? null : cortado(archivo.formato, LARGOS_DEL_ARCHIVO.formato),
+      archivo === null ? null : cortado(archivo.url, LARGOS_DEL_ARCHIVO.url),
+      buscado === null ? null : JSON.stringify(buscado),
+      respuesta
+    ]
   );
   return resultado.insertId;
+};
+
+// Los motivos de la lectura de un archivo que no se pudo leer (spec 2026-12-03, 6), los de services/datitoArchivos.js tal cual
+export const MOTIVOS_DE_ARCHIVO = Object.freeze(['tamano', 'tiempo', 'formato', 'roto', 'host']);
+
+/**
+ * Suma 1 a las veces que no se pudo leer un archivo del portal por un motivo (spec 2026-12-03, 6): una fila por `recursoId` (el id
+ * del recurso, de 1 a 64 caracteres) y `motivo` (de MOTIVOS_DE_ARCHIVO), con el dataset (un id o null), el nombre, el formato y la
+ * URL (textos, cortados en 255, 20 y 1000 caracteres) y la última vez, `ahora`. La primera vez nace con 1; las siguientes suman 1
+ * y dejan la hora, el dataset, el nombre, el formato y la URL de esa vez (los del catálogo de ese momento). Uno mal armado es
+ * TypeError, sin escribir.
+ */
+export const sumarArchivoFallido = async ({ recursoId, motivo, datasetId = null, nombre, formato, url } = {}, ahora) => {
+  exigirAhora(ahora);
+  if (!textoDe1A(recursoId, 64) || !MOTIVOS_DE_ARCHIVO.includes(motivo) || !(datasetId === null || esIdPositivo(datasetId))
+    || !sonTextos(nombre, formato, url)) {
+    throw new TypeError('El archivo que no se pudo leer no es válido');
+  }
+  await pool.query(
+    `INSERT INTO datito_archivos_fallidos (recurso_id, motivo, dataset_id, nombre, formato, url, veces, ultima_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+     ON DUPLICATE KEY UPDATE veces = veces + 1, ultima_at = VALUES(ultima_at), dataset_id = VALUES(dataset_id),
+       nombre = VALUES(nombre), formato = VALUES(formato), url = VALUES(url)`,
+    [
+      recursoId, motivo, datasetId, cortado(nombre, LARGOS_DEL_ARCHIVO.nombre), cortado(formato, LARGOS_DEL_ARCHIVO.formato),
+      cortado(url, LARGOS_DEL_ARCHIVO.url), ahora
+    ]
+  );
 };
 
 /** Suma 1 a las veces que se mostró un dataset el día `fecha` ('AAAA-MM-DD'). */
@@ -306,6 +362,22 @@ export const TOPE_DE_FALLIDAS = 500;
 // Los 90 días de lo que falló, para la lista y para el total: desde las 00:00 del día de hace 90 días hasta el fin de hoy (los
 // dos `?` son hoy). Texto fijo, sin nada de lo que llega
 const VENTANA_DE_FALLIDAS = 'f.creada_at >= CAST(? AS DATE) - INTERVAL 90 DAY AND f.creada_at < CAST(? AS DATE) + INTERVAL 1 DAY';
+// Los archivos que no se pudieron leer que devuelve el resumen, los de más veces (spec 2026-12-03, 6)
+export const TOPE_DE_ARCHIVOS_FALLIDOS = 100;
+// Los mismos 90 días, por la última vez que falló cada archivo (los dos `?` son hoy)
+const VENTANA_DE_ARCHIVOS_FALLIDOS =
+  'a.ultima_at >= CAST(? AS DATE) - INTERVAL 90 DAY AND a.ultima_at < CAST(? AS DATE) + INTERVAL 1 DAY';
+
+// Lo buscado guardado (JSON), como lista de textos: si está roto o no es una lista de textos, ninguno
+const buscadoDe = (json) => {
+  if (json === null) return [];
+  try {
+    const lista = JSON.parse(json);
+    return esListaDeTextos(lista) ? lista : [];
+  } catch {
+    return [];
+  }
+};
 
 const SUMAS_DE_USO = COLUMNAS_DE_USO.map((columna) => `COALESCE(SUM(${columna}), 0) AS ${columna}`).join(', ');
 
@@ -320,9 +392,15 @@ const usoEntre = async (desde, hasta) => {
  * - `mes` y `mesAnterior`: las columnas de datito_uso (COLUMNAS_DE_USO) sumadas en el mes calendario de hoy y en el anterior;
  * - `masConsultados`: `[{ dataset_id, titulo, veces }]`, los datasets mostrados en los últimos 30 días (hoy y los 29 de antes),
  *   de más a menos veces (y por título);
- * - `fallidas`: `[{ id, creada, pregunta, motivo, dataset_id, titulo }]`, lo que falló desde el día de hace 90 días, más nuevas
- *   primero, con `creada` 'AAAA-MM-DD HH:MM:SS' y el título del dataset o null; hasta TOPE_DE_FALLIDAS (Ruling 27: con el
- *   sitio en su límite serían unas 45.000), y `fallidasTotal`, cuántas hay en esos 90 días, para decir que hay más.
+ * - `fallidas`: `[{ id, creada, pregunta, motivo, dataset_id, titulo, archivo, formato, url, buscado, respuesta }]`, lo que
+ *   falló desde el día de hace 90 días, más nuevas primero, con `creada` 'AAAA-MM-DD HH:MM:SS', el título del dataset o null,
+ *   el archivo leído (`archivo`, su nombre, `formato` y `url`, o null), lo buscado (una lista de textos; [] si no hay o lo
+ *   guardado no se puede leer como tal) y la respuesta (una clave de RESPUESTAS_DE_DATITO o null); hasta TOPE_DE_FALLIDAS
+ *   (Ruling 27: con el sitio en su límite serían unas 45.000), y `fallidasTotal`, cuántas hay en esos 90 días, para decir que
+ *   hay más;
+ * - `archivosFallidos`: `[{ recurso_id, motivo, dataset_id, titulo, nombre, formato, url, veces, ultima }]`, los archivos que no
+ *   se pudieron leer cuya última vez fue en esos 90 días, de más a menos veces y, con las mismas, la última vez más nueva
+ *   primero, con `ultima` 'AAAA-MM-DD HH:MM:SS' y el título del dataset o null; hasta TOPE_DE_ARCHIVOS_FALLIDOS.
  * El gasto estimado no va acá: lo suma la API (`gastoEstimado`).
  */
 export const resumen = async (hoy) => {
@@ -338,7 +416,8 @@ export const resumen = async (hoy) => {
     [hoy, hoy]
   );
   const [fallidas] = await pool.query(
-    `SELECT f.id, DATE_FORMAT(f.creada_at, '%Y-%m-%d %H:%i:%s') AS creada, f.pregunta, f.motivo, f.dataset_id, d.titulo
+    `SELECT f.id, DATE_FORMAT(f.creada_at, '%Y-%m-%d %H:%i:%s') AS creada, f.pregunta, f.motivo, f.dataset_id, d.titulo,
+            f.archivo, f.formato, f.url, f.buscado, f.respuesta
      FROM datito_fallidas f LEFT JOIN datasets d ON d.id = f.dataset_id
      WHERE ${VENTANA_DE_FALLIDAS}
      ORDER BY f.creada_at DESC, f.id DESC
@@ -348,16 +427,33 @@ export const resumen = async (hoy) => {
   const [[{ total }]] = await pool.query(
     `SELECT COUNT(*) AS total FROM datito_fallidas f WHERE ${VENTANA_DE_FALLIDAS}`, [hoy, hoy]
   );
+  const [archivosFallidos] = await pool.query(
+    `SELECT a.recurso_id, a.motivo, a.dataset_id, d.titulo, a.nombre, a.formato, a.url, a.veces,
+            DATE_FORMAT(a.ultima_at, '%Y-%m-%d %H:%i:%s') AS ultima
+     FROM datito_archivos_fallidos a LEFT JOIN datasets d ON d.id = a.dataset_id
+     WHERE ${VENTANA_DE_ARCHIVOS_FALLIDOS}
+     ORDER BY a.veces DESC, a.ultima_at DESC, a.recurso_id, a.motivo
+     LIMIT ?`,
+    [hoy, hoy, TOPE_DE_ARCHIVOS_FALLIDOS]
+  );
   return {
     mes,
     mesAnterior,
     masConsultados: consultados.map(({ dataset_id, titulo, veces }) => ({
       dataset_id: Number(dataset_id), titulo, veces: Number(veces)
     })),
-    fallidas: fallidas.map(({ id, creada, pregunta, motivo, dataset_id, titulo }) => ({
-      id: Number(id), creada, pregunta, motivo, dataset_id: dataset_id === null ? null : Number(dataset_id), titulo: titulo ?? null
+    fallidas: fallidas.map((fila) => ({
+      id: Number(fila.id), creada: fila.creada, pregunta: fila.pregunta, motivo: fila.motivo,
+      dataset_id: fila.dataset_id === null ? null : Number(fila.dataset_id), titulo: fila.titulo ?? null,
+      archivo: fila.archivo ?? null, formato: fila.formato ?? null, url: fila.url ?? null, buscado: buscadoDe(fila.buscado),
+      respuesta: fila.respuesta ?? null
     })),
-    fallidasTotal: Number(total)
+    fallidasTotal: Number(total),
+    archivosFallidos: archivosFallidos.map((fila) => ({
+      recurso_id: fila.recurso_id, motivo: fila.motivo, dataset_id: fila.dataset_id === null ? null : Number(fila.dataset_id),
+      titulo: fila.titulo ?? null, nombre: fila.nombre, formato: fila.formato, url: fila.url, veces: Number(fila.veces),
+      ultima: fila.ultima
+    }))
   };
 };
 
@@ -367,8 +463,9 @@ export const resumen = async (hoy) => {
 
 /**
  * Si la última limpieza (`limpieza_at`) fue hace menos de 1 h, no hace nada y resuelve false. Si no, anota `ahora` y borra lo
- * de datito_fallidas de más de 90 días, lo de datito_cupos (cupos y votos) de más de 2 días y la caché de los archivos de más
- * de 24 h, y resuelve true. El catálogo no se borra: se reemplaza al leerlo de nuevo.
+ * de datito_fallidas de más de 90 días, lo de datito_cupos (cupos y votos) de más de 2 días, la caché de los archivos de más
+ * de 24 h y los archivos que no se pudieron leer que llevan más de 90 días sin fallar, y resuelve true. El catálogo no se
+ * borra: se reemplaza al leerlo de nuevo.
  * La toma el UPDATE que anota la hora: con dos pedidos juntos, limpia uno solo. Una hora anotada en el futuro (un reloj que
  * volvió atrás) no la frena. Sin la fila, la crea (apagada, con los límites por defecto) y limpia.
  */
@@ -387,6 +484,7 @@ export const limpiarSiToca = async (ahora) => {
   await pool.query('DELETE FROM datito_fallidas WHERE creada_at < CAST(? AS DATETIME) - INTERVAL 90 DAY', [ahora]);
   await pool.query('DELETE FROM datito_cupos WHERE creado_at < CAST(? AS DATETIME) - INTERVAL 2 DAY', [ahora]);
   await pool.query('DELETE FROM datito_archivos WHERE leido_at < CAST(? AS DATETIME) - INTERVAL 24 HOUR', [ahora]);
+  await pool.query('DELETE FROM datito_archivos_fallidos WHERE ultima_at < CAST(? AS DATETIME) - INTERVAL 90 DAY', [ahora]);
   return true;
 };
 
@@ -416,17 +514,42 @@ export class TablaMuyGrande extends Error {
 
 // Lo que vale de la caché: lo leído hace menos de 24 h, medido en la base contra `ahora` (los dos `?` son `ahora`)
 const LECTURA_VIGENTE = 'leido_at > CAST(? AS DATETIME) - INTERVAL 24 HOUR AND leido_at <= CAST(? AS DATETIME)';
+// Y del mismo archivo que el del catálogo (spec 2026-12-03-datito-mejoras-entrega-1, sección 8): un archivo reemplazado en el
+// portal no se sirve de la caché. La misma URL, comparada tal cual (la columna es utf8mb4_unicode_ci, que no distingue
+// mayúsculas ni tildes), y, si el catálogo dice cuándo se cargó el archivo (`modificado`), una lectura de esa hora en adelante.
+// Un catálogo guardado antes, sin `modificado`, compara solo la URL. Los `?` son la URL y `modificado` dos veces
+const DEL_MISMO_ARCHIVO = 'url COLLATE utf8mb4_bin = ? AND (? IS NULL OR leido_at >= CAST(? AS DATETIME))';
+
+// Los `?` de DEL_MISMO_ARCHIVO para el archivo del catálogo `{ url, modificado }` (`modificado`, 'AAAA-MM-DD HH:MM:SS' de
+// Argentina o null), o null si su URL no entra en la tabla (guardarArchivo no la habría guardado: la caché no vale). Un
+// `modificado` posterior a `ahora` (el reloj del portal adelantado) se toma como null hasta que `ahora` llega a él: si no, ninguna
+// lectura le alcanzaría y el archivo se bajaría en cada pregunta. Sin el archivo, o con un `modificado` mal armado, es un error
+// del que llama: TypeError
+const delMismoArchivo = (archivo, ahora) => {
+  if (archivo === null || typeof archivo !== 'object') throw new TypeError('El archivo del catálogo no es válido');
+  const { url, modificado = null } = archivo;
+  if (modificado !== null && (typeof modificado !== 'string' || !AHORA.test(modificado))) {
+    throw new TypeError('La hora de carga del archivo no tiene la forma AAAA-MM-DD HH:MM:SS');
+  }
+  // Las dos con la forma 'AAAA-MM-DD HH:MM:SS': se comparan como texto
+  const vigente = modificado !== null && modificado <= ahora ? modificado : null;
+  return textoDe1A(url, 1000) ? [url, vigente, vigente] : null;
+};
 
 /**
  * La tabla guardada de un recurso del portal, `{ columnas, filas, cortado }` como la devolvió `leerArchivo`, si se leyó hace
- * menos de 24 h (medido en la base contra `ahora`); si no está, venció, tiene una hora posterior a `ahora`, está rota o pasa
- * TOPE_DE_LA_TABLA al descomprimirla (se corta ahí, sin terminar), null.
+ * menos de 24 h (medido en la base contra `ahora`) y es del mismo archivo que `archivo` (`{ url, modificado = null }`, el
+ * recurso del catálogo: la misma URL y, con un `modificado` no posterior a `ahora`, una lectura de esa hora en adelante); si no
+ * está, venció, tiene una hora posterior a `ahora`, es de otro archivo, está rota o pasa TOPE_DE_LA_TABLA al descomprimirla (se
+ * corta ahí, sin terminar), null.
  */
-export const leerArchivoGuardado = async (recursoId, ahora) => {
+export const leerArchivoGuardado = async (recursoId, ahora, archivo) => {
   exigirAhora(ahora);
-  if (!textoDe1A(recursoId, 64)) return null;
+  const mismoArchivo = delMismoArchivo(archivo, ahora);
+  if (!textoDe1A(recursoId, 64) || mismoArchivo === null) return null;
   const [[fila]] = await pool.query(
-    `SELECT columnas, filas FROM datito_archivos WHERE recurso_id = ? AND ${LECTURA_VIGENTE}`, [recursoId, ahora, ahora]
+    `SELECT columnas, filas FROM datito_archivos WHERE recurso_id = ? AND ${LECTURA_VIGENTE} AND ${DEL_MISMO_ARCHIVO}`,
+    [recursoId, ahora, ahora, ...mismoArchivo]
   );
   if (fila === undefined) return null;
   try {
@@ -441,16 +564,18 @@ export const leerArchivoGuardado = async (recursoId, ahora) => {
 };
 
 /**
- * El sello de la tabla guardada de un recurso: la hora de su lectura ('AAAA-MM-DD HH:MM:SS'), si vale (como en
+ * El sello de la tabla guardada de un recurso: la hora de su lectura ('AAAA-MM-DD HH:MM:SS'), si vale para `archivo` (como en
  * leerArchivoGuardado); si no, null. Sin traer las filas: con él, la memoria del proceso sabe si su copia sigue siendo la de la
  * caché (Ruling 60).
  */
-export const selloDelArchivo = async (recursoId, ahora) => {
+export const selloDelArchivo = async (recursoId, ahora, archivo) => {
   exigirAhora(ahora);
-  if (!textoDe1A(recursoId, 64)) return null;
+  const mismoArchivo = delMismoArchivo(archivo, ahora);
+  if (!textoDe1A(recursoId, 64) || mismoArchivo === null) return null;
   const [[fila]] = await pool.query(
-    `SELECT DATE_FORMAT(leido_at, '%Y-%m-%d %H:%i:%s') AS leido_at FROM datito_archivos WHERE recurso_id = ? AND ${LECTURA_VIGENTE}`,
-    [recursoId, ahora, ahora]
+    `SELECT DATE_FORMAT(leido_at, '%Y-%m-%d %H:%i:%s') AS leido_at FROM datito_archivos
+     WHERE recurso_id = ? AND ${LECTURA_VIGENTE} AND ${DEL_MISMO_ARCHIVO}`,
+    [recursoId, ahora, ahora, ...mismoArchivo]
   );
   return fila?.leido_at ?? null;
 };
@@ -485,20 +610,41 @@ export const guardarArchivo = async (recursoId, url, tabla, ahora) => {
 // El catálogo del portal (spec 3): datito_catalogo y datito_config.catalogo_at
 // =====================================================
 
+// Los segundos UNIX de un 'AAAA-MM-DD HH:MM:SS' de Argentina, que no tiene horario de verano: -03:00 fijo
+const segundosDeArgentina = (hora) => Date.parse(`${hora.replace(' ', 'T')}-03:00`) / 1000;
+
+// Si el último cambio de un dataset (`cambio_ts`, los segundos UNIX de MAX(datasets.updated_at) entre los que no pasan `ahora`,
+// o null sin ninguno) es posterior a la lectura del catálogo (`leido_at`, en hora argentina) y no posterior a `ahora`.
+// `updated_at` es un TIMESTAMP: su texto está en la zona de la sesión (UTC en el Docker local), así que se compara su instante,
+// pasado a hora argentina. A la misma hora de la lectura no es posterior. Un cambio «en el futuro» (el reloj de la base
+// adelantado respecto del de la app, o uno que volvió atrás) no cuenta hasta que `ahora` llega a él: si no, cada pregunta
+// volvería a pedir el catálogo al portal (hasta 10 s cada vez) mientras dure la diferencia. Por eso el MAX deja afuera los
+// posteriores a `ahora`: si no, uno taparía el cambio de verdad de otro dataset
+const cambioPosterior = ({ cambio_ts: cambio, leido_at: leidoAt }, ahora) => {
+  const segundos = cambio === null ? NaN : Number(cambio);
+  if (!Number.isFinite(segundos) || leidoAt === null) return false;
+  const hora = ahoraArgentina(new Date(segundos * 1000));
+  return hora > leidoAt && hora <= ahora;
+};
+
 /**
  * Los metadatos del portal guardados: `{ paquetes, leidoAt }`, los paquetes (cada uno, el objeto que se guardó) por slug, y la
  * hora de la última lectura (`datito_config.catalogo_at`, texto o null). Una fila rota se saltea.
- * Con `ahora`, suma `vencido`: true si nunca se leyó o si la lectura tiene 24 h o más (o una hora posterior a `ahora`), medido
- * en la base.
+ * Con `ahora`, suma `vencido`: true si nunca se leyó, si la lectura tiene 24 h o más (o una hora posterior a `ahora`), medido
+ * en la base, o si un dataset del RPAD cambió después de la lectura y no después de `ahora` (spec
+ * 2026-12-03-datito-mejoras-entrega-1, sección 8): el último `datasets.updated_at`, que la base pone al día en cada cambio
+ * aprobado, suele ser un archivo nuevo en el portal. aprobarCambio es el único que escribe en datasets, y no se le suma nada por
+ * Datito.
  */
 export const leerCatalogoGuardado = async (ahora) => {
   const conVencimiento = ahora !== undefined;
   if (conVencimiento) exigirAhora(ahora);
   const [[config]] = await pool.query(
     `SELECT DATE_FORMAT(catalogo_at, '%Y-%m-%d %H:%i:%s') AS leido_at,
-            (catalogo_at IS NULL OR TIMESTAMPDIFF(SECOND, catalogo_at, ?) NOT BETWEEN 0 AND 86399) AS vencido
+            (catalogo_at IS NULL OR TIMESTAMPDIFF(SECOND, catalogo_at, ?) NOT BETWEEN 0 AND 86399) AS vencido,
+            (SELECT UNIX_TIMESTAMP(MAX(updated_at)) FROM datasets WHERE UNIX_TIMESTAMP(updated_at) <= ?) AS cambio_ts
      FROM datito_config WHERE id = 1`,
-    [conVencimiento ? ahora : null]
+    [conVencimiento ? ahora : null, conVencimiento ? segundosDeArgentina(ahora) : null]
   );
   const [filas] = await pool.query('SELECT datos FROM datito_catalogo ORDER BY slug');
   const paquetes = [];
@@ -511,7 +657,7 @@ export const leerCatalogoGuardado = async (ahora) => {
     }
   }
   const resultado = { paquetes, leidoAt: config?.leido_at ?? null };
-  if (conVencimiento) resultado.vencido = config === undefined || Number(config.vencido) === 1;
+  if (conVencimiento) resultado.vencido = config === undefined || Number(config.vencido) === 1 || cambioPosterior(config, ahora);
   return resultado;
 };
 

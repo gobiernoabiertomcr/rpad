@@ -15,6 +15,7 @@ import {
 
 const leer = (ruta) => fs.readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
 const SPEC = fs.readFileSync(new URL('../docs/superpowers/specs/2026-11-30-datito-en-datasets-design.md', import.meta.url), 'utf8');
+const SPEC_MEJORAS = fs.readFileSync(new URL('../docs/superpowers/specs/2026-12-03-datito-mejoras-entrega-1-design.md', import.meta.url), 'utf8');
 
 // Lo que devuelve una función del vm es de otro contexto: deepStrictEqual compara prototipos, así que se pasa a uno de acá
 const plano = (valor) => JSON.parse(JSON.stringify(valor));
@@ -108,8 +109,14 @@ const datito = cargar();
 const T = delScript(datito, 'TEXTOS_DEL_PANEL');
 
 // =====================================================
-// Una respuesta como la da POST /api/datito/preguntar (task-7-report, «Final 200 shape»)
+// Una respuesta como la da POST /api/datito/preguntar (task-7-report, «Final 200 shape»; con `archivo.id` y
+// `archivos_del_dataset`, spec 2026-12-03-datito-mejoras-entrega-1, sección 5)
 // =====================================================
+// Los archivos del dataset de Directores: el 2026, el leído (marcado), y el 2025, los dos con sus gemelos XLSX y CSV
+const archivosDeDirectores = () => ([
+  { id: 'r1', nombre: 'Directores generales inventados 2026', formatos: ['XLSX', 'CSV'], cargado: '2026-11-13', rotulo: '2026', este: true },
+  { id: 'r2', nombre: 'Directores generales inventados 2025', formatos: ['XLSX', 'CSV'], cargado: '2026-02-04', rotulo: '2025', este: false }
+]);
 const respuesta = (extra = {}) => ({
   tipo: 'filas',
   texto: 'La directora general de Plazas Inventadas es Fulana Inventada («Subr.»).',
@@ -125,7 +132,11 @@ const respuesta = (extra = {}) => ({
     url_portal: 'https://datos.comodoro.gov.ar/dataset/directores-inventados',
     url_ficha: 'dataset.html?id=7'
   },
-  archivo: { nombre: 'Directores 2026', formato: 'CSV', cargado: '2026-03-02', url: 'https://datos.comodoro.gov.ar/archivos/directores-2026.csv' },
+  archivo: {
+    id: 'r1', nombre: 'Directores generales inventados 2026', formato: 'XLSX', cargado: '2026-11-13',
+    url: 'https://datos.comodoro.gov.ar/archivos/directores-2026.xlsx'
+  },
+  archivos_del_dataset: archivosDeDirectores(),
   filas: { columnas: ['nombre', 'cargo', 'area', 'observacion'], filas: [['Fulana Inventada', 'Directora General', 'Plazas Inventadas', 'Subr.']] },
   parecidos: [],
   textos: { publicar: null, parecidos: null, soltar: null },
@@ -138,7 +149,7 @@ const parecido = (id, titulo, extra = {}) => ({
   url_ficha: `dataset.html?id=${id}`, ...extra
 });
 const noEsta = (extra = {}) => respuesta({
-  tipo: 'no_esta', texto: TEXTOS.no_esta, redactado_por_ia: false, dataset: null, archivo: null, filas: null,
+  tipo: 'no_esta', texto: TEXTOS.no_esta, redactado_por_ia: false, dataset: null, archivo: null, archivos_del_dataset: [], filas: null,
   parecidos: [parecido(11, 'Consumo de agua inventado'), parecido(12, 'Consumo de luz inventado')],
   textos: { publicar: TEXTOS.publicar, parecidos: TEXTOS.parecidos, soltar: null },
   ...extra
@@ -161,7 +172,8 @@ describe('datito.js al cargarse', () => {
   });
 
   it('declara lo que usan las páginas y los tests', () => {
-    for (const nombre of ['htmlDeRespuesta', 'htmlDeFilas', 'htmlDeBienvenida', 'textoDelCupo', 'memoriaParaEnviar']) {
+    for (const nombre of ['htmlDeRespuesta', 'htmlDeFilas', 'datitoFuente', 'datitoPieDeTarjeta', 'htmlDeBienvenida', 'textoDelCupo',
+      'memoriaParaEnviar', 'cuerpoDelPedido', 'htmlDePregunta', 'datitoBuscarEn']) {
       assert.equal(typeof datito[nombre], 'function', nombre);
     }
     assert.equal(typeof delScript(datito, 'ISOTIPO'), 'string');
@@ -203,12 +215,18 @@ describe('TEXTOS_DEL_PANEL', () => {
     memoria: 'Me acuerdo de lo último que hablamos mientras esto esté abierto',
     ya_no_me_acuerdo: 'De acá para arriba ya no me acuerdo',
     buscando: 'Datito está buscando…',
-    redactado: 'Redactado con inteligencia artificial',
     ver_en_el_portal: 'Ver en el portal',
-    ver_la_ficha: 'Ver la ficha',
     abrir_el_archivo: 'Abrir el archivo',
     fila_del_archivo: 'Fila del archivo',
     ir_al_buscador: 'Ir al buscador'
+  };
+  // La tarjeta reordenada (spec 2026-12-03-datito-mejoras-entrega-1, secciones 5 y 7)
+  const DE_LA_TARJETA = {
+    redactado: 'Redactado con IA',
+    fila_del_archivo: 'Fila del archivo',
+    filas_del_archivo: 'Filas del archivo',
+    abrir_el_archivo: 'Abrir el archivo',
+    ver_en_el_portal: 'Ver en el portal'
   };
 
   it('los de la sección 1, tal cual y entre comillas en la spec', () => {
@@ -221,22 +239,47 @@ describe('TEXTOS_DEL_PANEL', () => {
     assert.ok(SPEC.includes('«Preguntando sobre: <título>»'));
     assert.equal(T.sigo_con, 'Sigo con:');
     assert.ok(SPEC.includes('«Sigo con: <dataset>»'));
-    assert.equal(T.cargado_en_el_portal, 'Cargado en el portal');
-    assert.ok(SPEC.includes('«Cargado en el portal dd/mm/aaaa»'));
     assert.deepEqual([T.te_sirvio, T.si, T.no], ['¿Te sirvió?', 'Sí', 'No']);
     assert.ok(SPEC.includes('«¿Te sirvió? Sí / No»'));
   });
 
-  it('«Cómo usamos tus preguntas»: el texto de la sección 6, con las preguntas de cuentas, que dice lo que hace el código (Ruling 62)', () => {
+  it('los de la tarjeta reordenada, tal cual y entre comillas en la spec de las mejoras (secciones 5 y 7)', () => {
+    for (const [clave, texto] of Object.entries(DE_LA_TARJETA)) {
+      assert.equal(T[clave], texto, clave);
+      assert.ok(SPEC_MEJORAS.includes(`«${texto}`), `la spec dice «${texto}»`);
+    }
+    // El renglón del archivo: «XLSX, cargado en el portal el 13/11/2026»
+    assert.equal(T.cargado_el, 'cargado en el portal el');
+    assert.ok(SPEC_MEJORAS.includes(`«XLSX, ${T.cargado_el} 13/11/2026»`));
+    // Los botones de los otros archivos dicen «Buscar en este» en su nombre accesible, después del rótulo que se ve (WCAG 2.5.3:
+    // el nombre empieza con lo que dice el botón), y el turno nuevo lleva «En: <nombre del archivo>» en el globo
+    assert.ok(SPEC_MEJORAS.includes('los otros dicen «Buscar en este» en su nombre accesible'));
+    assert.equal(T.buscar_en_este_archivo, 'buscar en este archivo');
+    assert.ok(T.buscar_en_este_archivo.startsWith('Buscar en este'.toLowerCase()));
+    assert.equal(T.este_archivo, 'el archivo de esta respuesta');
+    assert.equal(T.en_archivo, 'En:');
+    assert.ok(SPEC_MEJORAS.includes(`«${T.en_archivo} <nombre del archivo>»`));
+    // Lo que la tarjeta ya no dice (spec, sección 7: la fuente en una pieza)
+    for (const clave of ['sale_de', 'archivo_leido', 'archivo_para_bajar', 'cargado_en_el_portal', 'ver_la_ficha', 'buscar_en_este']) {
+      assert.equal(T[clave], undefined, clave);
+    }
+  });
+
+  it('«Cómo usamos tus preguntas»: el texto de la sección 6, con las cuentas, el archivo leído y lo buscado (Ruling 62)', () => {
     assert.equal(T.privacidad, 'Datito responde con Claude, un modelo de inteligencia artificial de la empresa Anthropic. No te pedimos '
       + 'tu nombre y no guardamos tu dirección de conexión: para el límite de preguntas usamos un contador anónimo que se borra a los dos '
-      + 'días. Si Datito no encuentra lo que buscás, si le pedís una cuenta o si marcás que no te sirvió, guardamos tu pregunta durante 90 '
-      + 'días para saber qué datos faltan en el portal. Antes de guardarla le tapamos los correos y los números largos, como documentos y '
-      + 'teléfonos, pero no los nombres ni las direcciones: no los escribas. Anthropic borra las preguntas a los 30 días y no las usa para '
-      + 'entrenar sus modelos.');
-    // La spec no nombraba las cuentas, que también se guardan (motivo cuenta): el aviso las suma (decisión del usuario) y el resto
-    // sigue tal cual la spec
-    const [antes, despues] = T.privacidad.split(', si le pedís una cuenta o si marcás');
+      + 'días. Si Datito no encuentra lo que buscás, si le pedís una cuenta o si marcás que no te sirvió, guardamos tu pregunta, el archivo '
+      + 'que leyó y lo que buscó en él durante 90 días para saber qué datos faltan en el portal. Antes de guardarla le tapamos los correos y '
+      + 'los números largos, como documentos y teléfonos, pero no los nombres ni las direcciones: no los escribas. Anthropic borra las '
+      + 'preguntas a los 30 días y no las usa para entrenar sus modelos.');
+    // La frase nueva, tal cual la spec de las mejoras (sección 6, decisión del usuario), en lugar de la de antes
+    const NUEVA = 'guardamos tu pregunta, el archivo que leyó y lo que buscó en él durante 90 días para saber qué datos faltan en el portal';
+    const VIEJA = 'guardamos tu pregunta durante 90 días para saber qué datos faltan en el portal';
+    assert.ok(SPEC_MEJORAS.includes(`«…${NUEVA}.»`));
+    assert.ok(T.privacidad.includes(NUEVA) && !T.privacidad.includes(VIEJA));
+    // La spec de la entrega 1 no nombraba las cuentas, que también se guardan (motivo cuenta): el aviso las suma (decisión del
+    // usuario) y el resto sigue tal cual esa spec, con la frase de antes
+    const [antes, despues] = T.privacidad.replace(NUEVA, VIEJA).split(', si le pedís una cuenta o si marcás');
     assert.ok(SPEC.includes(`«${antes}, o si marcás${despues}»`));
     // Lo que el código no cumple no se promete
     assert.doesNotMatch(T.privacidad, /sin datos personales|No guardamos tu nombre/);
@@ -259,71 +302,138 @@ describe('TEXTOS_DEL_PANEL', () => {
 });
 
 // =====================================================
-// La tarjeta de una respuesta (spec 1, «Cada respuesta»)
+// La tarjeta de una respuesta: la reordenada (spec 2026-12-03-datito-mejoras-entrega-1, sección 7; la variante C de la maqueta)
 // =====================================================
+const ICONOS = delScript(datito, 'ICONOS_DE_DATITO');
+// Un ícono como lo arma datitoSvg
+const svg = (trazos, tam) => `<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="${tam}" height="${tam}" `
+  + `viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${trazos}</svg>`;
+// Cuántas veces aparece un texto
+const veces = (html, texto) => html.split(texto).length - 1;
+
+// La lectura ocupada (task-7-report): `dataset`, el texto fijo, sin marca, con el archivo que se iba a leer y los del dataset sin
+// ninguno marcado
+const ocupada = (extra = {}) => respuesta({
+  tipo: 'dataset', texto: TEXTOS.archivo_ocupado, redactado_por_ia: false, filas: null, respuesta_id: null,
+  archivos_del_dataset: archivosDeDirectores().map(archivo => ({ ...archivo, este: false })),
+  ...extra
+});
+
 describe('htmlDeRespuesta', () => {
-  it('filas: la frase, «Redactado con inteligencia artificial», las filas, el archivo leído, el dataset y «¿Te sirvió?»', () => {
+  it('filas: la cabeza sin la píldora, la frase, las filas a la vista, la fuente y, al pie, «Redactado con IA» y «¿Te sirvió?»', () => {
     const html = datito.htmlDeRespuesta(respuesta());
-    assert.ok(html.startsWith('<div class="dt-tarjeta-cabeza"><span class="dt-firma">'), 'la cabeza va primero');
-    assert.ok(html.includes(`<strong>Datito</strong></span><span class="dt-ia">`));
-    assert.ok(html.includes(`${T.redactado}</span>`));
+    // 1. El isotipo y «Datito» en una línea, nada más
+    assert.ok(html.startsWith(`<div class="dt-tarjeta-cabeza"><span class="dt-firma">${delScript(datito, 'ISOTIPO')}`
+      + '<strong>Datito</strong></span></div>'));
+    // 2. La frase
     assert.ok(html.includes('<p class="dt-texto">La directora general de Plazas Inventadas es Fulana Inventada («Subr.»).</p>'));
-    // Las filas, desplegables
-    assert.ok(html.includes(`<details class="dt-filas"><summary>`));
-    assert.ok(html.includes(`<span>${T.fila_del_archivo}</span>`));
-    assert.ok(html.includes('<td data-rotulo="nombre">Fulana Inventada</td>'));
-    // El archivo leído: nombre, formato, fecha de carga y «Abrir el archivo», en otra pestaña
-    assert.ok(html.includes(`<p class="dt-mini">${T.archivo_leido}</p>`));
-    assert.ok(html.includes('<strong>Directores 2026</strong> (CSV)'));
-    assert.ok(html.includes(`${T.cargado_en_el_portal} 02/03/2026`));
-    assert.ok(html.includes('<a class="dt-enlace" href="https://datos.comodoro.gov.ar/archivos/directores-2026.csv" target="_blank" '
-      + `rel="noopener noreferrer">`));
-    assert.ok(html.includes(`${T.abrir_el_archivo}<span class="solo-lectores">${T.otra_pestana}</span></a>`));
-    // El dataset: título, área, insignia pública, «Cargado en el portal», «Ver la ficha» y «Ver en el portal»
-    assert.ok(html.includes('<p class="dt-dataset-titulo">Directores generales inventados</p>'));
-    assert.ok(html.includes('<p class="dt-dataset-area">Dirección de Pruebas Inventada</p>'));
-    assert.ok(html.includes('<span class="badge badge-success">Actualizado</span>'));
-    assert.ok(html.includes(`<span>${T.cargado_en_el_portal} 01/03/2026</span>`));
-    assert.ok(html.includes('<a class="dt-enlace" href="dataset.html?id=7">'));
-    assert.ok(html.includes(`${T.ver_la_ficha}</a>`));
+    // 3. Las filas, a la vista y como lista «columna, valor», nunca como tabla
+    assert.ok(html.includes(`<div class="dt-filas-abiertas"><p class="dt-mini">${T.fila_del_archivo}</p><dl class="dt-fila">`
+      + '<div><dt>nombre</dt><dd>Fulana Inventada</dd></div>'));
+    assert.ok(!html.includes('<table') && !html.includes('<details'));
+    // 4. La fuente, en una pieza: el título a su ficha, los archivos del dataset, el formato y la fecha del leído, «Abrir el
+    // archivo», «Ver en el portal» y la insignia
+    assert.ok(html.includes(`<div class="dt-fuente"><p class="dt-fuente-dataset"><span class="dt-dataset-icono">${svg(ICONOS.base, 16)}`
+      + '</span><a class="dt-fuente-titulo" href="dataset.html?id=7">Directores generales inventados</a></p>'));
+    assert.equal(veces(html, '<button type="button" class="dt-chip"'), 2);
+    assert.ok(html.includes(`<p class="dt-fuente-archivo"><span>XLSX, ${T.cargado_el} 13/11/2026</span></p>`));
+    assert.ok(html.includes('<p class="dt-fuente-acciones"><a class="dt-enlace" href="https://datos.comodoro.gov.ar/archivos/directores-2026.xlsx" '
+      + `target="_blank" rel="noopener noreferrer">${svg(ICONOS.archivo, 15)}${T.abrir_el_archivo}`
+      + `<span class="solo-lectores">${T.otra_pestana}</span></a>`));
     assert.ok(html.includes('<a class="dt-enlace" href="https://datos.comodoro.gov.ar/dataset/directores-inventados" target="_blank" '
-      + 'rel="noopener noreferrer">'));
-    assert.ok(html.includes(`${T.ver_en_el_portal}<span class="solo-lectores">${T.otra_pestana}</span></a>`));
-    // «¿Te sirvió? Sí / No», al final
-    assert.ok(html.endsWith('</div>'));
-    assert.ok(html.includes(`<div class="dt-sirvio" role="group" aria-label="${T.te_sirvio}">`));
-    assert.ok(html.includes(`data-dt="sirvio" data-valor="si"`) && html.includes(`data-dt="sirvio" data-valor="no"`));
-    // El orden: la frase, las filas, el archivo, el dataset, ¿Te sirvió?
-    const orden = ['dt-texto', 'dt-filas', 'dt-archivo', 'dt-fuente', 'dt-sirvio'].map(clase => html.indexOf(`class="${clase}"`));
+      + `rel="noopener noreferrer">${svg(ICONOS.afuera, 15)}${T.ver_en_el_portal}<span class="solo-lectores">${T.otra_pestana}</span></a>`
+      + '<span class="badge badge-success">Actualizado</span></p></div>'));
+    // 5. Al pie, tras una línea fina: «Redactado con IA» a la izquierda y «¿Te sirvió?» a la derecha
+    assert.ok(html.endsWith(`<div class="dt-pie-tarjeta"><span class="dt-redactado">${svg(ICONOS.brillo, 13)}${T.redactado}</span>`
+      + `${datito.datitoSirvio()}</div>`));
+    // El orden de la spec
+    const orden = ['dt-tarjeta-cabeza', 'dt-texto', 'dt-filas-abiertas', 'dt-fuente', 'dt-pie-tarjeta'].map(clase => html.indexOf(`class="${clase}"`));
+    assert.ok(!orden.includes(-1), String(orden));
     assert.deepEqual(orden, [...orden].sort((a, b) => a - b));
-    assert.ok(!orden.includes(-1));
   });
 
-  it('«Redactado con inteligencia artificial» solo si la frase la escribió el modelo; «Sigo con» solo con sigue_con', () => {
-    const sinIa = datito.htmlDeRespuesta(respuesta({ redactado_por_ia: false }));
-    assert.ok(!sinIa.includes(T.redactado));
-    assert.ok(!sinIa.includes('dt-ia'));
-    // Algo que no es el true literal tampoco
-    assert.ok(!datito.htmlDeRespuesta(respuesta({ redactado_por_ia: 'true' })).includes(T.redactado));
+  it('sin «Archivo leído», «Sale de este dataset», «Ver la ficha», el área ni la fecha del dataset: un solo «cargado en el portal»', () => {
+    const casos = [respuesta(), respuesta({ archivos_del_dataset: [] }), ocupada(),
+      respuesta({ tipo: 'dataset', texto: 'Está en el dataset inventado.', filas: null, archivos_del_dataset: [] })];
+    for (const caso of casos) {
+      const html = datito.htmlDeRespuesta(caso);
+      for (const texto of ['Archivo leído', 'Archivo para bajar', 'Sale de este dataset', 'Ver la ficha', 'Dirección de Pruebas Inventada',
+        'Secretaría Inventada', '01/03/2026', 'Redactado con inteligencia artificial', 'dt-ia', 'dt-archivo"']) {
+        assert.ok(!html.includes(texto), `${caso.tipo}: ${texto}`);
+      }
+      assert.equal(veces(html.toLowerCase(), 'cargado en el portal'), 1, caso.tipo);
+    }
+  });
+
+  it('«Redactado con IA» solo si la frase la escribió el modelo (el true literal); «Sigo con», en la cabeza', () => {
+    for (const ia of [false, 'true', 1, null, undefined]) {
+      const html = datito.htmlDeRespuesta(respuesta({ redactado_por_ia: ia }));
+      assert.ok(!html.includes(T.redactado) && !html.includes('dt-redactado'), String(ia));
+      // «¿Te sirvió?» sigue, solo
+      assert.ok(html.endsWith(`<div class="dt-pie-tarjeta">${datito.datitoSirvio()}</div>`), String(ia));
+    }
     assert.ok(!datito.htmlDeRespuesta(respuesta()).includes(T.sigo_con));
     const sigue = datito.htmlDeRespuesta(respuesta({ sigue_con: 'Directores generales inventados' }));
-    assert.ok(sigue.includes(`${T.sigo_con} Directores generales inventados</span>`));
+    assert.ok(sigue.includes(`${T.sigo_con} Directores generales inventados</span></div>`));
     assert.ok(sigue.indexOf('dt-sigue') < sigue.indexOf('dt-texto'), 'en la cabeza');
   });
 
-  it('dataset (también un archivo que no se pudo leer): el archivo va «para bajar», no como «leído»', () => {
+  it('la lectura ocupada: sin «¿Te sirvió?» ni pie; los archivos sin marcar, todos con «Buscar en este», y el archivo con su nombre', () => {
+    const html = datito.htmlDeRespuesta(ocupada());
+    assert.ok(html.includes(`<p class="dt-texto">${TEXTOS.archivo_ocupado}</p>`));
+    assert.ok(!html.includes('dt-sirvio') && !html.includes('dt-pie-tarjeta'));
+    assert.equal(veces(html, 'aria-pressed="false" data-dt="buscar-en"'), 2);
+    assert.ok(!html.includes('aria-pressed="true"'));
+    assert.ok(html.includes('data-recurso="r1"') && html.includes('data-recurso="r2"'));
+    // Ningún botón dice cuál es: el renglón del archivo lo nombra
+    assert.ok(html.includes(`<p class="dt-fuente-archivo">${svg(ICONOS.archivo, 15)}<span><strong>Directores generales inventados 2026</strong> `
+      + `(XLSX), ${T.cargado_el} 13/11/2026</span></p>`));
+    assert.ok(html.includes(T.abrir_el_archivo) && html.includes(T.ver_en_el_portal));
+  });
+
+  it('un archivo que no se pudo abrir (dataset, con ese marcado): el marcado, «Abrir el archivo» y «¿Te sirvió?», sin «Redactado con IA»', () => {
     const html = datito.htmlDeRespuesta(respuesta({
       tipo: 'dataset', redactado_por_ia: false, filas: null,
-      texto: textoDe('archivo_no_legible', { nombre: 'Directores 2026' })
+      texto: textoDe('archivo_no_legible', { nombre: 'Directores generales inventados 2026' })
     }));
-    assert.ok(html.includes(`<p class="dt-mini">${T.archivo_para_bajar}</p>`));
-    assert.ok(!html.includes(T.archivo_leido));
-    assert.ok(!html.includes('dt-filas'));
+    assert.ok(html.includes('aria-pressed="true"'));
+    assert.ok(html.includes(`<p class="dt-fuente-archivo"><span>XLSX, ${T.cargado_el} 13/11/2026</span></p>`));
     assert.ok(html.includes(T.abrir_el_archivo));
-    // Sin archivo (sin_archivo): ni el bloque ni el enlace
-    const sinArchivo = datito.htmlDeRespuesta(respuesta({ tipo: 'dataset', archivo: null, filas: null, texto: TEXTOS.sin_archivo }));
-    assert.ok(!sinArchivo.includes('dt-archivo') && !sinArchivo.includes(T.abrir_el_archivo));
-    assert.ok(sinArchivo.includes('dt-fuente'));
+    assert.ok(!html.includes('dt-filas'));
+    assert.ok(html.endsWith(`<div class="dt-pie-tarjeta">${datito.datitoSirvio()}</div>`));
+  });
+
+  it('no_esta en «Buscar en este»: la frase, la fuente con ese archivo marcado y «¿Te sirvió?», sin parecidos ni «Pedir que se publique»', () => {
+    const html = datito.htmlDeRespuesta(respuesta({
+      tipo: 'no_esta', texto: TEXTOS.no_esta_archivo, redactado_por_ia: false, filas: null,
+      archivo: { ...respuesta().archivo, id: 'r2', nombre: 'Directores generales inventados 2025', cargado: '2026-02-04' },
+      archivos_del_dataset: archivosDeDirectores().map(archivo => ({ ...archivo, este: archivo.id === 'r2' }))
+    }));
+    assert.ok(html.includes(`<p class="dt-texto">${TEXTOS.no_esta_archivo}</p>`));
+    assert.ok(html.includes(`<span>XLSX, ${T.cargado_el} 04/02/2026</span>`));
+    assert.ok(html.includes('aria-pressed="false" data-dt="buscar-en" data-recurso="r1"'));
+    assert.ok(!html.includes('data-recurso="r2"'));
+    assert.ok(!html.includes('dt-parecidos') && !html.includes('contacto.html'));
+    assert.ok(html.includes('dt-sirvio'));
+  });
+
+  it('dataset con redacción o cuenta (archivos_del_dataset vacío): sin botones, y el archivo con su nombre y formato', () => {
+    for (const tipo of ['dataset', 'cuenta']) {
+      const html = datito.htmlDeRespuesta(respuesta({ tipo, texto: 'Está en el dataset inventado.', filas: null, archivos_del_dataset: [] }));
+      assert.ok(!html.includes('dt-chip'), tipo);
+      assert.ok(html.includes(`<p class="dt-fuente-archivo">${svg(ICONOS.archivo, 15)}<span><strong>Directores generales inventados 2026`
+        + `</strong> (XLSX), ${T.cargado_el} 13/11/2026</span></p>`), tipo);
+      assert.ok(html.includes(T.abrir_el_archivo), tipo);
+    }
+  });
+
+  it('dataset sin legibles (archivo null): la fuente sin botones ni el renglón del archivo', () => {
+    const html = datito.htmlDeRespuesta(respuesta({
+      tipo: 'dataset', archivo: null, archivos_del_dataset: [], filas: null, texto: TEXTOS.sin_archivo, redactado_por_ia: false
+    }));
+    assert.ok(html.includes('<div class="dt-fuente">'));
+    assert.ok(!html.includes('dt-chip') && !html.includes('dt-fuente-archivo') && !html.includes(T.abrir_el_archivo));
+    assert.ok(html.includes(T.ver_en_el_portal) && html.includes('class="badge'));
   });
 
   it('el estado, con la insignia y la etiqueta pública de hoy (Utils.getEstadoClase y getEstadoTexto)', () => {
@@ -332,19 +442,16 @@ describe('htmlDeRespuesta', () => {
       const html = datito.htmlDeRespuesta(respuesta({ dataset: { ...respuesta().dataset, estado } }));
       assert.ok(html.includes(`<span class="badge ${Utils.getEstadoClase(estado)}">${Utils.getEstadoTexto(estado)}</span>`), estado);
     }
-    // Sin estado, sin insignia; sin fecha de carga, sin «Cargado en el portal»
-    const sinNada = datito.htmlDeRespuesta(respuesta({ dataset: { ...respuesta().dataset, estado: null, ultima_actualizacion: null } }));
-    assert.ok(!sinNada.includes('class="badge'));
-    assert.ok(!sinNada.includes(`<span>${T.cargado_en_el_portal}`));
+    // Sin estado, sin insignia
+    assert.ok(!datito.htmlDeRespuesta(respuesta({ dataset: { ...respuesta().dataset, estado: null } })).includes('class="badge'));
   });
 
   it('las fechas se cortan como texto: un TIMESTAMP de las 22 en UTC no cambia de día, y una fecha que no existe no sale', () => {
-    const html = datito.htmlDeRespuesta(respuesta({
-      dataset: { ...respuesta().dataset, ultima_actualizacion: '2026-03-01T23:30:00.000Z' },
-      archivo: { ...respuesta().archivo, cargado: '2026-02-30' }
-    }));
-    assert.ok(html.includes(`<span>${T.cargado_en_el_portal} 01/03/2026</span>`));
-    assert.ok(!html.includes('30/02/2026'));
+    const tarde = datito.htmlDeRespuesta(respuesta({ archivo: { ...respuesta().archivo, cargado: '2026-11-13T23:30:00.000Z' } }));
+    assert.ok(tarde.includes(`<span>XLSX, ${T.cargado_el} 13/11/2026</span>`));
+    const sinFecha = datito.htmlDeRespuesta(respuesta({ archivo: { ...respuesta().archivo, cargado: '2026-02-30' } }));
+    assert.ok(!sinFecha.includes('30/02/2026'));
+    assert.ok(sinFecha.includes('<p class="dt-fuente-archivo"><span>XLSX</span></p>'));
     assert.doesNotMatch(leer('js/datito.js'), /formatDate|new Date|toISOString/);
   });
 
@@ -357,8 +464,10 @@ describe('htmlDeRespuesta', () => {
     assert.ok(html.includes('<span class="dt-dataset-area">Dirección de Pruebas Inventada</span>'));
     assert.ok(html.includes(`<p>${TEXTOS.publicar}</p><a class="btn-tinta btn-chico" href="contacto.html">${T.pedir_que_se_publique}</a>`));
     assert.ok(!html.includes('data-dt="soltar"'));
-    assert.ok(!html.includes('dt-fuente') && !html.includes('dt-archivo') && !html.includes(T.redactado));
-    assert.ok(html.includes('dt-sirvio'));
+    assert.ok(!html.includes('dt-fuente') && !html.includes('dt-chip') && !html.includes(T.redactado));
+    // Los parecidos y «¿Querés que se publique?» van antes del pie
+    assert.ok(html.indexOf('dt-parecidos') < html.indexOf('dt-publicar') && html.indexOf('dt-publicar') < html.indexOf('dt-pie-tarjeta'));
+    assert.ok(html.endsWith(`<div class="dt-pie-tarjeta">${datito.datitoSirvio()}</div>`));
     // Sin parecidos: ni el título ni la lista
     const sinParecidos = datito.htmlDeRespuesta(noEsta({ parecidos: [], textos: { publicar: TEXTOS.publicar, parecidos: null, soltar: null } }));
     assert.ok(!sinParecidos.includes('dt-parecidos'));
@@ -371,6 +480,7 @@ describe('htmlDeRespuesta', () => {
     }));
     assert.ok(html.includes(`<p class="dt-mini">${TEXTOS.parecidos_en_el_portal}</p>`));
     assert.ok(html.includes(`<button type="button" class="btn-borde btn-chico dt-soltar" data-dt="soltar">${TEXTOS.soltar}</button>`));
+    assert.ok(html.indexOf('dt-soltar') < html.indexOf('dt-pie-tarjeta'));
     assert.ok(!html.includes('contacto.html'));
   });
 
@@ -384,23 +494,29 @@ describe('htmlDeRespuesta', () => {
     assert.ok(!html.includes('<p class="dt-mini">'));
   });
 
-  it('fuera_de_tema (respuesta_id null): la frase sola, sin «¿Te sirvió?»', () => {
+  it('fuera_de_tema (respuesta_id null): la frase sola, sin «¿Te sirvió?» ni pie', () => {
     const html = datito.htmlDeRespuesta(respuesta({
-      tipo: 'fuera_de_tema', texto: TEXTOS.fuera_de_tema, redactado_por_ia: false, dataset: null, archivo: null, filas: null,
-      respuesta_id: null
+      tipo: 'fuera_de_tema', texto: TEXTOS.fuera_de_tema, redactado_por_ia: false, dataset: null, archivo: null, archivos_del_dataset: [],
+      filas: null, respuesta_id: null
     }));
-    assert.ok(html.includes(`<p class="dt-texto">${TEXTOS.fuera_de_tema}</p>`));
-    for (const clase of ['dt-sirvio', 'dt-fuente', 'dt-archivo', 'dt-filas', 'dt-parecidos', 'dt-publicar']) assert.ok(!html.includes(clase), clase);
+    assert.ok(html.endsWith(`<p class="dt-texto">${TEXTOS.fuera_de_tema}</p>`));
+    for (const clase of ['dt-sirvio', 'dt-pie-tarjeta', 'dt-fuente', 'dt-chip', 'dt-filas', 'dt-parecidos', 'dt-publicar']) {
+      assert.ok(!html.includes(clase), clase);
+    }
   });
 
-  it('escapa todo texto del servidor, también en los atributos', () => {
+  it('escapa todo texto del servidor, también en los atributos (data-recurso, aria-label y title)', () => {
     const html = datito.htmlDeRespuesta({
       tipo: 'filas',
       texto: MALO,
       redactado_por_ia: true,
       sigue_con: MALO,
       dataset: { id: 7, titulo: MALO, area: MALO, estado: MALO, ultima_actualizacion: '2026-03-01', url_portal: `https://x.test/${MALO}`, url_ficha: 'dataset.html?id=7' },
-      archivo: { nombre: MALO, formato: MALO, cargado: '2026-03-02', url: `https://x.test/a"b` },
+      archivo: { id: MALO, nombre: MALO, formato: MALO, cargado: '2026-03-02', url: `https://x.test/a"b` },
+      archivos_del_dataset: [
+        { id: MALO, nombre: MALO, formatos: [MALO], cargado: '2026-03-02', rotulo: MALO, este: true },
+        { id: MALO, nombre: MALO, formatos: [MALO, 'CSV'], cargado: '2026-03-01', rotulo: MALO, este: false }
+      ],
       filas: { columnas: [MALO], filas: [[MALO]] },
       parecidos: [{ id: 3, titulo: MALO, area: MALO, url_portal: 'https://x.test/p', url_ficha: 'dataset.html?id=3' }],
       textos: { publicar: MALO, parecidos: MALO, soltar: MALO },
@@ -409,18 +525,106 @@ describe('htmlDeRespuesta', () => {
     });
     assert.ok(!html.includes('<img'), 'ninguna etiqueta del servidor');
     assert.ok(!html.includes('onerror="'), 'ningún atributo del servidor');
-    // texto, sigue_con, título, área, estado, nombre, formato, columna (en <th> y en data-rotulo), celda, parecido (título y
-    // área) y los tres textos
-    assert.ok(html.split(MALO_ESCAPADO).length - 1 >= 15);
-    assert.ok(html.includes(`data-rotulo="${MALO_ESCAPADO}"`));
+    const E = MALO_ESCAPADO;
+    // El rótulo de cada botón, el id en data-recurso y el rótulo, el nombre y los formatos en aria-label y title
+    assert.equal(veces(html, `<span>${E}</span></button>`), 2);
+    assert.ok(html.includes(`data-recurso="${E}"`));
+    assert.ok(html.includes(`aria-label="${E}, ${T.buscar_en_este_archivo}: ${E} (${E} y CSV)" `
+      + `title="${E}, ${T.buscar_en_este_archivo}: ${E} (${E} y CSV)"`));
+    assert.ok(html.includes(`aria-label="${E}, ${T.este_archivo}: ${E} (${E})" title="${E}, ${T.este_archivo}: ${E} (${E})"`));
+    // El formato del archivo, el título, la columna y la celda, la frase, «Sigo con», la insignia y los textos
+    assert.ok(html.includes(`<span>${E}, ${T.cargado_el} 02/03/2026</span>`));
+    assert.ok(html.includes(`<a class="dt-fuente-titulo" href="dataset.html?id=7">${E}</a>`));
+    assert.ok(html.includes(`<div><dt>${E}</dt><dd>${E}</dd></div>`));
+    assert.ok(html.includes(`<p class="dt-texto">${E}</p>`) && html.includes(`${T.sigo_con} ${E}</span>`));
+    assert.ok(html.split(E).length - 1 >= 20);
     assert.ok(html.includes('href="https://x.test/a&quot;b"'));
     // La marca no se dibuja
     assert.ok(!html.includes('respuesta_id') && !html.includes('carga.firma'));
   });
 
   it('un número va como texto: una celda 0 dice 0', () => {
-    const html = datito.htmlDeFilas({ columnas: ['cantidad'], filas: [[0]] });
-    assert.ok(html.includes('<td data-rotulo="cantidad">0</td>'));
+    assert.ok(datito.htmlDeFilas({ columnas: ['cantidad'], filas: [[0]] }).includes('<div><dt>cantidad</dt><dd>0</dd></div>'));
+  });
+});
+
+// =====================================================
+// La fuente: el dataset, sus archivos y el archivo de la respuesta (spec 2026-12-03-datito-mejoras-entrega-1, secciones 5 y 7)
+// =====================================================
+describe('datitoFuente', () => {
+  const fuente = (extra = {}) => datito.datitoFuente({
+    dataset: respuesta().dataset, archivo: respuesta().archivo, archivos: archivosDeDirectores(), ...extra
+  });
+
+  it('Directores (dos renglones): el marcado con aria-pressed="true", el tilde y sin acción; el otro, «Buscar en este» con su recurso', () => {
+    const html = fuente();
+    // El nombre accesible empieza con el rótulo que se ve (WCAG 2.5.3) y sigue con qué hace y el nombre entero con los formatos
+    assert.ok(html.includes(`<div class="dt-chips" role="group" aria-label="${T.archivos_del_dataset}">`
+      + '<button type="button" class="dt-chip" aria-pressed="true" aria-label="2026, el archivo de esta respuesta: Directores generales '
+      + 'inventados 2026 (XLSX y CSV)" title="2026, el archivo de esta respuesta: Directores generales inventados 2026 (XLSX y CSV)">'
+      + `${svg(ICONOS.tilde, 15)}<span>2026</span></button>`
+      + '<button type="button" class="dt-chip" aria-pressed="false" data-dt="buscar-en" data-recurso="r2" '
+      + 'aria-label="2025, buscar en este archivo: Directores generales inventados 2025 (XLSX y CSV)" '
+      + `title="2025, buscar en este archivo: Directores generales inventados 2025 (XLSX y CSV)">${svg(ICONOS.lupa, 15)}<span>2025</span></button></div>`));
+    // El marcado no hace nada: sin data-dt ni data-recurso
+    const marcado = html.slice(html.indexOf('aria-pressed="true"'), html.indexOf('</button>'));
+    assert.ok(!marcado.includes('data-dt') && !marcado.includes('data-recurso'));
+    assert.equal(veces(html, 'data-dt="buscar-en"'), 1);
+    // Los botones, entre el título y el renglón del archivo
+    assert.ok(html.indexOf('dt-fuente-titulo') < html.indexOf('dt-chips') && html.indexOf('dt-chips') < html.indexOf('dt-fuente-archivo'));
+  });
+
+  it('un solo renglón (archivos vacío), ninguno válido o algo que no es una lista: sin botones', () => {
+    for (const archivos of [[], [archivosDeDirectores()[0]], null, undefined, 'r1', [null, 'r2'], [{ rotulo: '2026' }, { rotulo: '2025' }]]) {
+      const html = fuente({ archivos });
+      assert.ok(!html.includes('dt-chip'), JSON.stringify(archivos));
+      assert.ok(html.includes('<strong>Directores generales inventados 2026</strong> (XLSX)'), JSON.stringify(archivos));
+    }
+  });
+
+  it('los formatos en el nombre accesible: uno solo, tres, o ninguno (sin paréntesis); sin rótulo, el nombre', () => {
+    const archivos = [
+      { id: 'a1', nombre: 'Uno inventado', formatos: ['XLSX'], cargado: '2026-01-01', rotulo: '2026', este: true },
+      { id: 'a2', nombre: 'Dos inventado', formatos: ['XLSX', 'CSV', 'ODS'], cargado: '2026-01-01', rotulo: '2025', este: false },
+      { id: 'a3', nombre: 'Tres inventado', formatos: [], cargado: '2026-01-01', rotulo: '', este: false }
+    ];
+    const html = fuente({ archivos });
+    assert.ok(html.includes('aria-label="2026, el archivo de esta respuesta: Uno inventado (XLSX)"'));
+    assert.ok(html.includes('aria-label="2025, buscar en este archivo: Dos inventado (XLSX, CSV y ODS)"'));
+    // Sin rótulo, el botón dice el nombre, y el nombre accesible empieza igual
+    assert.ok(html.includes('aria-label="Tres inventado, buscar en este archivo: Tres inventado"'));
+    assert.ok(html.includes('<span>Tres inventado</span></button>'));
+    // En todos, el nombre accesible empieza con lo que dice el botón
+    const botones = [...html.matchAll(/<button type="button" class="dt-chip"[^>]*aria-label="([^"]*)"[^>]*><svg[^]*?<\/svg><span>([^<]*)<\/span><\/button>/g)];
+    assert.equal(botones.length, 3);
+    for (const [, etiqueta, rotulo] of botones) assert.ok(etiqueta.startsWith(`${rotulo}, `), etiqueta);
+  });
+
+  it('el renglón del archivo: con uno marcado, el formato y la fecha; sin formato o sin fecha, lo que haya; sin los dos, nada', () => {
+    const archivo = respuesta().archivo;
+    assert.ok(fuente({ archivo: { ...archivo, formato: '' } }).includes(`<p class="dt-fuente-archivo"><span>Cargado en el portal el 13/11/2026</span></p>`));
+    assert.ok(fuente({ archivo: { ...archivo, cargado: null } }).includes('<p class="dt-fuente-archivo"><span>XLSX</span></p>'));
+    assert.ok(!fuente({ archivo: { ...archivo, formato: null, cargado: null } }).includes('dt-fuente-archivo'));
+    // Sin marcado y sin nombre: el formato
+    assert.ok(fuente({ archivos: [], archivo: { ...archivo, nombre: '' } })
+      .includes(`<p class="dt-fuente-archivo">${svg(ICONOS.archivo, 15)}<span><strong>XLSX</strong>, ${T.cargado_el} 13/11/2026</span></p>`));
+  });
+
+  it('sin dataset, nada', () => {
+    for (const dataset of [null, undefined, 'Directores']) assert.equal(datito.datitoFuente({ dataset, archivo: respuesta().archivo, archivos: [] }), '');
+    assert.equal(datito.datitoFuente(), '');
+  });
+});
+
+describe('datitoPieDeTarjeta', () => {
+  it('«Redactado con IA» solo con el true literal y «¿Te sirvió?» solo con la marca; sin ninguno de los dos, nada', () => {
+    const redactado = `<span class="dt-redactado">${svg(ICONOS.brillo, 13)}${T.redactado}</span>`;
+    assert.equal(datito.datitoPieDeTarjeta({ ia: true, conVoto: true }), `<div class="dt-pie-tarjeta">${redactado}${datito.datitoSirvio()}</div>`);
+    assert.equal(datito.datitoPieDeTarjeta({ ia: true, conVoto: false }), `<div class="dt-pie-tarjeta">${redactado}</div>`);
+    assert.equal(datito.datitoPieDeTarjeta({ ia: false, conVoto: true }), `<div class="dt-pie-tarjeta">${datito.datitoSirvio()}</div>`);
+    for (const pie of [{ ia: false, conVoto: false }, { ia: 'true', conVoto: 0 }, {}, undefined]) {
+      assert.equal(datito.datitoPieDeTarjeta(pie), '', JSON.stringify(pie));
+    }
   });
 });
 
@@ -444,13 +648,14 @@ describe('los enlaces', () => {
     }
   });
 
-  it('Ver la ficha: solo dataset.html?id=N, relativo y exacto', () => {
+  it('el título del dataset va a su ficha solo con dataset.html?id=N, relativo y exacto; si no, el título sin enlace', () => {
     for (const url of MALAS_FICHAS) {
       const html = datito.htmlDeRespuesta(respuesta({ dataset: { ...respuesta().dataset, url_ficha: url } }));
-      assert.ok(!html.includes(T.ver_la_ficha), String(url));
+      assert.ok(html.includes('<span class="dt-fuente-titulo">Directores generales inventados</span>'), String(url));
+      assert.ok(!html.includes('<a class="dt-fuente-titulo"'), String(url));
     }
     assert.ok(datito.htmlDeRespuesta(respuesta({ dataset: { ...respuesta().dataset, url_ficha: 'dataset.html?id=1234' } }))
-      .includes('<a class="dt-enlace" href="dataset.html?id=1234">'));
+      .includes('<a class="dt-fuente-titulo" href="dataset.html?id=1234">Directores generales inventados</a>'));
   });
 
   it('un parecido va a su ficha; sin ficha, al portal en otra pestaña; sin ninguno de los dos, sin enlace', () => {
@@ -480,33 +685,51 @@ describe('los enlaces', () => {
 });
 
 // =====================================================
-// Las filas
+// Las filas: a la vista, como lista «columna, valor» (spec 2026-12-03-datito-mejoras-entrega-1, sección 7)
 // =====================================================
 describe('htmlDeFilas', () => {
-  it('una tabla con sus columnas dentro de «Fila del archivo», desplegable y cerrada', () => {
+  it('una fila: abierta, como lista «columna, valor» bajo «Fila del archivo», sin tabla', () => {
     assert.equal(datito.htmlDeFilas({ columnas: ['nombre', 'cargo'], filas: [['Fulana Inventada', 'Directora General']] }),
-      '<details class="dt-filas"><summary><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="16" '
-      + 'height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-      + `${delScript(datito, 'ICONOS_DE_DATITO').archivo}</svg><span>Fila del archivo</span><svg aria-hidden="true" focusable="false" `
-      + 'xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
-      + `stroke-linecap="round" stroke-linejoin="round">${delScript(datito, 'ICONOS_DE_DATITO').abajo}</svg></summary>`
-      + '<div class="dt-tabla-marco" tabindex="0" role="region" aria-label="Fila del archivo"><table class="dt-tabla">'
-      + '<thead><tr><th scope="col">nombre</th><th scope="col">cargo</th></tr></thead>'
-      + '<tbody><tr><td data-rotulo="nombre">Fulana Inventada</td><td data-rotulo="cargo">Directora General</td></tr></tbody>'
-      + '</table></div></details>');
+      '<div class="dt-filas-abiertas"><p class="dt-mini">Fila del archivo</p><dl class="dt-fila">'
+      + '<div><dt>nombre</dt><dd>Fulana Inventada</dd></div><div><dt>cargo</dt><dd>Directora General</dd></div></dl></div>');
   });
 
-  it('con más de una fila, «Filas del archivo»; una celda que falta queda vacía y las de más no salen', () => {
-    const html = datito.htmlDeFilas({ columnas: ['a', 'b'], filas: [['1'], ['2', '3', '4']] });
-    assert.ok(html.includes(`<span>${T.filas_del_archivo}</span>`));
-    assert.ok(html.includes(`aria-label="${T.filas_del_archivo}"`));
-    assert.ok(html.includes('<tr><td data-rotulo="a">1</td><td data-rotulo="b"></td></tr>'));
-    assert.ok(html.includes('<tr><td data-rotulo="a">2</td><td data-rotulo="b">3</td></tr>'));
-    assert.ok(!html.includes('>4<'));
+  it('de 2 a 3 filas: abiertas, una lista por fila, bajo «Filas del archivo»', () => {
+    for (const cuantas of [2, 3]) {
+      const html = datito.htmlDeFilas({ columnas: ['a'], filas: Array.from({ length: cuantas }, (_, i) => [String(i + 1)]) });
+      assert.ok(html.startsWith(`<div class="dt-filas-abiertas"><p class="dt-mini">${T.filas_del_archivo}</p><dl class="dt-fila">`));
+      assert.equal(veces(html, '<dl class="dt-fila">'), cuantas);
+      assert.ok(!html.includes('<details') && !html.includes('<table'));
+    }
+  });
+
+  it('más de 3: plegadas en un desplegable cerrado «Filas del archivo (N)»', () => {
+    const fila = (valor) => `<dl class="dt-fila"><div><dt>a</dt><dd>${valor}</dd></div></dl>`;
+    assert.equal(datito.htmlDeFilas({ columnas: ['a'], filas: [['1'], ['2'], ['3'], ['4']] }),
+      `<details class="dt-filas"><summary>${svg(ICONOS.archivo, 16)}<span>${T.filas_del_archivo} (4)</span>${svg(ICONOS.abajo, 16)}</summary>`
+      + `<div class="dt-filas-adentro">${['1', '2', '3', '4'].map(fila).join('')}</div></details>`);
+    assert.ok(datito.htmlDeFilas({ columnas: ['a'], filas: Array.from({ length: 10 }, () => ['x']) }).includes(`${T.filas_del_archivo} (10)`));
+  });
+
+  it('una celda vacía no se lista (null, undefined, "" o solo espacios); el 0 sí; la que falta o las de más, tampoco', () => {
+    assert.equal(datito.htmlDeFilas({ columnas: ['a', 'b', 'c', 'd', 'e', 'f'], filas: [['', '  ', null, undefined, 0, '  Fulana  ', 'de más']] }),
+      `<div class="dt-filas-abiertas"><p class="dt-mini">${T.fila_del_archivo}</p><dl class="dt-fila">`
+      + '<div><dt>e</dt><dd>0</dd></div><div><dt>f</dt><dd>Fulana</dd></div></dl></div>');
+    const corta = datito.htmlDeFilas({ columnas: ['a', 'b'], filas: [['1']] });
+    assert.ok(corta.includes('<dl class="dt-fila"><div><dt>a</dt><dd>1</dd></div></dl>'));
+    assert.ok(!corta.includes('<dt>b</dt>'));
+  });
+
+  it('una fila sin ninguna celda con valor no se muestra ni se cuenta', () => {
+    const html = datito.htmlDeFilas({ columnas: ['a'], filas: [['1'], [' '], ['2'], [null], ['3']] });
+    assert.ok(html.startsWith(`<div class="dt-filas-abiertas"><p class="dt-mini">${T.filas_del_archivo}</p>`));
+    assert.equal(veces(html, '<dl class="dt-fila">'), 3);
+    assert.ok(!html.includes('<dl class="dt-fila"></dl>'));
   });
 
   it('sin filas, nada', () => {
-    for (const valor of [null, undefined, {}, { columnas: ['a'], filas: [] }, { columnas: [], filas: [['1']] }, { columnas: 'a', filas: 'b' }]) {
+    for (const valor of [null, undefined, {}, { columnas: ['a'], filas: [] }, { columnas: [], filas: [['1']] }, { columnas: 'a', filas: 'b' },
+      { columnas: ['a'], filas: [['  '], [null]] }, { columnas: ['a'], filas: ['1', 2] }]) {
       assert.equal(datito.htmlDeFilas(valor), '', JSON.stringify(valor));
     }
   });
@@ -567,11 +790,11 @@ describe('textoDelCupo (Rulings 41 y 46): el aviso del servidor, tal cual y esca
 describe('memoriaParaEnviar', () => {
   const turno = (n, extra = {}) => ({ pregunta: `Pregunta ${n}`, respuesta: `Respuesta ${n}`, dataset_id: n, respuesta_id: `marca-${n}`, ...extra });
 
-  it('con 5 turnos, los últimos 3, en orden y solo con pregunta, respuesta y dataset_id', () => {
-    assert.deepEqual(plano(datito.memoriaParaEnviar([1, 2, 3, 4, 5].map(n => turno(n)))), [
-      { pregunta: 'Pregunta 3', respuesta: 'Respuesta 3', dataset_id: 3 },
-      { pregunta: 'Pregunta 4', respuesta: 'Respuesta 4', dataset_id: 4 },
-      { pregunta: 'Pregunta 5', respuesta: 'Respuesta 5', dataset_id: 5 }
+  it('con 5 turnos, los últimos 3, en orden y solo con pregunta, respuesta, dataset_id y recurso_id', () => {
+    assert.deepEqual(plano(datito.memoriaParaEnviar([1, 2, 3, 4, 5].map(n => turno(n, { recurso_id: `r${n}`, archivos: [{ id: `r${n}` }] })))), [
+      { pregunta: 'Pregunta 3', respuesta: 'Respuesta 3', dataset_id: 3, recurso_id: 'r3' },
+      { pregunta: 'Pregunta 4', respuesta: 'Respuesta 4', dataset_id: 4, recurso_id: 'r4' },
+      { pregunta: 'Pregunta 5', respuesta: 'Respuesta 5', dataset_id: 5, recurso_id: 'r5' }
     ]);
     assert.deepEqual(plano(datito.memoriaParaEnviar([])), []);
     assert.deepEqual(plano(datito.memoriaParaEnviar(undefined)), []);
@@ -591,7 +814,28 @@ describe('memoriaParaEnviar', () => {
 
   it('un turno sin respuesta no se manda (el servidor rechazaría toda la memoria)', () => {
     assert.deepEqual(plano(datito.memoriaParaEnviar([turno(1), turno(2, { respuesta: '   ' }), turno(3, { respuesta: null })])),
-      [{ pregunta: 'Pregunta 1', respuesta: 'Respuesta 1', dataset_id: 1 }]);
+      [{ pregunta: 'Pregunta 1', respuesta: 'Respuesta 1', dataset_id: 1, recurso_id: null }]);
+  });
+
+  it('recurso_id: el archivo de esa respuesta, de 1 a 64 caracteres contados con Array.from, como el servidor; si no, null', () => {
+    const conRecurso = (recurso) => plano(datito.memoriaParaEnviar([turno(1, { recurso_id: recurso })]))[0].recurso_id;
+    const LARGO_64 = '😀'.repeat(64);
+    assert.equal(conRecurso('r1'), 'r1');
+    assert.equal(conRecurso(LARGO_64), LARGO_64, '64 emojis son 64 caracteres');
+    // Vacío, de 65, numérico, o un turno de antes sin el archivo: null (el turno sigue yendo)
+    for (const malo of ['', '😀'.repeat(65), 'a'.repeat(65), 5, 0, null, undefined, { id: 'r1' }]) {
+      assert.equal(conRecurso(malo), null, JSON.stringify(malo));
+    }
+    // Paridad con validarPedido: el de 64 pasa y el de 65 rechazaría toda la memoria
+    const pedido = (recurso) => validarPedido({
+      pregunta: '¿Y en 2025?', memoria: [{ pregunta: 'Pregunta 1', respuesta: 'Respuesta 1', dataset_id: 1, recurso_id: recurso }],
+      persona: 'a'.repeat(32)
+    });
+    assert.equal(pedido(LARGO_64).ok, true);
+    assert.equal(pedido(LARGO_64).pedido.memoria[0].recurso_id, LARGO_64);
+    assert.equal(pedido(`${LARGO_64}😀`).ok, false);
+    assert.equal(pedido('').ok, false);
+    assert.equal(pedido(5).ok, false);
   });
 
   it('lo que arma el navegador lo acepta validarPedido del servidor, con alcance y sin él', () => {
@@ -606,6 +850,45 @@ describe('memoriaParaEnviar', () => {
       assert.equal(validado.pedido.memoria.length, 3);
       assert.equal(validado.pedido.datasetId, alcance ? 7 : null);
       assert.equal(Object.hasOwn(cuerpo, 'dataset_id'), alcance !== null);
+      assert.equal(Object.hasOwn(cuerpo, 'recurso_id'), false);
+    }
+  });
+});
+
+describe('cuerpoDelPedido con el archivo de «Buscar en este» (spec 2026-12-03-datito-mejoras-entrega-1, sección 5)', () => {
+  const persona = 'b'.repeat(32);
+  const turnos = [{ pregunta: '¿Quién es la directora?', respuesta: 'Es Fulana Inventada.', dataset_id: 7, recurso_id: 'r1' }];
+
+  it('con archivo: pregunta, memoria, dataset_id, recurso_id y persona, en ese orden; validarPedido lo acepta', () => {
+    for (const alcance of [null, { id: 7, titulo: 'Directores generales inventados' }]) {
+      const cuerpo = plano(datito.cuerpoDelPedido({
+        pregunta: '¿Quién es la directora?', turnos, alcance, persona, archivo: { dataset_id: 7, recurso_id: 'r2' }
+      }));
+      assert.deepEqual(Object.keys(cuerpo), ['pregunta', 'memoria', 'dataset_id', 'recurso_id', 'persona']);
+      assert.deepEqual(cuerpo, {
+        pregunta: '¿Quién es la directora?', memoria: [{ ...turnos[0] }], dataset_id: 7, recurso_id: 'r2', persona
+      });
+      const validado = validarPedido(cuerpo);
+      assert.equal(validado.ok, true, JSON.stringify(validado));
+      assert.equal(validado.pedido.datasetId, 7);
+      assert.equal(validado.pedido.recursoId, 'r2');
+    }
+  });
+
+  it('el dataset del archivo manda sobre el alcance, solo en ese pedido', () => {
+    const cuerpo = plano(datito.cuerpoDelPedido({
+      pregunta: '¿Y en 2025?', turnos: [], alcance: { id: 9, titulo: 'Otro inventado' }, persona, archivo: { dataset_id: 7, recurso_id: 'r2' }
+    }));
+    assert.equal(cuerpo.dataset_id, 7);
+    assert.equal(cuerpo.recurso_id, 'r2');
+  });
+
+  it('sin archivo, como siempre: con alcance, su dataset_id; sin alcance, ni dataset_id ni recurso_id', () => {
+    assert.deepEqual(Object.keys(plano(datito.cuerpoDelPedido({ pregunta: '¿Algo?', turnos, alcance: { id: 7 }, persona }))),
+      ['pregunta', 'memoria', 'dataset_id', 'persona']);
+    for (const archivo of [null, undefined]) {
+      assert.deepEqual(Object.keys(plano(datito.cuerpoDelPedido({ pregunta: '¿Algo?', turnos, persona, archivo }))),
+        ['pregunta', 'memoria', 'persona']);
     }
   });
 });
@@ -629,11 +912,56 @@ describe('las piezas fijas del panel', () => {
     assert.ok(html.includes(`<button type="submit" class="dt-enviar" aria-label="${T.enviar}">`));
     assert.ok(html.includes(`${T.memoria}</span>`));
     assert.ok(html.includes('<p class="dt-cupo" role="status" hidden></p>'));
-    for (const aviso of [T.no_datos_personales, T.puede_equivocarse]) assert.ok(html.includes(`${aviso}</p>`), aviso);
-    assert.ok(html.includes(`<button type="button" class="dt-link" data-dt="privacidad" aria-expanded="false" aria-controls="dt-privacidad">`
-      + `${T.como_usamos}</button><div class="dt-privacidad" id="dt-privacidad" hidden><p>${T.privacidad}</p></div>`));
     // Los avisos fijos van al pie, después del campo
     assert.ok(html.indexOf('dt-form') < html.indexOf(T.no_datos_personales));
+  });
+
+  // El pie compacto (spec 2026-12-03-datito-mejoras-entrega-1, sección 7): la memoria en una línea chica arriba del campo; debajo,
+  // «No escribas datos personales.» con «Cómo usamos tus preguntas» y, en otro renglón, «Datito puede equivocarse…». Debajo de
+  // 768 px, con el foco en el campo, se pliega solo ese último: el de los datos personales queda a la vista justo cuando se escribe
+  it('el pie compacto: la memoria arriba del campo y, debajo, los dos renglones de avisos; solo el segundo se pliega', () => {
+    const html = datito.htmlDelPanel();
+    const pie = html.slice(html.indexOf('<footer class="dt-panel-pie">'));
+    assert.ok(pie.endsWith('</footer>'));
+    assert.ok(pie.includes(`<div class="dt-avisos">`
+      + `<p><span>${svg(ICONOS.escudo, 13)}${T.no_datos_personales}</span><button type="button" class="dt-link" data-dt="privacidad" `
+      + `aria-expanded="false" aria-controls="dt-privacidad">${T.como_usamos}</button></p>`
+      + `<p class="dt-se-pliega"><span>${svg(ICONOS.info, 13)}${T.puede_equivocarse}</span></p>`
+      + `<div class="dt-privacidad" id="dt-privacidad" hidden><p>${T.privacidad}</p></div></div></footer>`));
+    // El orden: la memoria, el cupo, el campo, el aviso del largo, los datos personales con «Cómo usamos…», «Datito puede
+    // equivocarse…» y el texto de privacidad
+    const orden = ['class="dt-memoria"', 'class="dt-cupo"', 'class="dt-form"', 'class="dt-largo"', T.no_datos_personales, T.como_usamos,
+      T.puede_equivocarse, 'class="dt-privacidad"'].map(pieza => pie.indexOf(pieza));
+    assert.ok(!orden.includes(-1), String(orden));
+    assert.deepEqual(orden, [...orden].sort((a, b) => a - b));
+    // «No escribas datos personales.» nunca lleva la clase que se pliega; «Datito puede equivocarse…», sí, y es lo único
+    assert.equal(veces(html, 'dt-se-pliega'), 1);
+    // El renglón de un aviso: desde el último <p> que abre antes del texto (no un <path> del ícono)
+    const renglonDe = (texto) => {
+      const hasta = pie.indexOf(texto);
+      return pie.slice([...pie.slice(0, hasta).matchAll(/<p[ >]/g)].at(-1).index, hasta);
+    };
+    assert.ok(renglonDe(T.no_datos_personales).startsWith('<p><span>'), renglonDe(T.no_datos_personales));
+    assert.ok(renglonDe(T.puede_equivocarse).startsWith('<p class="dt-se-pliega"><span>'), renglonDe(T.puede_equivocarse));
+  });
+
+  it('la hoja: debajo de 768 px, con el foco en el campo, se pliega solo «Datito puede equivocarse…», nunca todos los avisos', () => {
+    const hoja = leer('css/datito.css');
+    assert.ok(hoja.includes('@media (max-width: 767.98px) {\n    .dt-form:focus-within ~ .dt-avisos .dt-se-pliega {\n        display: none;\n'
+      + '    }\n}'));
+    // Ninguna otra regla con :focus-within oculta algo: ni los avisos enteros (la maqueta plegaba los dos renglones) ni el primero
+    const conFoco = [...hoja.matchAll(/([^{}]*:focus-within[^{}]*)\{([^}]*)\}/g)].filter(([, , cuerpo]) => /display:\s*none/.test(cuerpo));
+    assert.deepEqual(conFoco.map(([, selector]) => selector.trim()), ['.dt-form:focus-within ~ .dt-avisos .dt-se-pliega']);
+  });
+
+  it('la hoja: «¿Te sirvió?» tiene el piso de los botones (el pie no se achica al votar) y «Sí» y «No» se tocan en 44 px', () => {
+    const hoja = leer('css/datito.css');
+    const regla = (selector) => hoja.match(new RegExp(`\\n${selector.replace(/[.:]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    assert.match(regla('.dt-sirvio'), /min-height: 34px;/);
+    assert.match(regla('.dt-pie-tarjeta'), /padding-top: 10px;[\s\S]*border-top: 1px solid/);
+    // El botón se ve de 34 px (con el borde de 1 px, 32 de relleno) y el ::after suma 6 px arriba y abajo: 44
+    assert.match(regla('.dt-voto'), /position: relative;[\s\S]*min-height: 34px;/);
+    assert.match(regla('.dt-voto::after'), /content: "";\s*position: absolute;\s*inset: -6px 0;/);
   });
 
   it('los llamados: la tarjeta de Datasets, el botón flotante, la búsqueda vacía y el botón del detalle', () => {
@@ -647,6 +975,21 @@ describe('las piezas fijas del panel', () => {
     const detalle = datito.htmlDelBotonDelDetalle();
     assert.ok(detalle.includes('data-dt="abrir"'));
     assert.ok(detalle.includes(`${T.preguntale_detalle}</button>`));
+  });
+
+  it('la pregunta en su globo y, con «Buscar en este», «En: <nombre del archivo>» adentro, escapado', () => {
+    const sola = `<p><span class="solo-lectores">${T.preguntaste}</span>¿Quién es la directora?</p>`;
+    assert.equal(datito.htmlDePregunta('¿Quién es la directora?'), sola);
+    for (const en of [null, undefined, '', '   ', 7, { nombre: 'x' }]) {
+      assert.equal(datito.htmlDePregunta('¿Quién es la directora?', { en }), sola, JSON.stringify(en));
+    }
+    assert.equal(datito.htmlDePregunta('¿Quién es la directora?', { en: 'Directores generales inventados 2025' }),
+      `${sola}<p class="dt-yo-en">${svg(ICONOS.archivo, 13)}<span>${T.en_archivo} <strong>Directores generales inventados 2025</strong>`
+      + '</span></p>');
+    const malo = datito.htmlDePregunta(MALO, { en: MALO });
+    assert.ok(!malo.includes('<img'));
+    assert.equal(veces(malo, MALO_ESCAPADO), 2);
+    assert.ok(malo.includes(`${T.en_archivo} <strong>${MALO_ESCAPADO}</strong>`));
   });
 
   it('el alcance: «Preguntando sobre: <título>», escapado, y la X que lo suelta', () => {
@@ -770,7 +1113,8 @@ describe('el envío de una pregunta (Review Focus)', () => {
     assert.deepEqual(segundo.memoria, [{
       pregunta: '¿Quién es la directora general de Plazas Inventadas?',
       respuesta: 'La directora general de Plazas Inventadas es Fulana Inventada («Subr.»).',
-      dataset_id: 7
+      dataset_id: 7,
+      recurso_id: 'r1'
     }]);
   });
 
@@ -965,28 +1309,32 @@ describe('al cargarse la página', () => {
 // =====================================================
 // Vuelta de corrección 1: el foco al cerrar, «Ir al buscador», Esc desde la página, la tarjeta del límite y el voto
 // =====================================================
+// Un tick: lo que el close() del diálogo encoló ya corrió (y las promesas resueltas, también)
+const unaTarea = () => new Promise((listo) => setImmediate(listo));
+// Un clic en un botón con data-dt
+const clic = (contexto, boton) => contexto.datitoAlHacerClic({ target: { closest: (selector) => (selector === '[data-dt]' ? boton : null) } });
+
+// El panel armado por datito.js en un DOM falso, abierto desde un botón de la página: en Datasets (con #search) o, con `detalle`,
+// en el detalle de ese dataset (con su título en #dataset-titulo)
+const armado = ({ fetch, dialogosAbiertos = [], detalle = null, extra = {} } = {}) => {
+  const porId = {};
+  const documento = documentoFalso(porId, { dialogosAbiertos });
+  porId.search = elementoFalso(documento);
+  if (detalle) porId['dataset-titulo'] = Object.assign(elementoFalso(documento), { textContent: detalle.titulo });
+  const contexto = cargar({ documento, fetch, extra });
+  contexto.datitoArmarPanel();
+  const ui = delScript(contexto, 'datitoUi');
+  const charla = delScript(contexto, 'datitoCharla');
+  charla.enDatasets = !detalle;
+  charla.detalle = detalle?.id ?? null;
+  const abridor = elementoFalso(documento);
+  contexto.datitoAbrir({ desde: abridor });
+  return { contexto, documento, ui, charla, abridor, buscador: porId.search };
+};
+
 describe('el panel armado: foco, Esc, el límite y «¿Te sirvió?» (Rulings 50 a 54)', () => {
-  // Un tick: lo que el close() del diálogo encoló ya corrió (y las promesas resueltas, también)
-  const unaTarea = () => new Promise((listo) => setImmediate(listo));
   const NADA = { preventDefault() {} };
   const escape = (extra = {}) => ({ key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra });
-  // Un clic en un botón con data-dt
-  const clic = (contexto, boton) => contexto.datitoAlHacerClic({ target: { closest: (selector) => (selector === '[data-dt]' ? boton : null) } });
-
-  // El panel armado por datito.js en un DOM falso (Datasets: con #search), abierto desde un botón de la página
-  const armado = ({ fetch, dialogosAbiertos = [] } = {}) => {
-    const porId = {};
-    const documento = documentoFalso(porId, { dialogosAbiertos });
-    porId.search = elementoFalso(documento);
-    const contexto = cargar({ documento, fetch });
-    contexto.datitoArmarPanel();
-    const ui = delScript(contexto, 'datitoUi');
-    const charla = delScript(contexto, 'datitoCharla');
-    charla.enDatasets = true;
-    const abridor = elementoFalso(documento);
-    contexto.datitoAbrir({ desde: abridor });
-    return { contexto, documento, ui, charla, abridor, buscador: porId.search };
-  };
 
   it('al cerrar, el foco vuelve a quien abrió el panel y la charla se olvida', async () => {
     const { contexto, documento, ui, abridor } = armado();
@@ -1144,5 +1492,339 @@ describe('el panel armado: foco, Esc, el límite y «¿Te sirvió?» (Rulings 50
       assert.equal(verificada.datasetId, 7);
       assert.ok(caja.innerHTML.includes(util ? T.gracias_si : T.gracias_no));
     }
+  });
+});
+
+// =====================================================
+// «Buscar en este» (spec 2026-12-03-datito-mejoras-entrega-1, sección 5): tocar otro archivo del dataset agrega un turno con la
+// misma pregunta, «En: <nombre del archivo>» en el globo y la respuesta leyendo ese archivo
+// =====================================================
+// El 404 de un archivo que salió del catálogo entre un turno y otro (MENSAJE_SIN_ARCHIVO de services/datito.js, que no se importa
+// acá: carga la base). Su texto, tal cual la spec
+const MENSAJE_SIN_ARCHIVO = 'No existe ese archivo en este dataset.';
+
+// Un fetch que anota cada pedido (con su cuerpo leído) y responde, en orden, lo que haya en la fila; con la fila vacía, espera
+// hasta que se le responda
+const fetchEnFila = () => {
+  const pedidos = [];
+  const fila = [];
+  let pendiente = null;
+  const fetch = (url, opciones) => {
+    pedidos.push({ url, cuerpo: opciones.body === undefined ? undefined : JSON.parse(opciones.body) });
+    if (fila.length > 0) return Promise.resolve(fila.shift());
+    return new Promise((resolver) => { pendiente = resolver; });
+  };
+  return { fetch, pedidos, fila, responder: (valor) => pendiente(valor) };
+};
+
+// Los botones de los archivos en la tarjeta de un turno (los arma datitoFuente; el DOM falso no lee HTML): cada uno con su recurso,
+// su turno y su tarjeta, y la tarjeta devuelve sus botones de «Buscar en este»
+const botonesDeArchivos = (documento, nodo, recursos) => {
+  const tarjeta = nodo.hijos.at(-1);
+  const botones = recursos.map((recurso) => {
+    const boton = Object.assign(elementoFalso(documento), { dataset: { dt: 'buscar-en', recurso } });
+    boton.closest = (selector) => ({ '[data-dt]': boton, '.dt-turno': nodo, '.dt-tarjeta': tarjeta })[selector] ?? null;
+    return boton;
+  });
+  tarjeta.querySelectorAll = (selector) => (selector === '[data-dt="buscar-en"]' ? botones : []);
+  return botones;
+};
+
+// La respuesta leyendo el archivo de 2025, el que pidió la persona: ese marcado y el de 2026 para volver
+const delDe2025 = (extra = {}) => respuesta({
+  texto: 'En 2025, el director general de Plazas Inventadas es Mengano Inventado.',
+  archivo: {
+    id: 'r2', nombre: 'Directores generales inventados 2025', formato: 'XLSX', cargado: '2026-02-04',
+    url: 'https://datos.comodoro.gov.ar/archivos/directores-2025.xlsx'
+  },
+  archivos_del_dataset: archivosDeDirectores().map(archivo => ({ ...archivo, este: archivo.id === 'r2' })),
+  filas: { columnas: ['nombre', 'cargo'], filas: [['Mengano Inventado', 'Director General']] },
+  respuesta_id: 'carga.firma.2025',
+  ...extra
+});
+
+describe('«Buscar en este»: el turno nuevo, su pedido y la memoria con el archivo', () => {
+  const NADA = { preventDefault() {} };
+  const PREGUNTA = '¿Quién es la directora general de Plazas Inventadas?';
+  const ok = (datos) => respuestaHttp(200, { success: true, data: datos });
+
+  it('el 404 de un archivo que ya no está: el texto de la spec', () => {
+    assert.ok(SPEC_MEJORAS.includes(`404 «${MENSAJE_SIN_ARCHIVO}»`));
+  });
+
+  it('un solo pedido aunque se toque dos veces: la misma pregunta, el dataset y el archivo; el turno con «En: …»; en Datasets, sin alcance', async () => {
+    const red = fetchEnFila();
+    red.fila.push(ok(respuesta()));
+    const { contexto, documento, ui, charla } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    const [primero] = ui.hilo.hijos;
+    // Dos botones en la tarjeta, para ver que se deshabilitan los dos; el foco, en el que se toca
+    const [del2025, otro] = botonesDeArchivos(documento, primero, ['r2', 'r3']);
+    documento.activeElement = del2025;
+
+    clic(contexto, del2025);
+    clic(contexto, del2025);
+    await unaTarea();
+    assert.equal(red.pedidos.length, 2, 'la pregunta escrita y un solo «Buscar en este»');
+    const { url, cuerpo } = red.pedidos[1];
+    assert.equal(url, '/api/datito/preguntar');
+    assert.deepEqual(Object.keys(cuerpo), ['pregunta', 'memoria', 'dataset_id', 'recurso_id', 'persona']);
+    assert.equal(cuerpo.pregunta, PREGUNTA);
+    assert.deepEqual(cuerpo.memoria, [{ pregunta: PREGUNTA, respuesta: respuesta().texto, dataset_id: 7, recurso_id: 'r1' }]);
+    assert.deepEqual([cuerpo.dataset_id, cuerpo.recurso_id], [7, 'r2']);
+    assert.equal(cuerpo.persona, red.pedidos[0].cuerpo.persona);
+    const validado = validarPedido(cuerpo);
+    assert.equal(validado.ok, true, JSON.stringify(validado));
+    assert.equal(validado.pedido.recursoId, 'r2');
+
+    // Mientras espera: los botones de esa tarjeta y el de enviar, deshabilitados; el foco, que estaba en el botón, va al campo
+    assert.deepEqual([del2025.disabled, otro.disabled, ui.enviar.disabled], [true, true, true]);
+    assert.equal(documento.activeElement, ui.entrada);
+    // El turno nuevo: la misma pregunta con «En: <nombre del archivo>» en el globo, y la espera
+    const [, nuevo] = ui.hilo.hijos;
+    assert.equal(nuevo.hijos[1].innerHTML, contexto.htmlDePregunta(PREGUNTA, { en: 'Directores generales inventados 2025' }));
+    assert.ok(nuevo.hijos[1].innerHTML.includes(`${T.en_archivo} <strong>Directores generales inventados 2025</strong>`));
+    assert.ok(nuevo.hijos[2].innerHTML.includes(T.buscando));
+    // En Datasets, el dataset va solo en ese pedido: el panel sigue sin alcance
+    assert.equal(charla.alcance, null);
+    assert.equal(ui.alcance.hidden, true);
+
+    red.responder(ok(delDe2025()));
+    await unaTarea();
+    assert.deepEqual([del2025.disabled, otro.disabled, ui.enviar.disabled], [false, false, false], 'vuelven con la respuesta');
+    assert.ok(nuevo.hijos[2].innerHTML.includes('Mengano Inventado'));
+    assert.ok(nuevo.hijos[2].innerHTML.includes('data-dt="buscar-en" data-recurso="r1"'), 'desde la nueva se puede volver al 2026');
+    assert.equal(nuevo.dataset.turno, '1');
+    assert.equal(charla.turnos.length, 2);
+    assert.deepEqual([charla.turnos[1].pregunta, charla.turnos[1].dataset_id, charla.turnos[1].recurso_id], [PREGUNTA, 7, 'r2']);
+    assert.equal(ui.puntos.innerHTML.split('dt-lleno').length - 1, 2);
+
+    // La pregunta escrita después: sin dataset ni archivo, con los dos turnos y sus archivos en la memoria
+    red.fila.push(ok(respuesta()));
+    ui.entrada.value = '¿Y la de Parques Inventados?';
+    await contexto.datitoAlEnviar(NADA);
+    const tercero = red.pedidos[2].cuerpo;
+    assert.deepEqual(Object.keys(tercero), ['pregunta', 'memoria', 'persona']);
+    assert.deepEqual(tercero.memoria.map(turno => [turno.pregunta, turno.recurso_id]), [[PREGUNTA, 'r1'], [PREGUNTA, 'r2']]);
+  });
+
+  it('un archivo que ya no está (404): el aviso del servidor en el turno nuevo, el hilo sigue y los botones vuelven', async () => {
+    const red = fetchEnFila();
+    const CUPO = 'Te quedan 5 preguntas en esta hora.';
+    red.fila.push(ok(respuesta({ cupo: { quedan: 5, limite: 10, vuelve_a: '11:00', aviso: CUPO } })));
+    const { contexto, documento, ui, charla } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    const [del2025] = botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2']);
+
+    red.fila.push(respuestaHttp(404, { success: false, error: MENSAJE_SIN_ARCHIVO }));
+    clic(contexto, del2025);
+    await unaTarea();
+    const [primero, aviso] = ui.hilo.hijos;
+    assert.ok(aviso.hijos[2].classList.contains('dt-tarjeta-aviso'));
+    assert.equal(aviso.hijos[2].innerHTML, contexto.htmlDelAviso(MENSAJE_SIN_ARCHIVO));
+    assert.ok(primero.hijos[2].innerHTML.includes('Fulana Inventada'), 'la respuesta de antes sigue');
+    assert.equal(charla.turnos.length, 1, 'el aviso no entra en la memoria');
+    assert.equal(del2025.disabled, false, 'el botón vuelve');
+    assert.deepEqual([ui.entrada.disabled, ui.enviar.disabled], [false, false], 'no es el límite');
+    assert.equal(ui.cupo.innerHTML, CUPO, 'el renglón del cupo sigue');
+
+    // Se puede volver a tocar
+    red.fila.push(ok(delDe2025()));
+    clic(contexto, del2025);
+    await unaTarea();
+    assert.equal(red.pedidos.length, 3);
+    assert.equal(charla.turnos.length, 2);
+    assert.equal(charla.turnos[1].recurso_id, 'r2');
+  });
+
+  it('con el campo trabado por el límite, el clic no manda nada y los archivos se traban con el campo', async () => {
+    const LIMITE = textoDe('cupo_persona', { limite: 10, hora: '11:00' });
+    const red = fetchEnFila();
+    red.fila.push(ok(respuesta({ cupo: { quedan: 0, limite: 10, vuelve_a: '11:00', aviso: LIMITE } })));
+    const { contexto, documento, ui, charla } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    const enviado = contexto.datitoAlEnviar(NADA);
+    const [del2025] = botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2']);
+    ui.hilo.querySelectorAll = (selector) => (selector === '[data-dt="buscar-en"]' ? [del2025] : []);
+    await enviado;
+    assert.equal(charla.trabado, true);
+    assert.equal(del2025.disabled, true, 'los archivos se traban con el campo');
+    clic(contexto, del2025);
+    await unaTarea();
+    assert.equal(red.pedidos.length, 1);
+    assert.equal(ui.hilo.hijos.length, 2, 'la respuesta y la tarjeta del límite, sin turno nuevo');
+
+    // Un 429 del cupo en respuesta a «Buscar en este»: los botones de esa tarjeta no vuelven, con el campo trabado
+    const otra = fetchEnFila();
+    otra.fila.push(ok(respuesta()), respuestaHttp(429, { success: false, codigo: 'cupo_persona', vuelve_a: '11:00', error: LIMITE }));
+    const b = armado({ fetch: otra.fetch });
+    b.ui.entrada.value = PREGUNTA;
+    await b.contexto.datitoAlEnviar(NADA);
+    const [boton] = botonesDeArchivos(b.documento, b.ui.hilo.hijos[0], ['r2']);
+    clic(b.contexto, boton);
+    await unaTarea();
+    assert.equal(otra.pedidos.length, 2);
+    assert.ok(b.ui.hilo.hijos[1].hijos[2].innerHTML.includes(LIMITE));
+    assert.deepEqual([boton.disabled, b.ui.entrada.disabled, b.ui.enviar.disabled], [true, true, true]);
+  });
+
+  it('con otra pregunta en curso, tocar un archivo no manda nada ni deshabilita el botón', async () => {
+    const red = fetchEnFila();
+    red.fila.push(ok(respuesta()));
+    const { contexto, documento, ui } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    const [del2025] = botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2']);
+    ui.entrada.value = '¿Y la de Parques Inventados?';
+    contexto.datitoAlEnviar(NADA);
+    clic(contexto, del2025);
+    await unaTarea();
+    assert.equal(red.pedidos.length, 2);
+    assert.equal(del2025.disabled, false);
+    assert.equal(ui.hilo.hijos.length, 2);
+  });
+
+  it('un botón sin turno en la memoria, sin recurso válido o de un turno sin dataset no manda nada', async () => {
+    const red = fetchEnFila();
+    red.fila.push(ok(respuesta({ tipo: 'fuera_de_tema', texto: TEXTOS.fuera_de_tema, dataset: null, archivo: null, archivos_del_dataset: [], filas: null, respuesta_id: null })));
+    const { contexto, documento, ui } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    const [sinDataset] = botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2']);
+    // Un turno que no está en la memoria (un aviso, o uno de antes de «Empezar de nuevo»)
+    const suelto = Object.assign(elementoFalso(documento), { hijos: [elementoFalso(documento)] });
+    const [sinTurno] = botonesDeArchivos(documento, suelto, ['r2']);
+    for (const boton of [sinDataset, sinTurno]) clic(contexto, boton);
+    // Con el turno bien, pero el recurso vacío o de más de 64 caracteres
+    red.fila.push(ok(respuesta()));
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    for (const recurso of ['', 'a'.repeat(65)]) clic(contexto, botonesDeArchivos(documento, ui.hilo.hijos[1], [recurso])[0]);
+    await unaTarea();
+    assert.equal(red.pedidos.length, 2, 'solo las dos preguntas escritas');
+    assert.equal(ui.hilo.hijos.length, 2);
+  });
+
+  it('en Datasets no ofrece «Preguntar de cualquier cosa»; en el detalle, manda el dataset del turno y el alcance sigue', async () => {
+    const enEseArchivo = delDe2025({
+      tipo: 'no_esta', texto: TEXTOS.no_esta_archivo, redactado_por_ia: false, filas: null,
+      // El servidor no lo manda con un archivo pedido por la persona: aunque llegara, en Datasets no sale
+      textos: { publicar: null, parecidos: null, soltar: TEXTOS.soltar }
+    });
+    const red = fetchEnFila();
+    red.fila.push(ok(respuesta()), ok(enEseArchivo));
+    const { contexto, documento, ui, charla } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    clic(contexto, botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2'])[0]);
+    await unaTarea();
+    const tarjeta = ui.hilo.hijos[1].hijos[2].innerHTML;
+    assert.ok(tarjeta.includes(TEXTOS.no_esta_archivo));
+    assert.ok(!tarjeta.includes('data-dt="soltar"') && !tarjeta.includes(TEXTOS.soltar));
+    assert.equal(charla.alcance, null);
+
+    // En el detalle (con alcance), igual: la misma pregunta, el dataset del turno y el archivo; el alcance no cambia
+    const detalle = fetchEnFila();
+    detalle.fila.push(ok(respuesta()), ok(delDe2025()));
+    const d = armado({ fetch: detalle.fetch, detalle: { id: 7, titulo: 'Directores generales inventados' } });
+    assert.deepEqual(plano(d.charla.alcance), { id: 7, titulo: 'Directores generales inventados' });
+    d.ui.entrada.value = PREGUNTA;
+    await d.contexto.datitoAlEnviar(NADA);
+    clic(d.contexto, botonesDeArchivos(d.documento, d.ui.hilo.hijos[0], ['r2'])[0]);
+    await unaTarea();
+    assert.deepEqual(Object.keys(detalle.pedidos[0].cuerpo), ['pregunta', 'memoria', 'dataset_id', 'persona']);
+    assert.deepEqual([detalle.pedidos[1].cuerpo.dataset_id, detalle.pedidos[1].cuerpo.recurso_id], [7, 'r2']);
+    assert.deepEqual(plano(d.charla.alcance), { id: 7, titulo: 'Directores generales inventados' });
+    assert.equal(d.ui.alcance.hidden, false);
+  });
+
+  it('el foco: si estaba en el botón, va al campo (en el teléfono, al título, como al abrir); si no, no se mueve', async () => {
+    for (const [telefono, destino] of [[false, 'entrada'], [true, 'titulo']]) {
+      const red = fetchEnFila();
+      red.fila.push(ok(respuesta()), ok(delDe2025()));
+      const { contexto, documento, ui } = armado({ fetch: red.fetch, extra: { matchMedia: () => ({ matches: !telefono }) } });
+      ui.entrada.value = PREGUNTA;
+      await contexto.datitoAlEnviar(NADA);
+      const [del2025] = botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2']);
+      documento.activeElement = del2025;
+      clic(contexto, del2025);
+      assert.equal(documento.activeElement, ui[destino], destino);
+      await unaTarea();
+    }
+    // Un toque que no le dio el foco al botón (Safari): el foco queda donde estaba
+    const red = fetchEnFila();
+    red.fila.push(ok(respuesta()), ok(delDe2025()));
+    const { contexto, documento, ui } = armado({ fetch: red.fetch });
+    ui.entrada.value = PREGUNTA;
+    await contexto.datitoAlEnviar(NADA);
+    const [del2025] = botonesDeArchivos(documento, ui.hilo.hijos[0], ['r2']);
+    const enLaPagina = elementoFalso(documento);
+    documento.activeElement = enLaPagina;
+    clic(contexto, del2025);
+    assert.equal(documento.activeElement, enLaPagina);
+    await unaTarea();
+  });
+});
+
+// =====================================================
+// El pie mientras se escribe (revisión de la Tarea 10, I-1): en el teléfono, con el foco en el campo, «Datito puede equivocarse…»
+// está plegado. Si el toque en enviar o en «Cómo usamos tus preguntas» le sacara el foco en el mousedown, el renglón volvería, el pie
+// crecería y el control se correría antes del clic, que caería afuera. Por eso su mousedown se previene: el foco queda en el campo
+// =====================================================
+describe('el pie mientras se escribe: enviar y «Cómo usamos tus preguntas» no le sacan el foco al campo', () => {
+  // Un elemento del panel para el mousedown: closest() entiende selectores simples (.clase y [data-dt="…"]), separados por comas
+  const elemento = ({ clase = null, dt = null } = {}) => {
+    const el = {
+      closest: (selector) => (selector.split(',').map(parte => parte.trim())
+        .some(parte => (clase !== null && parte === `.${clase}`) || (dt !== null && parte === `[data-dt="${dt}"]`)) ? el : null)
+    };
+    return el;
+  };
+  // Un mousedown delegado en el panel; da si se previno
+  const apretar = (ui, target) => {
+    const evento = { target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    (ui.panel.escuchas.mousedown ?? []).forEach(fn => fn(evento));
+    return evento.defaultPrevented;
+  };
+
+  // El formulario contiene el campo y enviar (el DOM falso no tiene contains)
+  const conFormulario = (ui) => {
+    ui.form.contains = (nodo) => nodo === ui.form || nodo === ui.entrada || nodo === ui.enviar;
+    return ui;
+  };
+
+  it('con el foco en el campo, el mousedown en enviar o en «Cómo usamos…» se previene; en otro elemento, no', () => {
+    const { documento, ui } = armado();
+    conFormulario(ui);
+    ui.entrada.focus();
+    assert.equal(apretar(ui, elemento({ clase: 'dt-enviar' })), true, 'enviar');
+    assert.equal(apretar(ui, elemento({ dt: 'privacidad' })), true, '«Cómo usamos tus preguntas»');
+    for (const otro of [elemento({ clase: 'dt-entrada' }), elemento({ dt: 'buscar-en' }), elemento({ dt: 'nuevo' }), elemento({ dt: 'cerrar' }),
+      elemento({ clase: 'dt-chip' }), elemento(), { closest: undefined }, null]) {
+      assert.equal(apretar(ui, otro), false, JSON.stringify(otro));
+    }
+    assert.equal(documento.activeElement, ui.entrada, 'el foco sigue en el campo');
+  });
+
+  it('con el foco en enviar (dentro del formulario, el pie también está plegado), «Cómo usamos…» y enviar también se previenen', () => {
+    const { documento, ui } = armado();
+    conFormulario(ui);
+    ui.enviar.focus();
+    assert.equal(apretar(ui, elemento({ dt: 'privacidad' })), true, '«Cómo usamos tus preguntas»');
+    assert.equal(apretar(ui, elemento({ clase: 'dt-enviar' })), true, 'enviar');
+    assert.equal(apretar(ui, elemento({ dt: 'nuevo' })), false, 'otro elemento, no');
+    assert.equal(documento.activeElement, ui.enviar, 'el foco sigue en enviar');
+  });
+
+  it('sin el foco en el formulario, nada se previene: no hay renglón plegado que se mueva', () => {
+    const { documento, ui } = armado();
+    conFormulario(ui);
+    documento.activeElement = elementoFalso(documento);
+    assert.equal(apretar(ui, elemento({ clase: 'dt-enviar' })), false);
+    assert.equal(apretar(ui, elemento({ dt: 'privacidad' })), false);
+    documento.activeElement = null;
+    assert.equal(apretar(ui, elemento({ dt: 'privacidad' })), false, 'sin foco');
   });
 });

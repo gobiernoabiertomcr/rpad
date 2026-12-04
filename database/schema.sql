@@ -1164,7 +1164,10 @@ CREATE TABLE `dato_quincena_votos` (
 -- 10 por hora por persona, 60 por hora por conexión y 500 por día en el sitio); los cupos y los votos de «¿Te sirvió?», por tipo,
 -- clave (un hash: ni la IP ni el identificador del navegador) y ventana; el uso de cada día; lo que falló, con el dataset si hay
 -- (borrarlo lo deja en NULL); los datasets mostrados cada día (borrarlo borra sus filas); y la caché del catálogo del portal y de los
--- archivos leídos. Ninguna apunta a otra de las siete
+-- archivos leídos. Ninguna apunta a otra de las siete.
+-- Sus mejoras (database/updates/migracion-mejoras-datito.sql): lo que falló suma, al final, el archivo leído (el nombre, el formato y
+-- la URL), lo buscado en él (JSON) y qué respondió Datito (una clave de RESPUESTAS_DE_DATITO); y los archivos del portal que no se
+-- pudieron leer, uno por recurso y motivo, con las veces y la última vez (borrar el dataset borra sus filas)
 -- =====================================================
 CREATE TABLE `datito_config` (
   `id` tinyint(4) NOT NULL,
@@ -1214,6 +1217,11 @@ CREATE TABLE `datito_fallidas` (
   `pregunta` varchar(600) NOT NULL,
   `motivo` enum('no_esta','sin_filas','cuenta','no_sirvio') NOT NULL,
   `dataset_id` int(11) DEFAULT NULL,
+  `archivo` varchar(255) DEFAULT NULL,
+  `formato` varchar(20) DEFAULT NULL,
+  `url` varchar(1000) DEFAULT NULL,
+  `buscado` text DEFAULT NULL,
+  `respuesta` varchar(20) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_datito_fallidas_creada` (`creada_at`),
   KEY `fk_datito_fallidas_dataset` (`dataset_id`),
@@ -1244,4 +1252,18 @@ CREATE TABLE `datito_archivos` (
   `bytes` int(11) NOT NULL,
   `leido_at` datetime NOT NULL,
   PRIMARY KEY (`recurso_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `datito_archivos_fallidos` (
+  `recurso_id` varchar(64) NOT NULL,
+  `motivo` varchar(10) NOT NULL,
+  `dataset_id` int(11) DEFAULT NULL,
+  `nombre` varchar(255) NOT NULL DEFAULT '',
+  `formato` varchar(20) NOT NULL DEFAULT '',
+  `url` varchar(1000) NOT NULL DEFAULT '',
+  `veces` int(11) NOT NULL DEFAULT 1,
+  `ultima_at` datetime NOT NULL,
+  PRIMARY KEY (`recurso_id`, `motivo`),
+  KEY `fk_datito_archivos_fallidos_dataset` (`dataset_id`),
+  CONSTRAINT `fk_datito_archivos_fallidos_dataset` FOREIGN KEY (`dataset_id`) REFERENCES `datasets` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -2,6 +2,8 @@
 // pedido, la configuración, la disponibilidad, los datos personales, las ventanas de los cupos, los hashes, la marca de
 // «¿Te sirvió?», el gasto estimado y los textos fijos. Puro: sin base ni Date local, `ahora` llega como texto de Argentina.
 // Los números de documento, de teléfono y los correos son inventados.
+// Las mejoras (spec 2026-12-03-datito-mejoras-entrega-1, secciones 1, 2 y 5): el período de un archivo, el orden, la tabla de
+// un nombre y los archivos del dataset, con un hoy fijo. Los nombres de archivo son los del portal; los ids, inventados.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -9,7 +11,9 @@ import {
   ESTADOS, LIMITES_POR_DEFECTO, RANGOS, TOPES_DEL_PEDIDO, MENSAJES_DEL_PEDIDO, MENSAJES_DE_LA_CONFIG,
   validarPedido, validarCambioDeConfig, disponible, taparDatosPersonales,
   ventanaDeHora, ventanaDeDia, vueltaA, hashDe, firmarRespuesta, verificarRespuesta,
-  PRECIOS_POR_MILLON, gastoEstimado, TEXTOS, textoDe
+  PRECIOS_POR_MILLON, gastoEstimado, TEXTOS, textoDe, RESPUESTAS_DE_DATITO,
+  aniosDelNombre, aniosPedidos, periodoDe, compararPeriodos, ordenDeArchivos, legiblesEnOrden, elegirArchivo, tablaDelNombre,
+  archivosDelDataset, archivoQueSeLee
 } from '../services/datitoReglas.js';
 
 const PERSONA = '0123456789abcdef0123456789abcdef';
@@ -17,6 +21,7 @@ const textoExacto = 'Escribí una pregunta de hasta 300 caracteres.';
 const MENSAJE_MEMORIA = 'La conversación anterior no tiene un formato válido.';
 const MENSAJE_DATASET = 'El dataset no es válido.';
 const MENSAJE_PERSONA = 'Falta el identificador del navegador.';
+const MENSAJE_RECURSO = 'El archivo pedido no es válido.';
 const MENSAJE_ESTADO = 'El estado tiene que ser Apagado, Piloto o Público.';
 
 const pedido = (cambios = {}) => ({ pregunta: '¿Quién es el director general de Parques?', persona: PERSONA, ...cambios });
@@ -33,7 +38,8 @@ describe('constantes', () => {
 
   it('los mensajes fijos del 400', () => {
     assert.deepEqual(MENSAJES_DEL_PEDIDO, {
-      pregunta: textoExacto, memoria: MENSAJE_MEMORIA, dataset_id: MENSAJE_DATASET, persona: MENSAJE_PERSONA
+      pregunta: textoExacto, memoria: MENSAJE_MEMORIA, dataset_id: MENSAJE_DATASET, recurso_id: MENSAJE_RECURSO,
+      persona: MENSAJE_PERSONA
     });
     assert.deepEqual(MENSAJES_DE_LA_CONFIG, {
       estado: MENSAJE_ESTADO,
@@ -55,7 +61,8 @@ describe('constantes', () => {
 describe('validarPedido', () => {
   it('un pedido mínimo: la pregunta recortada, sin memoria ni alcance', () => {
     assert.deepEqual(validarPedido(pedido({ pregunta: '  ¿Cuántas líneas de colectivo hay?\n' })), {
-      ok: true, pedido: { pregunta: '¿Cuántas líneas de colectivo hay?', memoria: [], datasetId: null, persona: PERSONA }
+      ok: true,
+      pedido: { pregunta: '¿Cuántas líneas de colectivo hay?', memoria: [], datasetId: null, recursoId: null, persona: PERSONA }
     });
   });
 
@@ -69,23 +76,25 @@ describe('validarPedido', () => {
       pedido: {
         pregunta: '¿Quién es el director general de Parques?',
         memoria: [
-          { pregunta: '¿Hay hoteles?', respuesta: 'Sí, en el de hotelería.', dataset_id: 3 },
-          { pregunta: '¿Y el de Tránsito?', respuesta: 'Figura en el archivo de 2026.', dataset_id: null }
+          { pregunta: '¿Hay hoteles?', respuesta: 'Sí, en el de hotelería.', dataset_id: 3, recurso_id: null },
+          { pregunta: '¿Y el de Tránsito?', respuesta: 'Figura en el archivo de 2026.', dataset_id: null, recurso_id: null }
         ],
         datasetId: 52,
+        recursoId: null,
         persona: PERSONA
       }
     });
   });
 
-  it('cada turno sale solo con sus tres claves; un turno sin dataset_id es null (JSON.stringify saca un undefined)', () => {
+  // JSON.stringify saca una clave con undefined, y una pestaña con la página de antes no manda recurso_id
+  it('cada turno sale solo con sus cuatro claves; un turno sin dataset_id ni recurso_id los tiene null', () => {
     const { pedido: valido } = validarPedido(pedido({ memoria: [{ pregunta: 'a', respuesta: 'b', otra: 'x' }] }));
-    assert.deepEqual(valido.memoria, [{ pregunta: 'a', respuesta: 'b', dataset_id: null }]);
+    assert.deepEqual(valido.memoria, [{ pregunta: 'a', respuesta: 'b', dataset_id: null, recurso_id: null }]);
   });
 
   it('memoria y dataset_id null son lo mismo que no mandarlos', () => {
-    assert.deepEqual(validarPedido(pedido({ memoria: null, dataset_id: null })).pedido,
-      { pregunta: '¿Quién es el director general de Parques?', memoria: [], datasetId: null, persona: PERSONA });
+    assert.deepEqual(validarPedido(pedido({ memoria: null, dataset_id: null, recurso_id: null })).pedido,
+      { pregunta: '¿Quién es el director general de Parques?', memoria: [], datasetId: null, recursoId: null, persona: PERSONA });
   });
 
   it('una pregunta vacía o de solo espacios da el mensaje fijo', () => {
@@ -164,10 +173,51 @@ describe('validarPedido', () => {
     }
   });
 
-  it('con varios campos mal, el primero en el orden pregunta, memoria, dataset_id y persona', () => {
-    assert.equal(validarPedido({ pregunta: '', memoria: 'x', dataset_id: 0, persona: 'x' }).campo, 'pregunta');
-    assert.equal(validarPedido({ pregunta: 'hola', memoria: 'x', dataset_id: 0, persona: 'x' }).campo, 'memoria');
-    assert.equal(validarPedido({ pregunta: 'hola', dataset_id: 0, persona: 'x' }).campo, 'dataset_id');
+  it('con varios campos mal, el primero en el orden pregunta, memoria, dataset_id, recurso_id y persona', () => {
+    assert.equal(validarPedido({ pregunta: '', memoria: 'x', dataset_id: 0, recurso_id: 5, persona: 'x' }).campo, 'pregunta');
+    assert.equal(validarPedido({ pregunta: 'hola', memoria: 'x', dataset_id: 0, recurso_id: 5, persona: 'x' }).campo, 'memoria');
+    assert.equal(validarPedido({ pregunta: 'hola', dataset_id: 0, recurso_id: 5, persona: 'x' }).campo, 'dataset_id');
+    assert.equal(validarPedido({ pregunta: 'hola', dataset_id: 52, recurso_id: 5, persona: 'x' }).campo, 'recurso_id');
+  });
+
+  // «Buscar en este» (spec 2026-12-03-datito-mejoras-entrega-1, sección 5): el archivo pedido por la persona, siempre con su dataset
+  it('el recurso_id del pedido: un texto de 1 a 64 caracteres, junto al dataset_id', () => {
+    assert.equal(validarPedido(pedido({ dataset_id: 52, recurso_id: 'rec-1' })).pedido.recursoId, 'rec-1');
+    assert.equal(validarPedido(pedido({ dataset_id: 52, recurso_id: 'r'.repeat(64) })).pedido.recursoId, 'r'.repeat(64));
+    assert.equal(validarPedido(pedido({ dataset_id: 52, recurso_id: 'ñ'.repeat(64) })).ok, true, 'contados con Array.from');
+    assert.equal(validarPedido(pedido({ dataset_id: 52 })).pedido.recursoId, null, 'sin recurso_id, null');
+  });
+
+  it('un recurso_id sin dataset_id, vacío, de más de 64 caracteres o que no es un texto da el mensaje fijo', () => {
+    const rechazoDelRecurso = { ok: false, campo: 'recurso_id', mensaje: MENSAJE_RECURSO };
+    assert.deepEqual(validarPedido(pedido({ recurso_id: 'rec-1' })), rechazoDelRecurso);
+    assert.deepEqual(validarPedido(pedido({ dataset_id: null, recurso_id: 'rec-1' })), rechazoDelRecurso);
+    for (const recurso_id of ['', 'r'.repeat(65), 'ñ'.repeat(65), 5, true, {}, ['rec-1']]) {
+      assert.deepEqual(validarPedido(pedido({ dataset_id: 52, recurso_id })), rechazoDelRecurso, JSON.stringify(recurso_id));
+    }
+  });
+
+  it('el recurso_id de un turno: un texto de 1 a 64 caracteres o null; si no, el rechazo de la memoria', () => {
+    const { pedido: conRecurso } = validarPedido(pedido({ memoria: [turno({ recurso_id: 'rec-1' }), turno({ recurso_id: null })] }));
+    assert.deepEqual(conRecurso.memoria.map((t) => t.recurso_id), ['rec-1', null]);
+    for (const recurso_id of [5, '', 'r'.repeat(65), true, {}, ['rec-1']]) {
+      assert.deepEqual(validarPedido(pedido({ memoria: [turno({ recurso_id })] })),
+        { ok: false, campo: 'memoria', mensaje: MENSAJE_MEMORIA }, JSON.stringify(recurso_id));
+    }
+  });
+
+  it('un cuerpo de la página de antes (sin recurso_id en el pedido ni en la memoria) sigue andando', () => {
+    const resultado = validarPedido({ pregunta: '¿Y el de Tránsito?', memoria: [turno()], dataset_id: 7, persona: PERSONA });
+    assert.deepEqual(resultado, {
+      ok: true,
+      pedido: {
+        pregunta: '¿Y el de Tránsito?',
+        memoria: [{ pregunta: '¿Y el de Tránsito?', respuesta: 'Figura en el archivo de 2026.', dataset_id: 7, recurso_id: null }],
+        datasetId: 7,
+        recursoId: null,
+        persona: PERSONA
+      }
+    });
   });
 
   it('lee solo las claves propias del cuerpo', () => {
@@ -398,7 +448,7 @@ describe('la marca de «¿Te sirvió?»', () => {
   // La carga de una marca (la parte antes del punto), leída como la arma firmarRespuesta
   const cargaDe = (texto) => JSON.parse(Buffer.from(texto.split('.')[0], 'base64url').toString('utf8'));
   // El esquema de la firma (Ruling 45): el hash de «marca:», la carga, un punto y el hash de «pregunta:» y la pregunta tapada.
-  // La carga lleva solo la hora y el dataset
+  // La carga lleva la hora, el dataset, qué respondió Datito y el archivo; una de antes, solo la hora y el dataset
   const firmaDe = (carga, pregunta) => hashDe(`marca:${carga}.${hashDe(`pregunta:${pregunta}`, 's')}`, 's');
 
   it('vale 2 horas y solo con su pregunta', () => {
@@ -422,9 +472,11 @@ describe('la marca de «¿Te sirvió?»', () => {
 
   it('una marca válida da el dataset y la clave del voto único', () => {
     const resultado = verificar();
-    assert.deepEqual(Object.keys(resultado).sort(), ['clave', 'datasetId', 'ok']);
+    assert.deepEqual(Object.keys(resultado).sort(), ['clave', 'datasetId', 'ok', 'recursoId', 'respuesta']);
     assert.equal(resultado.ok, true);
     assert.equal(resultado.datasetId, 52);
+    assert.equal(resultado.respuesta, null);
+    assert.equal(resultado.recursoId, null);
     assert.match(resultado.clave, /^[0-9a-f]{64}$/);
     assert.equal(resultado.clave, hashDe(`voto:${marca}`, 's'), 'con su propio prefijo');
     assert.equal(verificar({ ahora: '2026-11-30 11:00:00' }).clave, resultado.clave);
@@ -437,12 +489,17 @@ describe('la marca de «¿Te sirvió?»', () => {
     assert.equal(verificarRespuesta({ marca: sinDataset, pregunta: 'x', ahora: '2026-11-30 10:05:00', secreto: 's' }).datasetId, null);
   });
 
-  it('la marca lleva solo la hora, el dataset y la firma: ni la pregunta ni un hash de ella (Ruling 45)', () => {
+  it('la marca lleva la hora, el dataset, la respuesta, el archivo y la firma: ni la pregunta ni un hash de ella (Ruling 45)', () => {
     const pregunta = 'mi dni es 30123456';
     const conDatos = firmarRespuesta({ ahora: '2026-11-30 10:00:00', datasetId: 52, pregunta }, 's');
     assert.ok(!conDatos.includes('30123456'));
     assert.ok(!Buffer.from(conDatos.split('.')[0], 'base64url').toString('utf8').includes('dni'));
-    assert.deepEqual(cargaDe(conDatos), { h: '2026-11-30 10:00:00', d: 52 });
+    assert.deepEqual(cargaDe(conDatos), { h: '2026-11-30 10:00:00', d: 52, t: null, r: null });
+    const conArchivo = firmarRespuesta(
+      { ahora: '2026-11-30 10:00:00', datasetId: 52, pregunta, respuesta: 'sin_filas', recursoId: 'rec-1' }, 's'
+    );
+    assert.deepEqual(cargaDe(conArchivo), { h: '2026-11-30 10:00:00', d: 52, t: 'sin_filas', r: 'rec-1' });
+    assert.ok(!Buffer.from(conArchivo.split('.')[0], 'base64url').toString('utf8').includes('dni'));
     for (const hash of [hashDe(pregunta, 's'), hashDe(`pregunta:${taparDatosPersonales(pregunta)}`, 's'), hashDe(`pregunta:${pregunta}`, 's')]) {
       assert.ok(!conDatos.includes(hash));
     }
@@ -502,11 +559,65 @@ describe('la marca de «¿Te sirvió?»', () => {
       return `${carga}.${firmaDe(carga, 'x')}`;
     };
     assert.equal(firmarCarga(cargaDe(marca)), marca);
-    const formasMalas = [{ h: '2026-11-30 10:00:00', d: 0 }, { h: '2026-11-30 10:00:00', d: '52' }, { h: 'ayer', d: 52 },
-      { h: '2026-11-30 10:00:00' }, { d: 52 }, { h: '2026-11-30 10:00:00', d: 52, p: '0'.repeat(64) }, [1, 2, 3], 'texto', null, 5];
+    const h = '2026-11-30 10:00:00';
+    const formasMalas = [{ h, d: 0 }, { h, d: '52' }, { h: 'ayer', d: 52 },
+      { h }, { d: 52 }, { h, d: 52, p: '0'.repeat(64) }, [1, 2, 3], 'texto', null, 5,
+      // La de cuatro claves: la respuesta, de RESPUESTAS_DE_DATITO o null; el archivo, un texto de 1 a 64 o null
+      { h, d: 52, t: 'otra', r: null }, { h, d: 52, t: 'sin_filas' }, { h, d: 52, r: 'rec-1' },
+      { h, d: 52, t: null, r: 'r'.repeat(65) }, { h, d: 52, t: null, r: '' }, { h, d: 52, t: null, r: 5 }, { h, d: 52, t: 7, r: null },
+      { h, d: 52, t: null, r: null, x: 1 }, { h, d: 52, t: null, x: null }, { h, d: 0, t: null, r: null },
+      { h: 'ayer', d: 52, t: null, r: null }];
     for (const forma of formasMalas) assert.deepEqual(verificar({ marca: firmarCarga(forma) }), { ok: false }, JSON.stringify(forma));
     const noJson = Buffer.from('{no es json').toString('base64url');
     assert.deepEqual(verificar({ marca: `${noJson}.${firmaDe(noJson, 'x')}` }), { ok: false });
+  });
+
+  // Spec 2026-12-03-datito-mejoras-entrega-1, sección 6: la marca suma qué respondió Datito y el archivo leído
+  it('una marca con la respuesta y el archivo los devuelve al verificar', () => {
+    const conArchivo = firmarRespuesta(
+      { ahora: '2026-11-30 10:00:00', datasetId: 52, pregunta: 'x', respuesta: 'sin_filas', recursoId: 'rec-1' }, 's'
+    );
+    const resultado = verificar({ marca: conArchivo });
+    assert.equal(resultado.ok, true);
+    assert.equal(resultado.datasetId, 52);
+    assert.equal(resultado.respuesta, 'sin_filas');
+    assert.equal(resultado.recursoId, 'rec-1');
+    assert.equal(resultado.clave, hashDe(`voto:${conArchivo}`, 's'));
+    for (const respuesta of RESPUESTAS_DE_DATITO) {
+      const otra = firmarRespuesta({ ahora: '2026-11-30 10:00:00', datasetId: null, pregunta: 'x', respuesta }, 's');
+      assert.equal(verificar({ marca: otra }).respuesta, respuesta);
+    }
+  });
+
+  // Una pestaña con la página de antes vota con la marca que recibió antes del despliegue
+  it('una marca de antes (solo la hora y el dataset) sigue valiendo, sin respuesta ni archivo', () => {
+    const carga = Buffer.from(JSON.stringify({ h: '2026-11-30 10:00:00', d: 52 })).toString('base64url');
+    const deAntes = `${carga}.${firmaDe(carga, 'x')}`;
+    assert.deepEqual(verificar({ marca: deAntes }), {
+      ok: true, datasetId: 52, respuesta: null, recursoId: null, clave: hashDe(`voto:${deAntes}`, 's')
+    });
+    assert.equal(verificar({ marca: deAntes, pregunta: 'y' }).ok, false, 'con su pregunta, como siempre');
+  });
+
+  it('firmarRespuesta deja en null una respuesta o un archivo que no sirven: la marca siempre se puede verificar', () => {
+    const raras = firmarRespuesta(
+      { ahora: '2026-11-30 10:00:00', datasetId: 52, pregunta: 'x', respuesta: 'otra', recursoId: 'r'.repeat(65) }, 's'
+    );
+    assert.deepEqual(cargaDe(raras), { h: '2026-11-30 10:00:00', d: 52, t: null, r: null });
+    assert.equal(verificar({ marca: raras }).ok, true);
+    for (const recursoId of ['', 5, {}, ['rec-1']]) {
+      const marcaRara = firmarRespuesta({ ahora: '2026-11-30 10:00:00', datasetId: 52, pregunta: 'x', recursoId }, 's');
+      assert.equal(cargaDe(marcaRara).r, null, JSON.stringify(recursoId));
+    }
+  });
+
+  it('un archivo de 64 caracteres que el JSON escapa (6 bytes cada uno) entra en la marca y se verifica', () => {
+    const recursoId = '\u0001'.repeat(64);
+    const larga = firmarRespuesta({ ahora: '2026-11-30 10:00:00', datasetId: 9007199254740991, pregunta: 'x', respuesta: 'sin_contexto',
+      recursoId }, 's');
+    const resultado = verificar({ marca: larga });
+    assert.equal(resultado.ok, true);
+    assert.equal(resultado.recursoId, recursoId);
   });
 });
 
@@ -564,10 +675,16 @@ describe('los textos fijos', () => {
     assert.equal(textoDe('soltar'), 'Preguntar de cualquier cosa');
   });
 
-  it('las diecisiete claves, ni una más', () => {
-    assert.deepEqual(Object.keys(TEXTOS).sort(), ['archivo_no_legible', 'cuenta', 'cupo_conexion', 'cupo_persona', 'cupo_sitio',
-      'fuera_de_tema', 'no_disponible', 'no_esta', 'no_esta_alcance', 'parecidos', 'parecidos_en_el_portal', 'publicar', 'quedan',
-      'respaldo', 'sin_archivo', 'sin_contexto', 'soltar']);
+  // Spec 2026-12-03-datito-mejoras-entrega-1, secciones 5 y 8: la lectura ocupada y el no_esta de «Buscar en este»
+  it('la lectura ocupada y el dato que no está en el archivo pedido', () => {
+    assert.equal(textoDe('archivo_ocupado'), 'Estoy leyendo otro archivo en este momento. Probá de nuevo en unos segundos.');
+    assert.equal(textoDe('no_esta_archivo'), 'No encontré ese dato en este archivo.');
+  });
+
+  it('las diecinueve claves, ni una más', () => {
+    assert.deepEqual(Object.keys(TEXTOS).sort(), ['archivo_no_legible', 'archivo_ocupado', 'cuenta', 'cupo_conexion', 'cupo_persona',
+      'cupo_sitio', 'fuera_de_tema', 'no_disponible', 'no_esta', 'no_esta_alcance', 'no_esta_archivo', 'parecidos',
+      'parecidos_en_el_portal', 'publicar', 'quedan', 'respaldo', 'sin_archivo', 'sin_contexto', 'soltar']);
   });
 
   it('el límite vigente y la hora salen de los datos', () => {
@@ -599,5 +716,524 @@ describe('los textos fijos', () => {
       const texto = textoDe(clave, datos);
       assert.doesNotMatch(texto, /tardanza|demora|atraso|sin respuesta|sin entregar|no mandó|\bde el\b|\ba el\b/i, clave);
     }
+  });
+});
+
+// Las mejoras de la entrega 1 (spec 2026-12-03, secciones 1, 2 y 5)
+const HOY = '2026-12-03';
+const recurso = (id, nombre, cargado, formato = 'XLSX') => ({ id, nombre, formato, cargado, url: `https://portal.test/${id}`, columnas: [] });
+const ordenados = (recursos) => [...recursos].sort(ordenDeArchivos(HOY)).map((r) => r.id);
+
+describe('aniosDelNombre', () => {
+  it('los 19xx y 20xx sin cifra pegada, sin repetir y de menor a mayor', () => {
+    assert.deepEqual(aniosDelNombre('Directores Generales 2026', HOY), [2026]);
+    assert.deepEqual(aniosDelNombre('Serie 2019-2025', HOY), [2019, 2025]);
+    assert.deepEqual(aniosDelNombre('2019 - 2025', HOY), [2019, 2025]);
+    assert.deepEqual(aniosDelNombre('1947-2022', HOY), [1947, 2022]);
+    assert.deepEqual(aniosDelNombre('Elecciones 2023 y 1995, otra vez 2023', HOY), [1995, 2023]);
+    assert.deepEqual(aniosDelNombre('120250', HOY), []);
+    assert.deepEqual(aniosDelNombre('Expediente 20251', HOY), []);
+  });
+
+  it('hasta el año que viene: «Presupuesto 2027» en diciembre de 2026 sí, «Ordenanza 2034» no', () => {
+    assert.deepEqual(aniosDelNombre('Presupuesto 2027', HOY), [2027]);
+    assert.deepEqual(aniosDelNombre('Ordenanza 2034', HOY), []);
+    assert.deepEqual(aniosDelNombre('Presupuesto 2027', '2025-12-31'), []);
+    assert.deepEqual(aniosDelNombre('Ordenanza 2034 del 2025', HOY), [2025]);
+  });
+
+  it('lo que no es un texto, ninguno', () => {
+    for (const nada of [null, undefined, 2025, {}, ['2025']]) assert.deepEqual(aniosDelNombre(nada, HOY), [], String(nada));
+  });
+});
+
+describe('aniosPedidos', () => {
+  it('los 19xx y 20xx de un texto, sin repetir y de menor a mayor, sin tope', () => {
+    assert.deepEqual(aniosPedidos('¿Quién era director general en 2025?'), [2025]);
+    assert.deepEqual(aniosPedidos('entre 2019 y 2014, y otra vez 2019'), [2014, 2019]);
+    assert.deepEqual(aniosPedidos('¿Qué dice la ordenanza 2034?'), [2034]);
+    assert.deepEqual(aniosPedidos('el expediente 120250'), []);
+    assert.deepEqual(aniosPedidos('¿Quién es el director general?'), []);
+    for (const nada of [null, undefined, 2025, {}]) assert.deepEqual(aniosPedidos(nada), [], String(nada));
+  });
+});
+
+describe('periodoDe', () => {
+  it('el año más nuevo del nombre: un rango vale su último año', () => {
+    assert.deepEqual(periodoDe(recurso('a', 'Directores Generales de Planta Permanente 2026', '2026-11-13'), HOY), { anio: 2026, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Serie 2019-2025', '2026-01-10'), HOY), { anio: 2025, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Presupuesto 2027', '2026-11-30'), HOY), { anio: 2027, mes: null });
+  });
+
+  it('«al DD/MM», con o sin año, da el mes; un año ahí también cuenta', () => {
+    assert.deepEqual(periodoDe(recurso('a', 'Ejecución presupuestaria 2026 - Al 30/09', '2026-10-15'), HOY), { anio: 2026, mes: 9 });
+    assert.deepEqual(periodoDe(recurso('a', 'Ejecución presupuestaria al 30/09/2025', '2026-01-15'), HOY), { anio: 2025, mes: 9 });
+  });
+
+  it('el nombre de un mes, sin tildes ni mayúsculas, también «setiembre»', () => {
+    assert.deepEqual(periodoDe(recurso('a', 'Consumo enero 2026', '2026-02-10'), HOY), { anio: 2026, mes: 1 });
+    assert.deepEqual(periodoDe(recurso('a', 'Consumo SETIEMBRE 2025', '2025-10-10'), HOY), { anio: 2025, mes: 9 });
+    assert.deepEqual(periodoDe(recurso('a', 'Consumo Septiembre 2025', '2025-10-10'), HOY), { anio: 2025, mes: 9 });
+  });
+
+  it('con dos meses o más, solo el año; un mes que no existe no cuenta', () => {
+    assert.deepEqual(periodoDe(recurso('a', 'Consumo enero a marzo 2026', '2026-04-10'), HOY), { anio: 2026, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Ejecución 2026 al 30/06 y al 30/09', '2026-10-10'), HOY), { anio: 2026, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Ejecución 2026 al 31/13', '2026-10-10'), HOY), { anio: 2026, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Ejecución 2026 al 31/12', '2026-10-10'), HOY), { anio: 2026, mes: 12 });
+  });
+
+  it('sin un año que cuente, el año de carga sin mes; sin carga tampoco, null', () => {
+    assert.deepEqual(periodoDe(recurso('a', 'Distancias', '2025-09-29'), HOY), { anio: 2025, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Ordenanza 2034', '2025-09-29'), HOY), { anio: 2025, mes: null });
+    assert.deepEqual(periodoDe(recurso('a', 'Consumo de enero', '2025-09-29'), HOY), { anio: 2025, mes: null });
+    assert.equal(periodoDe(recurso('a', 'Distancias', null), HOY), null);
+    assert.equal(periodoDe(recurso('a', 'Distancias', 'ayer'), HOY), null);
+    assert.equal(periodoDe(null, HOY), null);
+    assert.deepEqual(periodoDe({ formato: 'CSV', cargado: '2024-03-01' }, HOY), { anio: 2024, mes: null });
+  });
+});
+
+describe('compararPeriodos', () => {
+  it('el año más nuevo gana; con el mismo año y los dos con mes, el mes', () => {
+    assert.ok(compararPeriodos({ anio: 2026, mes: null }, { anio: 2025, mes: null }) > 0);
+    assert.ok(compararPeriodos({ anio: 2025, mes: 12 }, { anio: 2026, mes: 1 }) < 0);
+    assert.ok(compararPeriodos({ anio: 2026, mes: 9 }, { anio: 2026, mes: 6 }) > 0);
+    assert.ok(compararPeriodos({ anio: 2026, mes: 6 }, { anio: 2026, mes: 9 }) < 0);
+  });
+
+  it('con el mismo año y uno sin mes, empatan: decide la carga', () => {
+    assert.equal(compararPeriodos({ anio: 2026, mes: 9 }, { anio: 2026, mes: null }), 0);
+    assert.equal(compararPeriodos({ anio: 2026, mes: null }, { anio: 2026, mes: 9 }), 0);
+    assert.equal(compararPeriodos({ anio: 2026, mes: null }, { anio: 2026, mes: null }), 0);
+  });
+
+  it('sin período es el más viejo', () => {
+    assert.ok(compararPeriodos(null, { anio: 1900, mes: null }) < 0);
+    assert.ok(compararPeriodos({ anio: 1900, mes: null }, null) > 0);
+    assert.equal(compararPeriodos(null, null), 0);
+  });
+});
+
+describe('ordenDeArchivos', () => {
+  it('agua potable (anual): el CSV 2023 subido de nuevo va después de los 2024', () => {
+    const recursos = [
+      recurso('agua-2023-csv', 'Cantidad de usuarios del servicio de agua potable 2023', '2025-12-18', 'CSV'),
+      recurso('agua-2024-xlsx', 'Cantidad de usuarios del servicio de agua potable 2024', '2025-09-26'),
+      recurso('agua-2024-csv', 'Cantidad de usuarios del servicio de agua potable 2024', '2025-09-26', 'CSV')
+    ];
+    assert.deepEqual(ordenados(recursos), ['agua-2024-xlsx', 'agua-2024-csv', 'agua-2023-csv']);
+    assert.equal(elegirArchivo(recursos, { hoy: HOY }).id, 'agua-2024-xlsx');
+  });
+
+  it('«2026 - Al 30/09» antes que «2024 - Egresos» e «Ingresos», aunque estos se hayan cargado después', () => {
+    const recursos = [
+      recurso('ep-2024-egresos', 'Ejecución presupuestaria 2024 - Egresos', '2026-11-20'),
+      recurso('ep-2026', 'Ejecución presupuestaria 2026 - Al 30/09', '2026-10-15'),
+      recurso('ep-2024-ingresos', 'Ejecución presupuestaria 2024 - Ingresos', '2026-11-20')
+    ];
+    assert.deepEqual(ordenados(recursos), ['ep-2026', 'ep-2024-egresos', 'ep-2024-ingresos']);
+  });
+
+  it('con el mismo período, el día de carga más nuevo; contra un año a secas, «al 30/09» empata y decide la carga', () => {
+    assert.deepEqual(ordenados([
+      recurso('viejo', 'Directores Generales de Planta Permanente 2026', '2026-02-04'),
+      recurso('nuevo', 'Directores Generales de Planta Permanente 2026', '2026-11-13')
+    ]), ['nuevo', 'viejo']);
+    assert.deepEqual(ordenados([
+      recurso('al-30-09', 'Ejecución presupuestaria 2026 - Al 30/09', '2026-10-01'),
+      recurso('anual', 'Ejecución presupuestaria 2026', '2026-11-01')
+    ]), ['anual', 'al-30-09']);
+  });
+
+  it('con todo igual, el orden de entrada (los gemelos del portal)', () => {
+    const xlsx = recurso('xlsx', 'Paradas de transporte público 2021 - Listado', '2025-09-28');
+    const csv = recurso('csv', 'Paradas de transporte público 2021 - Listado', '2025-09-28', 'CSV');
+    assert.deepEqual(ordenados([xlsx, csv]), ['xlsx', 'csv']);
+    assert.deepEqual(ordenados([csv, xlsx]), ['csv', 'xlsx']);
+  });
+
+  it('sin año en el nombre cuenta el de carga, y sin carga va último', () => {
+    assert.deepEqual(ordenados([
+      recurso('sin-nada', 'Distancias', null),
+      recurso('viejo', 'Distancias 2024', '2026-11-30'),
+      recurso('sin-anio', 'Distancias', '2025-09-29'),
+      recurso('futuro', 'Ordenanza 2034', '2026-01-02')
+    ]), ['futuro', 'sin-anio', 'viejo', 'sin-nada']);
+  });
+});
+
+describe('elegirArchivo', () => {
+  it('el pedido si es legible; si no, el primero de los legibles en el orden; sin legibles, null', () => {
+    const recursos = [
+      recurso('dg-2025', 'Directores Generales de Planta Permanente 2025', '2026-11-20'),
+      recurso('dg-2026', 'Directores Generales de Planta Permanente 2026', '2026-11-13'),
+      recurso('dg-pdf', 'Organigrama 2026', '2026-11-30', 'PDF')
+    ];
+    assert.equal(elegirArchivo(recursos, { hoy: HOY }).id, 'dg-2026');
+    assert.equal(elegirArchivo(recursos, { recursoId: 'dg-2025', hoy: HOY }).id, 'dg-2025');
+    assert.equal(elegirArchivo(recursos, { recursoId: 'dg-pdf', hoy: HOY }).id, 'dg-2026');
+    assert.equal(elegirArchivo(recursos, { recursoId: 'otro', hoy: HOY }).id, 'dg-2026');
+    assert.equal(elegirArchivo([recursos[2]], { hoy: HOY }), null);
+    assert.equal(elegirArchivo(null, { hoy: HOY }), null);
+    // Sin opciones no tira; sin hoy ningún año del nombre cuenta (no hay año que viene) y decide la carga
+    assert.equal(elegirArchivo(recursos, null).id, 'dg-2025');
+  });
+});
+
+describe('un solo orden para leer, para la lista y para el modelo', () => {
+  // La regla no es transitiva: «al 30/09» va antes que «al 30/06» por el mes, y un «2026» a secas empata con los dos y decide
+  // la carga. Con las cargas cruzadas hay un ciclo; el leído y el primer renglón salen del mismo sort, en cualquier orden del portal
+  const CICLO = [
+    recurso('ep-09', 'Ejecución presupuestaria 2026 - Al 30/09', '2026-10-01'),
+    recurso('ep-anual', 'Ejecución presupuestaria 2026', '2026-11-01'),
+    recurso('ep-06', 'Ejecución presupuestaria 2026 - Al 30/06', '2026-12-01')
+  ];
+  const permutaciones = (lista) => (lista.length <= 1 ? [lista]
+    : lista.flatMap((x, i) => permutaciones([...lista.slice(0, i), ...lista.slice(i + 1)]).map((resto) => [x, ...resto])));
+
+  it('con el ciclo, elegirArchivo lee el primero de legiblesEnOrden y el primer renglón de archivosDelDataset', () => {
+    for (const entrada of permutaciones(CICLO)) {
+      const orden = entrada.map((r) => r.id).join(', ');
+      const primero = archivosDelDataset(entrada, { hoy: HOY })[0].id;
+      assert.equal(elegirArchivo(entrada, { hoy: HOY }).id, primero, orden);
+      assert.equal(legiblesEnOrden(entrada, HOY)[0].id, primero, orden);
+    }
+  });
+});
+
+describe('tablaDelNombre', () => {
+  it('el mismo nombre sin el período es la misma tabla', () => {
+    assert.equal(tablaDelNombre('Funcionarios Públicos 2024 - Listado'), tablaDelNombre('Funcionarios Públicos 2025 - Listado'));
+    assert.equal(tablaDelNombre('Paradas de transporte público 2021 - Listado'),
+      tablaDelNombre('Paradas de Transporte Público 2021 - Listado'));
+    assert.equal(tablaDelNombre('Ejecución presupuestaria 2026 - Al 30/09'), tablaDelNombre('Ejecución presupuestaria 2025 - Al 30/06'));
+    assert.equal(tablaDelNombre('Serie 2014-2025'), tablaDelNombre('Serie 2010 – 2013'));
+    assert.equal(tablaDelNombre('Consumo enero 2026'), tablaDelNombre('Consumo setiembre 2025'));
+  });
+
+  it('otro nombre es otra tabla', () => {
+    assert.notEqual(tablaDelNombre('Sucursales Correo Argentino 2021 - Listado'),
+      tablaDelNombre('Sucursales de correo postal 2026 - Listado'));
+    assert.notEqual(tablaDelNombre('Ejecución presupuestaria 2024 - Egresos'), tablaDelNombre('Ejecución presupuestaria 2024 - Ingresos'));
+  });
+
+  it('en minúsculas, sin tildes, sin signos y con los espacios juntados', () => {
+    assert.equal(tablaDelNombre('Funcionarios Públicos 2024 - Listado'), 'funcionarios publicos listado');
+    assert.equal(tablaDelNombre('Ejecución presupuestaria 2026 - Al 30/09'), 'ejecucion presupuestaria');
+    assert.equal(tablaDelNombre('Año/Mes:  Niñez (2025)'), 'ano mes ninez');
+    assert.equal(tablaDelNombre(null), '');
+  });
+});
+
+describe('archivosDelDataset', () => {
+  const DIRECTORES = [
+    recurso('dg-2026-xlsx', 'Directores Generales de Planta Permanente 2026', '2026-11-13'),
+    recurso('dg-2026-csv', 'Directores Generales de Planta Permanente 2026', '2026-11-13', 'CSV'),
+    recurso('dg-2025-xlsx', 'Directores Generales de Planta Permanente 2025', '2026-02-03'),
+    recurso('dg-2025-csv', 'Directores Generales de Planta Permanente 2025', '2026-02-04', 'CSV'),
+    recurso('dg-pdf', 'Organigrama', '2026-11-30', 'PDF')
+  ];
+
+  it('Directores Generales: un renglón por año con sus gemelos, el leído marcado', () => {
+    assert.deepEqual(archivosDelDataset(DIRECTORES, { esteId: 'dg-2026-xlsx', hoy: HOY }), [
+      { id: 'dg-2026-xlsx', nombre: 'Directores Generales de Planta Permanente 2026', formatos: ['XLSX', 'CSV'], cargado: '2026-11-13',
+        rotulo: '2026', este: true },
+      { id: 'dg-2025-csv', nombre: 'Directores Generales de Planta Permanente 2025', formatos: ['CSV', 'XLSX'], cargado: '2026-02-04',
+        rotulo: '2025', este: false }
+    ]);
+  });
+
+  it('el gemelo leído es el id de su renglón; sin esteId, ninguno marcado', () => {
+    const conElXlsx = archivosDelDataset(DIRECTORES, { esteId: 'dg-2025-xlsx', hoy: HOY });
+    assert.deepEqual(conElXlsx.map((a) => [a.id, a.este, a.cargado]), [['dg-2026-xlsx', false, '2026-11-13'], ['dg-2025-xlsx', true, '2026-02-04']]);
+    assert.deepEqual(archivosDelDataset(DIRECTORES, { esteId: null, hoy: HOY }).map((a) => a.este), [false, false]);
+    assert.deepEqual(archivosDelDataset(DIRECTORES, { hoy: HOY }).map((a) => a.este), [false, false]);
+    assert.deepEqual(archivosDelDataset(DIRECTORES, { esteId: 'dg-pdf', hoy: HOY }).map((a) => a.este), [false, false]);
+  });
+
+  it('con tablas distintas, el nombre sin el «- Listado» final', () => {
+    const sucursales = [
+      recurso('suc-2021-xlsx', 'Sucursales Correo Argentino 2021 - Listado', '2025-05-02'),
+      recurso('suc-2021-csv', 'Sucursales Correo Argentino 2021 - Listado', '2025-05-02', 'CSV'),
+      recurso('postal-2026', 'Sucursales de correo postal 2026 - Listado', '2026-08-10', 'CSV'),
+      recurso('puntos-2026', 'Puntos de Entrega Postal 2026 - Listado', '2026-08-11')
+    ];
+    assert.deepEqual(archivosDelDataset(sucursales, { esteId: 'suc-2021-csv', hoy: HOY }).map((a) => [a.rotulo, a.este]), [
+      ['Puntos de Entrega Postal 2026', false], ['Sucursales de correo postal 2026', false], ['Sucursales Correo Argentino 2021', true]
+    ]);
+  });
+
+  it('con un solo renglón no hay nada para elegir: la lista va vacía', () => {
+    const distancias = [recurso('dist-xlsx', 'Distancias', '2025-09-29'), recurso('dist-csv', 'distancias ', '2025-09-29', 'CSV')];
+    assert.deepEqual(archivosDelDataset(distancias, { esteId: 'dist-xlsx', hoy: HOY }), []);
+    assert.deepEqual(archivosDelDataset([], { hoy: HOY }), []);
+    assert.deepEqual(archivosDelDataset(null, { hoy: HOY }), []);
+    assert.deepEqual(archivosDelDataset([DIRECTORES[0], DIRECTORES[4]], { hoy: HOY }), [], 'el PDF no se lee');
+  });
+
+  it('hasta 8; el leído más allá del octavo reemplaza al octavo', () => {
+    const diez = Array.from({ length: 10 }, (_, i) => recurso(`t${i + 1}`, `Tabla ${'abcdefghij'[i]} 2026`, `2026-11-${String(20 - i)}`));
+    const sinMarcar = archivosDelDataset(diez, { hoy: HOY });
+    assert.deepEqual(sinMarcar.map((a) => a.id), ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8']);
+    const conElDecimo = archivosDelDataset(diez, { esteId: 't10', hoy: HOY });
+    assert.deepEqual(conElDecimo.map((a) => a.id), ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't10']);
+    assert.deepEqual(conElDecimo.filter((a) => a.este).map((a) => a.id), ['t10']);
+    assert.deepEqual(archivosDelDataset(diez, { esteId: 't3', hoy: HOY, tope: 4 }).map((a) => a.id), ['t1', 't2', 't3', 't4']);
+  });
+
+  it('con una sola tabla, el período tal como lo dice el nombre', () => {
+    const rotulos = (recursos) => archivosDelDataset(recursos, { hoy: HOY }).map((a) => a.rotulo);
+    assert.deepEqual(rotulos([recurso('s1', 'Serie 2014-2025', '2026-01-10'), recurso('s2', 'Serie 2010-2013', '2026-01-10')]),
+      ['2014-2025', '2010-2013']);
+    assert.deepEqual(rotulos([
+      recurso('ep-06', 'Ejecución presupuestaria 2026 - Al 30/06', '2026-07-15'),
+      recurso('ep-09', 'Ejecución presupuestaria 2026 - Al 30/09', '2026-10-15')
+    ]), ['2026 al 30/09', '2026 al 30/06']);
+    assert.deepEqual(rotulos([recurso('ene', 'Consumo enero 2026', '2026-02-10'), recurso('feb', 'Consumo febrero 2026', '2026-03-10')]),
+      ['febrero 2026', 'enero 2026']);
+    assert.deepEqual(rotulos([recurso('d1', 'Distancias - Listado', '2024-05-10'), recurso('d2', 'Distancias 2026 - Listado', '2026-05-10')]),
+      ['2026', 'Distancias'], 'sin año en el nombre, el nombre');
+  });
+
+  it('dos rótulos iguales no sirven para elegir: van los nombres', () => {
+    const rotulos = (recursos) => archivosDelDataset(recursos, { hoy: HOY }).map((a) => a.rotulo);
+    assert.deepEqual(rotulos([recurso('a', 'Directores 2026', '2026-11-13'), recurso('b', 'Directores - 2026', '2026-11-12')]),
+      ['Directores 2026', 'Directores - 2026']);
+  });
+
+  it('un archivo sin nombre se nombra por su formato', () => {
+    const recursos = [recurso('sin-nombre', '', '2026-03-01', 'CSV'), recurso('con-nombre', 'Padrón 2025', '2026-02-01')];
+    assert.deepEqual(archivosDelDataset(recursos, { hoy: HOY }).map((a) => [a.nombre, a.rotulo]), [['CSV', 'CSV'], ['Padrón 2025', 'Padrón 2025']]);
+  });
+});
+
+describe('archivoQueSeLee', () => {
+  // Directores Generales de Planta Permanente (dataset 7): el 2025 se volvió a subir después de los 2026, como en el portal
+  const DATASET = 7;
+  const DIRECTORES = [
+    recurso('dg-2025-xlsx', 'Directores Generales de Planta Permanente 2025', '2026-11-20'),
+    recurso('dg-2026-xlsx', 'Directores Generales de Planta Permanente 2026', '2026-11-13'),
+    recurso('dg-2026-csv', 'Directores Generales de Planta Permanente 2026', '2026-11-13', 'CSV'),
+    recurso('dg-2025-csv', 'Directores Generales de Planta Permanente 2025', '2026-11-20', 'CSV'),
+    recurso('dg-pdf', 'Organigrama 2026', '2026-11-30', 'PDF')
+  ];
+  const SIN_ANIOS = '¿Quién es el director general de Parques?';
+  const leer = (cambios = {}) => archivoQueSeLee({ recursos: DIRECTORES, datasetId: DATASET, pregunta: SIN_ANIOS, hoy: HOY, ...cambios });
+  const leido = (cambios) => {
+    const { recurso: elegido, corregido } = leer(cambios);
+    return [elegido?.id ?? null, corregido];
+  };
+
+  it('el modelo pide el 2025 y la pregunta no nombra años: el XLSX 2026, corregido', () => {
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx' }), ['dg-2026-xlsx', true]);
+    assert.deepEqual(leido({ recursoId: 'dg-2025-csv' }), ['dg-2026-xlsx', true]);
+    const { recurso: elegido } = leer({ recursoId: 'dg-2025-csv' });
+    assert.equal(elegido, DIRECTORES[1], 'el recurso del catálogo, no una copia');
+  });
+
+  it('la pregunta dice «en 2025»: el 2025, sin corregir; un año que no es el del archivo no lo salva', () => {
+    const en2025 = '¿Quién era el director general de Parques en 2025?';
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', pregunta: en2025 }), ['dg-2025-xlsx', false]);
+    assert.deepEqual(leido({ recursoId: 'dg-2025-csv', pregunta: en2025 }), ['dg-2025-csv', false]);
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', pregunta: '¿Y en 2024?' }), ['dg-2026-xlsx', true]);
+    assert.deepEqual(leido({ recursoId: 'dg-2026-csv', pregunta: en2025 }), ['dg-2026-csv', false], 'nunca va a uno más viejo');
+  });
+
+  it('pide «Serie 2014-2020» y la pregunta dice «2019»: se respeta, porque está entre 2014 y 2020', () => {
+    const recursos = [recurso('s-2021', 'Serie 2021-2025', '2026-01-10'), recurso('s-2014', 'Serie 2014-2020', '2026-01-10')];
+    const leerSerie = (pregunta) => {
+      const { recurso: elegido, corregido } = archivoQueSeLee({ recursos, recursoId: 's-2014', datasetId: 3, pregunta, hoy: HOY });
+      return [elegido.id, corregido];
+    };
+    assert.deepEqual(leerSerie('¿Cuántos hubo en 2019?'), ['s-2014', false]);
+    assert.deepEqual(leerSerie('¿Y en 2014?'), ['s-2014', false]);
+    assert.deepEqual(leerSerie('¿Y en 2020?'), ['s-2014', false]);
+    assert.deepEqual(leerSerie('¿Y en 2013?'), ['s-2021', true]);
+    assert.deepEqual(leerSerie('¿Cuántos hubo?'), ['s-2021', true]);
+  });
+
+  it('pide un archivo de otra tabla que los más nuevos: se respeta', () => {
+    const sucursales = [
+      recurso('suc-2021-xlsx', 'Sucursales Correo Argentino 2021 - Listado', '2025-05-02'),
+      recurso('suc-2021-csv', 'Sucursales Correo Argentino 2021 - Listado', '2025-05-02', 'CSV'),
+      recurso('postal-2026', 'Sucursales de correo postal 2026 - Listado', '2026-08-10', 'CSV'),
+      recurso('puntos-2026', 'Puntos de Entrega Postal 2026 - Listado', '2026-08-11')
+    ];
+    const { recurso: elegido, corregido } = archivoQueSeLee({
+      recursos: sucursales, recursoId: 'suc-2021-xlsx', datasetId: 4, pregunta: '¿Dónde hay una sucursal?', hoy: HOY
+    });
+    assert.deepEqual([elegido.id, corregido], ['suc-2021-xlsx', false]);
+  });
+
+  it('con la misma tabla, el mes también cuenta; con otra tabla del mismo dataset, no', () => {
+    const ejecucion = [
+      recurso('ep-2024-egresos', 'Ejecución presupuestaria 2024 - Egresos', '2026-11-20'),
+      recurso('ep-06', 'Ejecución presupuestaria 2026 - Al 30/06', '2026-07-15'),
+      recurso('ep-09', 'Ejecución presupuestaria 2026 - Al 30/09', '2026-10-15')
+    ];
+    const leerEjecucion = (recursoId) => {
+      const { recurso: elegido, corregido } = archivoQueSeLee({
+        recursos: ejecucion, recursoId, datasetId: 5, pregunta: '¿Cuánto se gastó?', hoy: HOY
+      });
+      return [elegido.id, corregido];
+    };
+    assert.deepEqual(leerEjecucion('ep-06'), ['ep-09', true]);
+    assert.deepEqual(leerEjecucion('ep-2024-egresos'), ['ep-2024-egresos', false]);
+  });
+
+  it('sin archivo pedido, el primero de ordenDeArchivos, sin corregir; un pedido que no se lee, también', () => {
+    const primero = legiblesEnOrden(DIRECTORES, HOY)[0].id;
+    assert.equal(primero, 'dg-2026-xlsx');
+    assert.deepEqual(leido({}), [primero, false]);
+    assert.deepEqual(leido({ recursoId: null }), [primero, false]);
+    assert.deepEqual(leido({ recursoId: undefined }), [primero, false]);
+    assert.deepEqual(leido({ recursoId: 'dg-pdf' }), [primero, false]);
+    assert.deepEqual(leido({ recursoId: 'de-otro-dataset' }), [primero, false]);
+  });
+
+  it('la red del servidor: sin archivo pedido, una pregunta con un año que el primero no cubre lee el de ese año, corregido', () => {
+    assert.deepEqual(leido({ pregunta: '¿Quién era el director general en 2025?' }), ['dg-2025-xlsx', true]);
+    assert.deepEqual(leido({ recursoId: null, pregunta: '¿Quién era el director general de Parques en 2025?' }), ['dg-2025-xlsx', true]);
+    assert.deepEqual(leido({ pregunta: '¿Quién es el director general en 2026?' }), ['dg-2026-xlsx', false], 'el primero ya lo cubre');
+    assert.deepEqual(leido({ pregunta: '¿Quiénes eran en 2025 y quiénes son en 2026?' }), ['dg-2026-xlsx', false],
+      'si el primero cubre alguno de los años de la pregunta, se queda');
+  });
+
+  it('la red: con usaMemoria, «¿Y en 2025?» después de leer el 2026 lee el 2025; los años de la pregunta van antes que los de la memoria', () => {
+    const leyo2026 = [turno({ pregunta: '¿Quién es el director general de Parques?', recurso_id: 'dg-2026-xlsx' })];
+    assert.deepEqual(leido({ pregunta: '¿Y en 2025?', usaMemoria: true, memoria: leyo2026 }), ['dg-2025-xlsx', true]);
+    // La memoria dijo 2025 y leyó el 2025: «¿Y en 2026?» va al 2026, aunque el del turno cubra el año de la memoria
+    const leyo2025 = [turno({ pregunta: '¿Quién era el director general de Parques en 2025?', recurso_id: 'dg-2025-xlsx' })];
+    assert.deepEqual(leido({ pregunta: '¿Y en 2026?', usaMemoria: true, memoria: leyo2025 }), ['dg-2026-xlsx', true]);
+    assert.deepEqual(leido({ pregunta: '¿Y el de Tránsito?', usaMemoria: true, memoria: leyo2025 }), ['dg-2025-xlsx', false]);
+    // El gemelo del archivo de la memoria es el mismo archivo: cubre lo mismo y no se cambia
+    const leyoElCsv = [turno({ recurso_id: 'dg-2025-csv' })];
+    assert.deepEqual(leido({ pregunta: '¿Y en 2025?', usaMemoria: true, memoria: leyoElCsv }), ['dg-2025-csv', false]);
+    // Sin el archivo del turno (la página de antes), el año de la pregunta más nueva de la memoria también cuenta
+    const sinArchivo = [turno({ pregunta: '¿Quién era el director general de Parques en 2025?' })];
+    assert.deepEqual(leido({ pregunta: '¿Y el de Tránsito?', usaMemoria: true, memoria: sinArchivo }), ['dg-2025-xlsx', true]);
+    assert.deepEqual(leido({ pregunta: '¿Y el de Tránsito?', memoria: sinArchivo }), ['dg-2026-xlsx', false], 'sin usaMemoria, no');
+  });
+
+  it('la red: con el archivo del turno, solo cuentan los años de la pregunta actual; la repregunta sigue en ese archivo', () => {
+    // A: el turno más nuevo de Directores preguntó por 2025 y leyó el 2026 (lo eligió la persona con «Buscar en este»)
+    const eligioEl2026 = [turno({ pregunta: '¿Quién era el director en 2025?', recurso_id: 'dg-2026-xlsx' })];
+    assert.deepEqual(leido({ pregunta: '¿Y el de Tránsito?', usaMemoria: true, memoria: eligioEl2026 }), ['dg-2026-xlsx', false]);
+    // B: un turno más viejo de Directores leyó el 2026 y uno más nuevo, de otro dataset, dijo «en 2025»
+    const otroDatasetDespues = [
+      turno({ pregunta: '¿Quién es el director general de Parques?', recurso_id: 'dg-2026-xlsx' }),
+      turno({ pregunta: '¿Cuántas plazas había en 2025?', dataset_id: 9, recurso_id: 'otro' })
+    ];
+    assert.deepEqual(leido({ pregunta: '¿Y el de Tránsito?', usaMemoria: true, memoria: otroDatasetDespues }), ['dg-2026-xlsx', false]);
+    // Si la pregunta actual nombra el año, la red sí lo cambia
+    assert.deepEqual(leido({ pregunta: '¿Y en 2025?', usaMemoria: true, memoria: eligioEl2026 }), ['dg-2025-xlsx', true]);
+    assert.deepEqual(leido({ pregunta: '¿Y en 2025?', usaMemoria: true, memoria: otroDatasetDespues }), ['dg-2025-xlsx', true]);
+  });
+
+  it('la red: un año que ningún archivo de la tabla cubre deja el de siempre; otra tabla con ese año no cuenta', () => {
+    assert.deepEqual(leido({ pregunta: '¿Quién era el director general en 1990?' }), ['dg-2026-xlsx', false]);
+    const conOtraTabla = [...DIRECTORES, recurso('sub-2024', 'Subdirectores de Planta Permanente 2024', '2026-11-20')];
+    assert.deepEqual(leido({ recursos: conOtraTabla, pregunta: '¿Quién era el director general en 2024?' }), ['dg-2026-xlsx', false]);
+    // Con el archivo de la memoria de otra tabla, la red busca en esa tabla
+    const subdirectores = [...conOtraTabla, recurso('sub-2026', 'Subdirectores de Planta Permanente 2026', '2026-11-25')];
+    assert.deepEqual(leido({
+      recursos: subdirectores, pregunta: '¿Y en 2024?', usaMemoria: true, memoria: [turno({ recurso_id: 'sub-2026' })]
+    }), ['sub-2024', true]);
+  });
+
+  it('pedido por la persona («Buscar en este»): ese, aunque sea viejo; si no se lee o no está, ninguno', () => {
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', deLaPersona: true }), ['dg-2025-xlsx', false]);
+    assert.deepEqual(leido({
+      recursoId: 'dg-2025-csv', deLaPersona: true, usaMemoria: true, memoria: [turno({ recurso_id: 'dg-2026-xlsx' })]
+    }), ['dg-2025-csv', false]);
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', deLaPersona: true, pregunta: '¿Y en 2026?' }), ['dg-2025-xlsx', false],
+      'ni la red con el año de la pregunta');
+    assert.deepEqual(leido({ recursoId: 'dg-pdf', deLaPersona: true }), [null, false]);
+    assert.deepEqual(leido({ recursoId: 'no-existe', deLaPersona: true }), [null, false]);
+    assert.deepEqual(leido({ recursoId: null, deLaPersona: true }), [null, false]);
+  });
+
+  it('con usaMemoria y sin pedido, el archivo del turno más nuevo con ese dataset', () => {
+    assert.deepEqual(leido({ usaMemoria: true, memoria: [turno({ recurso_id: 'dg-2025-xlsx' })] }), ['dg-2025-xlsx', false]);
+    assert.deepEqual(leido({
+      usaMemoria: true, memoria: [turno({ recurso_id: 'dg-2025-xlsx' }), turno({ dataset_id: 9, recurso_id: 'otro' })]
+    }), ['dg-2025-xlsx', false], 'un turno de otro dataset no cuenta');
+    assert.deepEqual(leido({
+      usaMemoria: true, memoria: [turno({ recurso_id: 'dg-2025-xlsx' }), turno({ recurso_id: 'dg-2026-csv' })]
+    }), ['dg-2026-csv', false], 'el más nuevo, al final');
+    assert.deepEqual(leido({
+      usaMemoria: true, memoria: [turno({ recurso_id: 'dg-2025-xlsx' }), turno({ recurso_id: null })]
+    }), ['dg-2026-xlsx', false], 'solo cuenta el turno más nuevo con ese dataset');
+    assert.deepEqual(leido({ usaMemoria: true, memoria: [turno()] }), ['dg-2026-xlsx', false], 'un turno sin recurso_id (la página de antes)');
+  });
+
+  it('con usaMemoria, el archivo del turno pedido de nuevo no se corrige; si el modelo pide otro, va ese', () => {
+    const memoria = [turno({ recurso_id: 'dg-2025-xlsx' })];
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', usaMemoria: true, memoria }), ['dg-2025-xlsx', false]);
+    assert.deepEqual(leido({ recursoId: 'dg-2026-csv', usaMemoria: true, memoria }), ['dg-2026-csv', false]);
+  });
+
+  it('con usaMemoria, el gemelo del archivo del turno es el mismo archivo: el CSV 2025 del XLSX 2025 leído no se corrige', () => {
+    const memoria = [turno({ recurso_id: 'dg-2025-xlsx' })];
+    assert.deepEqual(leido({ recursoId: 'dg-2025-csv', usaMemoria: true, memoria }), ['dg-2025-csv', false]);
+    assert.deepEqual(leido({ recursoId: 'dg-2025-csv', usaMemoria: false, memoria }), ['dg-2026-xlsx', true], 'sin usaMemoria, no');
+    // Otra tabla con el mismo año no es un gemelo
+    const conOtraTabla = [...DIRECTORES, recurso('sub-2025', 'Subdirectores de Planta Permanente 2025', '2026-11-20')];
+    const { recurso: elegido, corregido } = archivoQueSeLee({
+      recursos: conOtraTabla, recursoId: 'dg-2025-csv', datasetId: DATASET, pregunta: SIN_ANIOS, hoy: HOY, usaMemoria: true,
+      memoria: [turno({ recurso_id: 'sub-2025' })]
+    });
+    assert.deepEqual([elegido.id, corregido], ['dg-2026-xlsx', true]);
+  });
+
+  it('con usaMemoria, pide el 2025 y la pregunta más nueva de la memoria decía «2025»: el 2025', () => {
+    const memoria = [turno({ pregunta: '¿Quién era el director general de Parques en 2025?' })];
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', usaMemoria: true, memoria }), ['dg-2025-xlsx', false]);
+  });
+
+  it('solo cuentan los años de la pregunta más nueva de la memoria, no los de su respuesta ni los de una anterior', () => {
+    const memoria = [turno({ pregunta: '¿Y en 2025?' }), turno({ respuesta: 'Figura en el archivo de 2025.' })];
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', usaMemoria: true, memoria }), ['dg-2026-xlsx', true]);
+  });
+
+  it('sin usaMemoria, la memoria no cuenta: ni su año ni su archivo', () => {
+    const conAnio = [turno({ pregunta: '¿Quién era el director general de Parques en 2025?' })];
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', usaMemoria: false, memoria: conAnio }), ['dg-2026-xlsx', true]);
+    const conArchivo = [turno({ recurso_id: 'dg-2025-xlsx' })];
+    assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', memoria: conArchivo }), ['dg-2026-xlsx', true]);
+    assert.deepEqual(leido({ memoria: conArchivo }), ['dg-2026-xlsx', false]);
+  });
+
+  it('un recurso_id de la memoria que no es legible de ese dataset se ignora', () => {
+    for (const recursoDelTurno of ['dg-pdf', 'de-otro-dataset']) {
+      const memoria = [turno({ recurso_id: recursoDelTurno })];
+      assert.deepEqual(leido({ usaMemoria: true, memoria }), ['dg-2026-xlsx', false], recursoDelTurno);
+      assert.deepEqual(leido({ recursoId: 'dg-2025-xlsx', usaMemoria: true, memoria }), ['dg-2026-xlsx', true], recursoDelTurno);
+    }
+    const deOtroDataset = [turno({ dataset_id: 9, recurso_id: 'dg-2025-xlsx' })];
+    assert.deepEqual(leido({ usaMemoria: true, memoria: deOtroDataset }), ['dg-2026-xlsx', false]);
+    const sinDataset = [turno({ dataset_id: null, recurso_id: 'dg-2025-xlsx' })];
+    assert.deepEqual(leido({ usaMemoria: true, memoria: sinDataset, datasetId: null }), ['dg-2026-xlsx', false], 'null no es un dataset');
+  });
+
+  it('un archivo sin año en el nombre vale su año de carga: «Distancias» (2025) pasa a «Distancias 2026»', () => {
+    const recursos = [recurso('dist', 'Distancias', '2025-09-29'), recurso('dist-2026', 'Distancias 2026', '2026-05-10')];
+    const leerDistancias = (pregunta) => {
+      const { recurso: elegido, corregido } = archivoQueSeLee({ recursos, recursoId: 'dist', datasetId: 6, pregunta, hoy: HOY });
+      return [elegido.id, corregido];
+    };
+    assert.deepEqual(leerDistancias('¿Cuántos kilómetros hay?'), ['dist-2026', true]);
+    assert.deepEqual(leerDistancias('¿Cuántos kilómetros había en 2025?'), ['dist', false]);
+  });
+
+  it('sin legibles, ninguno; sin opciones no tira', () => {
+    const soloPdf = [DIRECTORES[4]];
+    assert.deepEqual(leer({ recursos: soloPdf, recursoId: 'dg-pdf' }), { recurso: null, corregido: false });
+    assert.deepEqual(leer({ recursos: soloPdf, recursoId: 'dg-pdf', deLaPersona: true }), { recurso: null, corregido: false });
+    assert.deepEqual(leer({ recursos: [] }), { recurso: null, corregido: false });
+    assert.deepEqual(leer({ recursos: null }), { recurso: null, corregido: false });
+    assert.deepEqual(archivoQueSeLee(), { recurso: null, corregido: false });
+    assert.deepEqual(archivoQueSeLee(null), { recurso: null, corregido: false });
   });
 });
