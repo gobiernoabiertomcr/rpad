@@ -6,6 +6,12 @@ import {
 import { RPAD_URL } from './emailTemplates.js';
 import { NOMBRES_TIPO_PEDIDO, frecuenciaEnNota } from './fechasDatasetReglas.js';
 import { textoRequiereNota } from './requiereNotaReglas.js';
+// Lo vacío (valorVacio), las fechas del dataset (CAMPOS_DE_FECHA) y la comparación del valor anterior con el nuevo
+// (valorComparable: las fechas por el día, los formatos sin orden, «Requiere nota DGMIT» por su texto) son una sola fuente con
+// los otros cambios de un registro (otrosCambiosDelRegistro), que dicen si es un cambio mixto
+import {
+  CAMPOS_DE_FECHA, valorVacio, valorComparable, esCambioMixto, otrosCambiosDelRegistro, ROTULO_ACTUALIZACION_CON_OTROS
+} from './registroReglas.js';
 
 const REF = 'Solicitud de gestión de datos para el Portal de Datos Abiertos Municipal';
 const DESTINATARIO = 'DIRECCIÓN GENERAL DE MODERNIZACIÓN E INVESTIGACIÓN TERRITORIAL';
@@ -380,12 +386,16 @@ const COLUMNAS_AUDITORIA = ['Conjunto de datos', 'Tipo de cambio', 'Propuesto po
 // Proporción del ancho de cada columna en el PDF: 5 columnas los nuevos y 6 los reiterados (con "Solicitado en")
 const PROPORCIONES_AUDITORIA = { nuevo: [32, 14, 26, 14, 14], reiterado: [22, 12, 18, 14, 12, 22] };
 const TIPO_DE_CAMBIO = { crear: 'Alta', editar: 'Modificación', eliminar: 'Baja' };
-// Un registro de actualización (POST /datasets/:id/actualizar) es una edición con la marca registro_actualizacion: en la nota
-// es una "Actualización" (spec 2026-10-17-fechas-datasets, 9), como en Mi Perfil ("Actualización registrada")
+// Un registro de actualización (POST /datasets/:id/actualizar, o una edición que mueve la carga y la próxima) es una edición
+// con la marca registro_actualizacion: en la nota es una "Actualización" (spec 2026-10-17-fechas-datasets, 9), como en Mi
+// Perfil ("Actualización registrada"). Si además cambia algún campo de la ficha (un cambio mixto, esCambioMixto), es una
+// "Actualización, con otros cambios" (spec 2026-12-04-editar-cargado-en-el-portal, 4.5)
 const esRegistroDeActualizacion = (cambio) => cambio.tipo_cambio === 'editar' && cambio.datos_nuevos?.registro_actualizacion === true;
-const tipoDelCambio = (cambio) => (esRegistroDeActualizacion(cambio)
-  ? 'Actualización'
-  : TIPO_DE_CAMBIO[cambio.tipo_cambio] ?? cambio.tipo_cambio);
+const tipoDelCambio = (cambio) => {
+  if (esCambioMixto(cambio)) return ROTULO_ACTUALIZACION_CON_OTROS;
+  if (esRegistroDeActualizacion(cambio)) return 'Actualización';
+  return TIPO_DE_CAMBIO[cambio.tipo_cambio] ?? cambio.tipo_cambio;
+};
 // Puntos 5 y 6 de la spec 10.3: apartados con título, como "Justificación:" (Decisiones del plan 8)
 const QUE_IMPLICA = {
   titulo: 'Qué implica la auditoría:',
@@ -427,32 +437,18 @@ const CAMPOS_DEL_DATASET = [
   { campo: 'que_se_solicita', etiqueta: 'Qué se solicita' },
   { campo: 'observaciones', etiqueta: 'Observaciones' }
 ];
-const CAMPOS_DE_FECHA = ['datos_al', 'ultima_actualizacion', 'recibido_el', 'proxima_actualizacion'];
 // Las filas del detalle de un registro de actualización: siempre las cuatro fechas, en este orden (spec 2026-10-17, 9)
 const CAMPOS_DEL_REGISTRO = ['datos_al', 'ultima_actualizacion', 'recibido_el', 'proxima_actualizacion']
   .map(campo => CAMPOS_DEL_DATASET.find(c => c.campo === campo));
 const SIN_DATO = 'Sin dato';
 const GESTION_DEL_DATASET = { interna: 'Interna', externa: 'Externa' };
 
-const vacio = (valor) => valor === null || valor === undefined || String(valor).trim() === '' || (Array.isArray(valor) && valor.length === 0);
-
-// Para comparar el valor anterior con el nuevo: las fechas por el día (al proponer un cambio, las fechas guardadas llegan
-// con hora, "2026-03-15T03:00:00.000Z": el día es el de los primeros 10 caracteres con Node en hora argentina o en UTC) y
-// los formatos sin importar el orden, «Requiere nota DGMIT» por su texto (1, '1' y true son lo mismo: Sí)
-const valorComparable = (campo, valor) => {
-  if (campo === 'requiere_nota') return textoRequiereNota(valor, '');
-  if (vacio(valor)) return '';
-  if (campo === 'formatos') return (Array.isArray(valor) ? valor : [valor]).map(Number).sort((a, b) => a - b).join(',');
-  if (CAMPOS_DE_FECHA.includes(campo)) return String(valor).slice(0, 10);
-  return String(valor);
-};
-
 // Un valor del dataset como se lee en la nota: el nombre de un id de catálogo o de un tipo de pedido, la fecha dd/mm/aaaa,
 // la gestión con mayúscula; si está vacío, siVacio ("Sin dato"). «Requiere nota DGMIT» es Sí, No o — (el 0 es un valor, no un
 // vacío: de la base llega 0 o 1 como número)
 const valorDelCampo = ({ campo, catalogo }, valor, catalogos, siVacio = SIN_DATO) => {
   if (campo === 'requiere_nota') return textoRequiereNota(valor, RAYA);
-  if (vacio(valor)) return siVacio;
+  if (valorVacio(valor)) return siVacio;
   if (campo === 'formatos') return (Array.isArray(valor) ? valor : [valor]).map(id => catalogos.formatos?.[id] ?? String(id)).join(', ');
   if (catalogo) return catalogos[catalogo]?.[valor] ?? String(valor);
   if (campo === 'tipo_gestion') return GESTION_DEL_DATASET[valor] ?? String(valor);
@@ -487,17 +483,25 @@ const filaDeCambio = (cambio, fecha, conSolicitud) => {
 // Detalle de un cambio (spec 10.3, punto 4): de una modificación, los campos que cambian con el valor anterior y el nuevo;
 // de un alta, los datos del dataset propuesto; de una baja, el dataset que se daría de baja. De un registro de
 // actualización, sus cuatro fechas con el valor anterior y el nuevo aunque alguna no cambie (spec 2026-10-17, 9); lo vacío
-// es "—" (Recibido el no tiene valor anterior)
+// es "—" (Recibido el no tiene valor anterior). De un cambio mixto, debajo de las cuatro fechas y en la misma tabla, los
+// otros campos de la ficha que cambian (otrosCambiosDelRegistro), como en una modificación (spec 2026-12-04, 4.5)
 const detalleDelCambio = (cambio, numero, catalogos) => {
   const titulo = `${numero}. ${tituloDelCambio(cambio)} – ${tipoDelCambio(cambio)}`;
   const propuesta = `Propuesta por ${cambio.usuario_nombre} el ${formatoCorto(cambio.fecha_propuesta)}.`;
   if (esRegistroDeActualizacion(cambio)) {
     const anteriores = cambio.datos_anteriores ?? {};
     const valor = (c, datos) => valorDelCampo(c, datos[c.campo], catalogos, RAYA);
+    const otros = otrosCambiosDelRegistro(cambio);
+    const filasDeOtros = CAMPOS_DEL_DATASET
+      .filter(c => otros.includes(c.campo))
+      .map(c => filaSimple([c.etiqueta, valorDelCampo(c, anteriores[c.campo], catalogos), valorDelCampo(c, cambio.datos_nuevos[c.campo], catalogos)]));
     return {
-      titulo, introduccion: `${propuesta} Fechas de la actualización registrada, con el valor anterior y el nuevo:`,
+      titulo,
+      introduccion: otros.length
+        ? `${propuesta} Fechas de la actualización registrada y los demás campos que cambian, con el valor anterior y el nuevo:`
+        : `${propuesta} Fechas de la actualización registrada, con el valor anterior y el nuevo:`,
       columnas: ['Campo', 'Valor anterior', 'Valor nuevo'], proporciones: [24, 38, 38], partirPalabras: true,
-      filas: CAMPOS_DEL_REGISTRO.map(c => filaSimple([c.etiqueta, valor(c, anteriores), valor(c, cambio.datos_nuevos)]))
+      filas: [...CAMPOS_DEL_REGISTRO.map(c => filaSimple([c.etiqueta, valor(c, anteriores), valor(c, cambio.datos_nuevos)])), ...filasDeOtros]
     };
   }
   if (cambio.tipo_cambio === 'editar') {
@@ -514,7 +518,7 @@ const detalleDelCambio = (cambio, numero, catalogos) => {
   }
   const datos = (cambio.tipo_cambio === 'crear' ? cambio.datos_nuevos : cambio.datos_anteriores) ?? {};
   const filas = CAMPOS_DEL_DATASET
-    .filter(c => !vacio(datos[c.campo]))
+    .filter(c => !valorVacio(datos[c.campo]))
     .map(c => filaSimple([c.etiqueta, valorDelCampo(c, datos[c.campo], catalogos)]));
   return {
     titulo,

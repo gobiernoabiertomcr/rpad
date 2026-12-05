@@ -1029,15 +1029,20 @@ function resumenDeCreacion(datos) {
   return `Dataset nuevo${area}${frecuencia}`;
 }
 
-// Un registro de actualización (POST /datasets/:id/actualizar) es una edición que lleva la marca registro_actualizacion en
-// los datos nuevos. La marca no es un campo del dataset: no se compara ni se muestra, solo da el título del cambio.
+// Un registro de actualización (POST /datasets/:id/actualizar, o una edición que mueve la carga y la próxima) es una edición
+// que lleva la marca registro_actualizacion en los datos nuevos. La marca no es un campo del dataset: no se compara ni se
+// muestra, solo da el título del cambio.
 const esRegistroDeActualizacion = (cambio) => cambio.tipo_cambio === 'editar' && cambio.datos_nuevos?.registro_actualizacion === true;
 
-// Lo que dice la fila cerrada de un cambio, como HTML escapado
+// Lo que dice la fila cerrada de un cambio, como HTML escapado. Si en un registro además cambia algún campo de la ficha, lo
+// dice el servidor con con_otros_cambios (spec 2026-12-04-editar-cargado-en-el-portal, 4.5): la página solo elige el texto,
+// con el true literal
 function resumenDelCambio(cambio) {
   if (cambio.tipo_cambio === 'crear') return resumenDeCreacion(cambio.datos_nuevos);
   if (cambio.tipo_cambio === 'eliminar') return 'Se quita del registro';
-  if (esRegistroDeActualizacion(cambio)) return 'Actualización registrada';
+  if (esRegistroDeActualizacion(cambio)) {
+    return cambio.con_otros_cambios === true ? 'Actualización registrada, con otros cambios' : 'Actualización registrada';
+  }
   if (cambio.tipo_cambio === 'editar') return resumenDeEdicion(cambio.campos_modificados);
   return '';
 }

@@ -199,6 +199,42 @@ describe('Diseño de los emails: un marco común', () => {
     assert.match(otros, />Crear<\/span>/);
   });
 
+  // Un registro hecho por la edición en el que además cambia algún campo de la ficha (spec 2026-12-04-editar-cargado-en-el-portal,
+  // 4.5): «Actualización, con otros cambios», con los colores de la Actualización. Con la ficha igual, «Actualización», como hoy
+  it('un cambio mixto lleva la etiqueta "Actualización, con otros cambios" (en el recordatorio y en el aviso sin auditor)', () => {
+    const etiqueta = (texto) => new RegExp(`<span style="[^"]*background-color: #DCEAF7; color: #24507A;[^"]*border-radius: 10px;[^"]*">${texto}</span>`);
+    const FICHA = { titulo: '[TEST] Conjunto mixto', frecuencia_id: 6, url_dataset: 'https://datos.ejemplo.test/dataset/mixto', formatos: [1, 2] };
+    const registroDeLaEdicion = (despues = {}) => ({
+      tipo_cambio: 'editar', dataset_titulo: '[TEST] Conjunto mixto',
+      datos_anteriores: { ...FICHA, ultima_actualizacion: '2026-07-10', datos_al: '2026-06-30', proxima_actualizacion: '2026-10-31' },
+      datos_nuevos: {
+        ...FICHA, ...despues, ultima_actualizacion: '2026-10-14', datos_al: '2026-09-30', proxima_actualizacion: '2027-01-31',
+        recibido_el: '2026-10-13', origen_datos: 'area', registro_actualizacion: true
+      }
+    });
+    const mixto = registroDeLaEdicion({ frecuencia_id: 5, url_dataset: 'https://datos.ejemplo.test/dataset/otro' });
+    const igual = registroDeLaEdicion({ formatos: [2, 1] });
+    const edicion = { tipo_cambio: 'editar', dataset_titulo: '[TEST] Edición', datos_anteriores: { titulo: 'A' }, datos_nuevos: { titulo: 'B' } };
+    const recordatorio = plantillas.cambiosPendientesTemplate([mixto, igual, edicion]
+      .map(c => ({ ...c, usuario_nombre: 'Persona', tiempo_pendiente: 'Hace 2 horas' }))).html;
+    assert.match(recordatorio, etiqueta('Actualización, con otros cambios'));
+    assert.match(textoVisible(recordatorio), new RegExp([
+      'Actualización, con otros cambios \\[TEST\\] Conjunto mixto Propuesto por: Persona Hace 2 horas',
+      'Actualización \\[TEST\\] Conjunto mixto Propuesto por: Persona Hace 2 horas',
+      'Editar \\[TEST\\] Edición Propuesto por'
+    ].join(' ')));
+    const sinAuditor = plantillas.sinAuditorTemplate([{ ...mixto, fecha_propuesta: '2026-10-01' }, { ...igual, fecha_propuesta: '2026-10-02' }]).html;
+    assert.match(sinAuditor, etiqueta('Actualización, con otros cambios'));
+    assert.equal(sinAuditor.split('>Actualización</span>').length - 1, 1);
+    assert.doesNotMatch(sinAuditor, />Editar</);
+    // El mismo estilo que la Actualización, no solo los mismos colores
+    const estiloDe = (html, texto) => html.match(new RegExp(`<span style="([^"]*)">${texto}</span>`))?.[1];
+    for (const html of [recordatorio, sinAuditor]) {
+      assert.ok(estiloDe(html, 'Actualización'));
+      assert.equal(estiloDe(html, 'Actualización, con otros cambios'), estiloDe(html, 'Actualización'));
+    }
+  });
+
   it('un cambio sin nombre ni usuario de quien lo propuso muestra "Propuesto por:" vacío, como antes', () => {
     const { html } = plantillas.cambiosPendientesTemplate([{ tipo_cambio: 'editar', dataset_titulo: 'X', usuario_nombre: null, usuario_username: null }]);
     assert.ok(textoVisible(html).includes('Propuesto por: Revisar cambios en RPAD'));

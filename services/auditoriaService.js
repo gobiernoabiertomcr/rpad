@@ -132,7 +132,9 @@ export const contextoDeCanal = async (fecha, config = null, calendario = null) =
   return { personas, titulares, hayQuienFirme, calendario: conElCalendario };
 };
 
-const jsonDe = (valor) => (typeof valor === 'string' ? JSON.parse(valor) : valor ?? null);
+// El JSON de un cambio (datos_nuevos o datos_anteriores) leído de la base: llega como texto o ya parseado, según el driver;
+// sin dato, null. Lo usan también la vista previa de Correos (avisosDiariosService) y el detalle de una nota de auditoría
+export const jsonDe = (valor) => (typeof valor === 'string' ? JSON.parse(valor) : valor ?? null);
 
 /**
  * Cambios pendientes, del más viejo al más nuevo, con su canal en la fecha (spec 9.1). Cada uno suma:

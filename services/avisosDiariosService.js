@@ -8,7 +8,7 @@ import { sendEmail, sendEmailToArea } from './emailService.js';
 import * as templates from './emailTemplates.js';
 import { ahoraArgentina, sumarDias } from './notasDigitalesCalendario.js';
 import { conPedido } from './notasDigitalesDatos.js';
-import { contextoDeCanal, cambiosConCanal, proximoDiaConQuienAudite } from './auditoriaService.js';
+import { contextoDeCanal, cambiosConCanal, proximoDiaConQuienAudite, jsonDe } from './auditoriaService.js';
 import { quienesAuditan, entraEnRecordatorio } from './auditoriaReglas.js';
 import { emailValido } from './usuariosReglas.js';
 import { leerCalendario } from './feriadosDatos.js';
@@ -129,7 +129,9 @@ export const enviarAvisoAreas = async ({ hoy, calendario = null }) => {
 };
 
 /**
- * Cambios pendientes que puede revisar un admin (excluye los propios)
+ * Cambios pendientes que puede revisar un admin (excluye los propios): la vista previa del recordatorio en Correos. Trae
+ * datos_nuevos y datos_anteriores parseados, como cambiosConCanal: con los dos, la plantilla reconoce un cambio mixto (spec
+ * 2026-12-04-editar-cargado-en-el-portal, 4.5)
  * @param {number} adminId - ID del admin que va a revisar
  */
 export const cambiosPendientesParaAdmin = async (adminId) => {
@@ -139,6 +141,7 @@ export const cambiosPendientesParaAdmin = async (adminId) => {
        cp.tipo_cambio,
        cp.dataset_id,
        cp.datos_nuevos,
+       cp.datos_anteriores,
        cp.usuario_id,
        cp.created_at,
        d.titulo AS dataset_titulo,
@@ -161,10 +164,11 @@ export const cambiosPendientesParaAdmin = async (adminId) => {
     [adminId]
   );
 
-  // Parsear datos_nuevos JSON
+  // datos_nuevos y datos_anteriores parseados, como en el recordatorio (cambiosConCanal): un alta no tiene anteriores (null)
   return rows.map(row => ({
     ...row,
-    datos_nuevos: typeof row.datos_nuevos === 'string' ? JSON.parse(row.datos_nuevos) : row.datos_nuevos
+    datos_nuevos: jsonDe(row.datos_nuevos),
+    datos_anteriores: jsonDe(row.datos_anteriores)
   }));
 };
 

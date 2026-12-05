@@ -185,6 +185,8 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
   El Estado tiene la línea de los recordatorios, `#nd-eventos`, justo debajo de `#nd-ultima-corrida`:
   `cargarEstado` le escribe con `textContent` el `estado.eventos.texto` que arma el servidor («Recordatorios de la agenda: última corrida hoy a las 10:30.
   Recordatorios enviados: 2.») y la oculta si queda vacía (sin `estado.eventos`, con null o con una respuesta de antes); sus alertas llegan en `estado.alertas` y se dibujan y prenden la marca como las demás (ver `docs/temas/calendario-y-corridas.md`).
+  El detalle de una nota de auditoría en el Libro lista sus cambios con el tipo (`tipoDeCambioDeNota`): Alta, Modificación o Baja; «Actualización» si el cambio trae `registro_actualizacion`, y «Actualización, con otros cambios» si además trae `con_otros_cambios` (los dos con el `true` literal), como en la nota y en los emails (ver `docs/temas/auditoria.md`).
+  Las dos marcas las arma `obtenerNota` (`esCambioMixto` sobre `datos_nuevos` y `datos_anteriores`) y los datos del cambio no se mandan: la página no recalcula nada.
   Como `perfil.js`, al cargarse solo declara (los tests lo cargan en un `vm`).
 
 ## Archivos de tests

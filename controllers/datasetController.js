@@ -9,7 +9,7 @@ import {
   MENSAJE_FALTA_REQUIERE_NOTA, normalizarRequiereNota, requiereNotaResultante
 } from '../services/requiereNotaReglas.js';
 import {
-  MENSAJE_EDICION_REGISTRA, MENSAJE_FALTA_ORIGEN, MENSAJE_FALTA_RECIBIDO, normalizarOrigen
+  MENSAJE_EDICION_REGISTRA, MENSAJE_FALTA_ORIGEN, MENSAJE_FALTA_RECIBIDO, caminoDeLaEdicion, mensajeCargaAnterior, normalizarOrigen
 } from '../services/registroReglas.js';
 import { esAdmin } from '../services/usuariosReglas.js';
 import { CAMPOS_DE_CONTACTO_DATASET, sinCampos } from '../services/areasReglas.js';
@@ -221,17 +221,28 @@ const errorDeFechasDelDataset = ({ cambia, final, hoy }) => {
 };
 
 const ERROR_ORIGEN_INVALIDO = 'El origen de los datos no es válido.';
+// La respuesta de un registro, venga de «Registrar actualización» o de la edición que registra, y la de una edición
+const MENSAJE_SOLICITUD_ACTUALIZACION = 'Solicitud de actualización enviada. Pendiente de aprobación por otro administrador.';
+const MENSAJE_SOLICITUD_EDICION = 'Solicitud de edición enviada. Pendiente de aprobación por otro administrador.';
+
+// Una fecha guardada leída con DATE_FORMAT ('AAAA-MM-DD'), o null si no es una fecha (NULL o en cero, 0000-00-00)
+const fechaGuardada = (iso) => (esFechaIso(iso) ? iso : null);
 
 /**
- * Lo que valida POST /datasets/:id/actualizar (spec 10.1): lo mismo que una edición, más la próxima obligatoria salvo en
- * Eventual (donde va vacía), Datos al obligatorio y la recepción no posterior a la carga. cargado ya trae hoy si no vino.
+ * Lo que valida POST /datasets/:id/actualizar (spec 10.1), y la edición que registra una actualización con el estado final
+ * del dataset (spec 2026-12-04-editar-cargado-en-el-portal, 4.2): lo mismo que una edición, más la próxima obligatoria salvo
+ * en Eventual (donde va vacía), Datos al obligatorio y la recepción no posterior a la carga. cargado ya trae hoy si no vino.
  * Desde la spec 2026-10-24-metricas-y-reportes (4), la recepción es obligatoria y, en gestión externa, también el origen de
- * los datos (origen: el ya normalizado, null si no vino). Devuelve el primer error, o null.
+ * los datos (origen: el ya normalizado, null si no vino). ultima: la carga guardada ('AAAA-MM-DD'), o null si no hay; la
+ * carga nueva no puede ser anterior (4.4). El orden: falta Datos al → Datos al y la carga → la carga anterior a la guardada →
+ * la recepción → en externa, el origen → la próxima. Devuelve el primer error, o null.
  */
-const errorDelRegistro = ({ datosAl, cargado, recibido, origen, gestion, proxima, tipo, eventual, hoy }) => {
+const errorDelRegistro = ({ datosAl, cargado, recibido, origen, gestion, proxima, tipo, eventual, hoy, ultima }) => {
   if (vacio(datosAl)) return ERROR_FALTA_DATOS_AL;
   const error = errorDeDatosAl(datosAl, tipo, hoy) ?? errorDeFechaPasada('ultima_actualizacion', cargado, hoy);
   if (error) return error;
+  // Una carga anterior a la guardada armaría un ciclo que cierra antes de empezar; igual a la guardada pasa
+  if (ultima && cargado < ultima) return mensajeCargaAnterior(ultima);
   if (vacio(recibido)) return MENSAJE_FALTA_RECIBIDO;
   const errorDeRecibido = errorDeFechaPasada('recibido_el', recibido, hoy);
   if (errorDeRecibido) return errorDeRecibido;
@@ -604,9 +615,12 @@ export const updateDataset = async (req, res) => {
     const data = req.body;
     const usuarioId = req.user?.userId;
 
-    // Verificar que el dataset existe. Datos al se lee como 'AAAA-MM-DD' (como en GET /datasets)
+    // Verificar que el dataset existe. Datos al se lee como 'AAAA-MM-DD' (como en GET /datasets); la carga y la próxima,
+    // también, para la edición que registra una actualización
     const [existing] = await pool.execute(
-      `SELECT d.*, DATE_FORMAT(d.datos_al, '%Y-%m-%d') AS datos_al_iso, f.meses AS frecuencia_meses
+      `SELECT d.*, DATE_FORMAT(d.datos_al, '%Y-%m-%d') AS datos_al_iso, f.meses AS frecuencia_meses,
+              DATE_FORMAT(d.ultima_actualizacion, '%Y-%m-%d') AS ultima_iso,
+              DATE_FORMAT(d.proxima_actualizacion, '%Y-%m-%d') AS proxima_iso
        FROM datasets d LEFT JOIN frecuencias f ON f.id = d.frecuencia_id
        WHERE d.id = ? AND d.activo = TRUE`,
       [id]
@@ -684,15 +698,18 @@ export const updateDataset = async (req, res) => {
     // Obtener datos actuales del dataset para guardar como "datos_anteriores"
     const datasetActual = existing[0];
     // Un Datos al que no es una fecha (por ejemplo, 0000-00-00) cuenta como sin dato, como en GET /datasets
-    const datosAlGuardado = esFechaIso(datasetActual.datos_al_iso) ? datasetActual.datos_al_iso : null;
+    const datosAlGuardado = fechaGuardada(datasetActual.datos_al_iso);
+    const hoy = hoyArgentina();
 
     // Fechas y tipo de pedido (spec 2026-10-17-fechas-datasets, 10.1): solo lo que llega y cambia; el estado final es lo
     // que llega o, si no llega, lo guardado
     const guardado = { ...datasetActual, datos_al: datosAlGuardado };
     const cambia = (campo) => data[campo] !== undefined && normalizarValor(data[campo]) !== normalizarValor(guardado[campo]);
     const final = (campo) => (data[campo] !== undefined ? data[campo] : guardado[campo]);
+    // La frecuencia en meses del estado final: la usan las fechas y, si la edición registra, el tipo y Eventual del registro
+    let frecuenciaMeses = datasetActual.frecuencia_meses;
     if (['frecuencia_id', 'tipo_pedido', 'datos_al', 'proxima_actualizacion', 'ultima_actualizacion'].some(cambia)) {
-      const frecuenciaMeses = cambia('frecuencia_id') ? await mesesDeLaFrecuencia(data.frecuencia_id) : datasetActual.frecuencia_meses;
+      if (cambia('frecuencia_id')) frecuenciaMeses = await mesesDeLaFrecuencia(data.frecuencia_id);
       if (frecuenciaMeses === undefined) return responderInvalido(res, 'La frecuencia no es válida');
       const errorDeFechas = errorDeFechasDelDataset({
         cambia,
@@ -704,14 +721,50 @@ export const updateDataset = async (req, res) => {
           datos_al: final('datos_al'),
           proxima_actualizacion: final('proxima_actualizacion')
         },
-        hoy: hoyArgentina()
+        hoy
       });
       if (errorDeFechas) return responderInvalido(res, errorDeFechas);
     }
-    // La edición no registra actualizaciones (spec 2026-10-24-metricas-y-reportes, 4): mover a la vez «Cargado en el portal» y
-    // la próxima es registrar una, y eso va por «Registrar actualización», que pide la recepción y el origen y escribe el
-    // historial. Corregir una sola de las dos sigue siendo posible
-    if (cambia('ultima_actualizacion') && cambia('proxima_actualizacion')) return responderInvalido(res, MENSAJE_EDICION_REGISTRA);
+
+    // Mover a la vez «Cargado en el portal» y la próxima es registrar una actualización (spec
+    // 2026-12-04-editar-cargado-en-el-portal, 4.1): con el true literal de registra_actualizacion y las dos con valor, la
+    // edición registra. Sin la marca (la pestaña con la página anterior, que no pide la recepción ni el origen) o vaciando
+    // una de las dos, el 400 de siempre. Si cambia una sola, es una edición: la marca, la recepción y el origen se ignoran
+    const camino = caminoDeLaEdicion({
+      cambiaCarga: cambia('ultima_actualizacion'),
+      cambiaProxima: cambia('proxima_actualizacion'),
+      cargaFinal: final('ultima_actualizacion'),
+      proximaFinal: final('proxima_actualizacion'),
+      pide: data.registra_actualizacion
+    });
+    if (camino === 'rechazo') return responderInvalido(res, MENSAJE_EDICION_REGISTRA);
+    const registra = camino === 'registro';
+    const ultimaGuardada = fechaGuardada(datasetActual.ultima_iso);
+    let origen = null;
+    if (registra) {
+      // Después de todo lo de la edición, lo de «Registrar actualización» (4.2) con el estado final: la frecuencia, el tipo
+      // de pedido y la gestión de la edición, y Datos al aunque no haya cambiado. Un origen que no es un origen va antes que
+      // todo lo del registro, también en interna (como en registrarActualizacion)
+      try {
+        origen = normalizarOrigen(data.origen_datos);
+      } catch {
+        return responderInvalido(res, ERROR_ORIGEN_INVALIDO);
+      }
+      const gestion = final('tipo_gestion');
+      const errorDeRegistro = errorDelRegistro({
+        datosAl: final('datos_al'),
+        cargado: final('ultima_actualizacion'),
+        recibido: data.recibido_el,
+        origen,
+        gestion,
+        proxima: final('proxima_actualizacion'),
+        tipo: tipoEfectivo({ tipo_pedido: final('tipo_pedido') || null, tipo_gestion: gestion, meses: frecuenciaMeses }),
+        eventual: esFrecuenciaEventual(frecuenciaMeses),
+        hoy,
+        ultima: ultimaGuardada
+      });
+      if (errorDeRegistro) return responderInvalido(res, errorDeRegistro);
+    }
 
     // Obtener formatos actuales
     const [formatosActuales] = await pool.execute(
@@ -758,6 +811,24 @@ export const updateDataset = async (req, res) => {
       formatos: formatoIds !== null ? formatoIds : formatosActuales.map(f => f.formato_id)
     };
 
+    if (registra) {
+      // Las fechas anteriores, como 'AAAA-MM-DD' (DATE_FORMAT), como en registrarActualizacion: la próxima anterior es el
+      // vencimiento del historial y no puede depender de la zona horaria del servidor. Una edición que no registra las guarda
+      // como siempre
+      Object.assign(datosAnteriores, {
+        ultima_actualizacion: ultimaGuardada,
+        datos_al: datosAlGuardado,
+        proxima_actualizacion: fechaGuardada(datasetActual.proxima_iso)
+      });
+      // La marca hace que la aprobación escriba el historial. El origen viaja junto con la recepción; con la gestión final
+      // interna no se pregunta y queda null
+      Object.assign(datosNuevos, {
+        recibido_el: data.recibido_el,
+        origen_datos: final('tipo_gestion') === 'externa' ? origen : null,
+        registro_actualizacion: true
+      });
+    }
+
     // Verificar si hay cambios reales
     if (!hayCambiosReales(datosAnteriores, datosNuevos)) {
       return res.status(400).json({
@@ -775,7 +846,7 @@ export const updateDataset = async (req, res) => {
     res.json({
       success: true,
       data: { cambio_pendiente_id: cambioId },
-      message: 'Solicitud de edición enviada. Pendiente de aprobación por otro administrador.'
+      message: registra ? MENSAJE_SOLICITUD_ACTUALIZACION : MENSAJE_SOLICITUD_EDICION
     });
   } catch (error) {
     console.error('Error creando solicitud de edición:', error);
@@ -930,7 +1001,8 @@ export const getEstadisticas = async (req, res) => {
  * recibe { datos_al, cargado_el (o fecha_actualizacion, por compatibilidad; si falta, hoy), recibido_el,
  * origen_datos (solo en gestión externa), proxima_actualizacion, notas? } y respeta la próxima que eligió la persona: ya no
  * la calcula con la frecuencia. Desde la spec 2026-10-24-metricas-y-reportes (4), recibido_el es obligatorio y, en externa,
- * también origen_datos ('area' o 'fuente_publica'); en interna el origen queda null aunque llegue. Los controles van en
+ * también origen_datos ('area' o 'fuente_publica'); en interna el origen queda null aunque llegue. La carga no puede ser
+ * anterior a la guardada (spec 2026-12-04-editar-cargado-en-el-portal, 4.4; igual a la guardada pasa). Los controles van en
  * este orden: 404, 409 (bloqueado) y 400 (lo que llega). Al aprobarse, el cambio escribe el historial
  * (registro_actualizacion).
  */
@@ -981,16 +1053,16 @@ export const registrarActualizacion = async (req, res) => {
     const gestion = dataset.tipo_gestion;
     const eventual = esFrecuenciaEventual(dataset.frecuencia_meses);
     const tipo = tipoEfectivo({ tipo_pedido: dataset.tipo_pedido, tipo_gestion: gestion, meses: dataset.frecuencia_meses });
-    const error = errorDelRegistro({ datosAl, cargado, recibido, origen, gestion, proxima, tipo, eventual, hoy });
+    const ultima = fechaGuardada(dataset.ultima_iso);
+    const error = errorDelRegistro({ datosAl, cargado, recibido, origen, gestion, proxima, tipo, eventual, hoy, ultima });
     if (error) return responderInvalido(res, error);
 
     // Datos anteriores, como 'AAAA-MM-DD' (DATE_FORMAT): la próxima anterior es el vencimiento del historial, la clave
     // del ciclo, y no puede depender de la zona horaria del servidor (un Date de mysql2 se guarda en UTC). calcularCambios
     // compara por los primeros 10 caracteres, así que lee igual estas fechas que las de una edición. Una fecha en cero
     // (0000-00-00) no es una fecha: queda null
-    const fechaGuardada = (iso) => (esFechaIso(iso) ? iso : null);
     const datosAnteriores = {
-      ultima_actualizacion: fechaGuardada(dataset.ultima_iso),
+      ultima_actualizacion: ultima,
       datos_al: fechaGuardada(dataset.datos_al_iso),
       proxima_actualizacion: fechaGuardada(dataset.proxima_iso)
     };
@@ -1016,7 +1088,7 @@ export const registrarActualizacion = async (req, res) => {
     res.json({
       success: true,
       data: { cambio_pendiente_id: cambioId },
-      message: 'Solicitud de actualización enviada. Pendiente de aprobación por otro administrador.'
+      message: MENSAJE_SOLICITUD_ACTUALIZACION
     });
   } catch (error) {
     console.error('Error creando solicitud de actualización:', error);

@@ -11,6 +11,7 @@ import {
 } from './helpers.js';
 import { formatoCorto, hoyArgentina, sumarDias } from '../services/notasDigitalesCalendario.js';
 import { sumarMeses, vencimientoDelMes } from '../services/fechasDatasetReglas.js';
+import { CAMPOS_DE_LA_FICHA, mensajeCargaAnterior, otrosCambiosDelRegistro } from '../services/registroReglas.js';
 
 let servidor, api, usuarios, cat;
 
@@ -193,6 +194,28 @@ describe('POST /datasets/:id/actualizar: lo que valida', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const cambio = await cambioEnDb(res.body.data.cambio_pendiente_id);
     assert.equal(cambio.datos_nuevos.proxima_actualizacion, null);
+  });
+
+  // Una carga anterior a la guardada armaría un ciclo que cierra antes de empezar (spec 2026-12-04-editar-cargado-en-el-portal,
+  // 4.4): se frena después de los controles de la carga de siempre y antes de la recepción. Igual a la guardada pasa
+  it('una carga anterior a la guardada da 400, antes que la recepción; igual a la guardada o sin carga guardada, pasa', async () => {
+    const guardada = sumarDias(HOY, -3);
+    const anterior = sumarDias(HOY, -4);
+    const id = await cargarDataset({ ultima: guardada, proxima: enMeses(1) });
+    await esperar400(await registrar(id, registroValido({ cargado_el: anterior, recibido_el: sumarDias(HOY, -5) })),
+      mensajeCargaAnterior(guardada), id);
+    // El orden: falta Datos al va antes; la recepción, después
+    await esperar400(await registrar(id, registroValido({ cargado_el: anterior, datos_al: undefined })),
+      'Falta Datos al: la fecha a la que son los datos que llegaron', id);
+    await esperar400(await registrar(id, registroValido({ cargado_el: anterior, recibido_el: undefined })),
+      mensajeCargaAnterior(guardada), id);
+    const igual = await registrar(id, registroValido({ cargado_el: guardada, recibido_el: guardada }));
+    assert.equal(igual.status, 200, JSON.stringify(igual.body));
+
+    // Sin carga guardada no hay contra qué comparar
+    const sinCarga = await cargarDataset({ proxima: enMeses(1) });
+    const res = await registrar(sinCarga, registroValido({ cargado_el: '2025-03-15', recibido_el: '2025-03-14' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
   });
 
   it('un dataset que no existe da 404 y uno bloqueado da 409, aunque el pedido sea inválido', async () => {
@@ -620,9 +643,10 @@ describe('PUT /datasets/:id: valida solo lo que cambia', () => {
     assert.equal(cambio.datos_nuevos.datos_al, enMeses(-2));
   });
 
-  // Mover a la vez «Cargado en el portal» y la próxima es registrar una actualización: va por «Registrar actualización», que
-  // pide la recepción y el origen y escribe el historial (spec 2026-10-24-metricas-y-reportes, 4)
-  it('editar cambiando a la vez la carga y la próxima da 400 con el mensaje de la edición; cambiando una sola, no', async () => {
+  // Mover a la vez «Cargado en el portal» y la próxima es registrar una actualización. Sin el true literal de
+  // registra_actualizacion (el cuerpo de la pestaña con la página anterior, que no pide la recepción ni el origen) sigue el
+  // 400 de la edición; con él, ver «la edición que registra una actualización» (spec 2026-12-04-editar-cargado-en-el-portal, 4.1)
+  it('editar cambiando a la vez la carga y la próxima, sin la marca, da 400 con el mensaje de la edición; cambiando una sola, no', async () => {
     const guardado = { ultima: '2026-01-10', proxima: enMeses(1) };
     const id = await cargarDataset(guardado);
     await esperar400(await editar(id, { ultima_actualizacion: sumarDias(HOY, -1), proxima_actualizacion: enMeses(3) }),
@@ -646,6 +670,252 @@ describe('PUT /datasets/:id: valida solo lo que cambia', () => {
     const proxima = await editar(soloLaProxima, { ultima_actualizacion: guardado.ultima, proxima_actualizacion: enMeses(3) });
     assert.equal(proxima.status, 200, JSON.stringify(proxima.body));
     assert.equal((await cambioEnDb(proxima.body.data.cambio_pendiente_id)).datos_nuevos.proxima_actualizacion, enMeses(3));
+  });
+});
+
+// Una edición que mueve a la vez «Cargado en el portal» y la próxima registra una actualización (spec
+// 2026-12-04-editar-cargado-en-el-portal, 4.1, 4.2 y 4.4): con el true literal de registra_actualizacion se valida como
+// «Registrar actualización», con el estado final del dataset (lo que llega o, si no llega, lo guardado), después de todo lo
+// que la edición valida siempre, y crea un solo cambio con la ficha, la marca, la recepción y el origen
+describe('PUT /datasets/:id: la edición que registra una actualización', () => {
+  const MENSAJE_REGISTRO = 'Solicitud de actualización enviada. Pendiente de aprobación por otro administrador.';
+  const MENSAJE_EDICION = 'Solicitud de edición enviada. Pendiente de aprobación por otro administrador.';
+  const ERROR_FALTA_DATOS_AL = 'Falta Datos al: la fecha a la que son los datos que llegaron';
+  const ERROR_DATOS_AL_EJERCICIO = 'En un presupuesto, Datos al tiene que ser el 31/12 del ejercicio publicado';
+  const GUARDADO = { ultima: '2026-01-10', proxima: enMeses(1), datosAl: enMeses(-2) };
+  const CARGA = sumarDias(HOY, -1);
+  const RECIBIDO = sumarDias(HOY, -2);
+  // Lo que manda el formulario cuando la edición registra: las dos fechas movidas, Datos al, la marca, la recepción y el origen
+  const registra = (extra = {}) => ({
+    ultima_actualizacion: CARGA, datos_al: enMeses(-1), proxima_actualizacion: enMeses(3),
+    registra_actualizacion: true, recibido_el: RECIBIDO, origen_datos: 'area', ...extra
+  });
+  // Lo que un registro suma a la ficha: las tres fechas, la recepción, el origen y la marca
+  const DEL_REGISTRO = ['ultima_actualizacion', 'datos_al', 'proxima_actualizacion', 'recibido_el', 'origen_datos', 'registro_actualizacion'];
+  const sinLoDelRegistro = (datos) => Object.keys(datos).filter(campo => !DEL_REGISTRO.includes(campo)).sort();
+
+  it('registra con el true literal: un solo cambio con la ficha, la marca, la recepción y el origen', async () => {
+    const id = await cargarDataset(GUARDADO);
+    const titulo = `${PREFIJO_TEST} edita y registra`;
+    const res = await editar(id, registra({ titulo }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.message, MENSAJE_REGISTRO);
+    assert.equal(await pendientesDe(id), 1);
+
+    const cambio = await cambioEnDb(res.body.data.cambio_pendiente_id);
+    const { datos_nuevos: nuevos, datos_anteriores: anteriores } = cambio;
+    assert.strictEqual(nuevos.registro_actualizacion, true);
+    assert.equal(nuevos.recibido_el, RECIBIDO);
+    assert.strictEqual(nuevos.origen_datos, 'area');
+    assert.equal(nuevos.titulo, titulo);
+    assert.deepEqual([nuevos.ultima_actualizacion, nuevos.datos_al, nuevos.proxima_actualizacion], [CARGA, enMeses(-1), enMeses(3)]);
+    // Las fechas anteriores, como 'AAAA-MM-DD' sin hora (como «Registrar actualización»): la próxima anterior es el
+    // vencimiento del historial y no puede depender de la zona horaria del servidor
+    assert.deepEqual([anteriores.ultima_actualizacion, anteriores.datos_al, anteriores.proxima_actualizacion],
+      ['2026-01-10', enMeses(-2), enMeses(1)]);
+
+    // Fuera de lo del registro, el cambio trae justo la ficha: si el formulario suma un campo y no se agrega a
+    // CAMPOS_DE_LA_FICHA, la regla del cambio mixto no lo vería y la nota de auditoría y Mi Perfil lo esconderían
+    assert.deepEqual(sinLoDelRegistro(nuevos), [...CAMPOS_DE_LA_FICHA].sort());
+    assert.deepEqual(sinLoDelRegistro(anteriores), [...CAMPOS_DE_LA_FICHA].sort());
+    // Con la forma guardada, la regla del cambio mixto ve solo lo que cambió de la ficha
+    assert.deepEqual(otrosCambiosDelRegistro({ tipo_cambio: 'editar', ...cambio }), ['titulo']);
+  });
+
+  it('aprobarlo escribe el historial con el vencimiento anterior', async () => {
+    const id = await cargarDataset(GUARDADO);
+    const titulo = `${PREFIJO_TEST} registra y se aprueba`;
+    const res = await editar(id, registra({ titulo }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const cambioId = res.body.data.cambio_pendiente_id;
+
+    const aprobacion = await aprobar(cambioId);
+    assert.equal(aprobacion.status, 200, JSON.stringify(aprobacion.body));
+    assert.deepEqual(await historialDe(id), [{
+      fecha_actualizacion: CARGA,
+      usuario_id: usuarios.adminA.id,
+      notas: null,
+      cambio_id: cambioId,
+      vencimiento: enMeses(1),
+      datos_al: enMeses(-1),
+      recibido_el: RECIBIDO,
+      proxima_nueva: enMeses(3)
+    }]);
+    assert.deepEqual(await fechasEnDb(id), { titulo, ultima: CARGA, datos_al: enMeses(-1), proxima: enMeses(3), tipo_pedido: null });
+  });
+
+  it('en interna el origen queda null aunque llegue uno válido', async () => {
+    for (const origen of ['area', 'fuente_publica', undefined]) {
+      const id = await cargarDataset({ ...GUARDADO, gestion: 'interna' });
+      const res = await editar(id, registra({ origen_datos: origen }));
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const nuevos = (await cambioEnDb(res.body.data.cambio_pendiente_id)).datos_nuevos;
+      assert.strictEqual(nuevos.registro_actualizacion, true);
+      assert.ok(Object.hasOwn(nuevos, 'origen_datos'), JSON.stringify(nuevos));
+      assert.strictEqual(nuevos.origen_datos, null);
+    }
+  });
+
+  it('los 400 del registro, en su orden', async () => {
+    const id = await cargarDataset(GUARDADO);
+    // Primero, todo lo que la edición valida siempre: una carga posterior a hoy va antes que un origen que no es un origen
+    await esperar400(await editar(id, registra({ ultima_actualizacion: sumarDias(HOY, 1), origen_datos: 'otro' })),
+      `La fecha de carga en el portal no puede ser posterior a hoy (${formatoCorto(HOY)})`, id);
+
+    // 0. Un origen que no es un origen, antes que todo lo del registro, también en interna
+    await esperar400(await editar(id, registra({ origen_datos: 'otro', datos_al: '', recibido_el: undefined })), MENSAJE_ORIGEN_INVALIDO, id);
+    const interno = await cargarDataset({ ...GUARDADO, gestion: 'interna' });
+    await esperar400(await editar(interno, registra({ origen_datos: 'otro' })), MENSAJE_ORIGEN_INVALIDO, interno);
+
+    // 1. Datos al final: con valor (antes que la carga anterior y la recepción)...
+    for (const datosAl of ['', null]) {
+      await esperar400(await editar(id, registra({ datos_al: datosAl, ultima_actualizacion: '2026-01-09', recibido_el: undefined })),
+        ERROR_FALTA_DATOS_AL, id);
+    }
+    const sinDatosAl = await cargarDataset({ ...GUARDADO, datosAl: null });
+    await esperar400(await editar(sinDatosAl, registra({ datos_al: undefined })), ERROR_FALTA_DATOS_AL, sinDatosAl);
+    // ... y, aunque no se toque, con las reglas del modal: uno guardado que no es fin de mes no pasa
+    const conDatosAlMalo = await cargarDataset({ ...GUARDADO, datosAl: '2026-09-15' });
+    for (const datosAl of [undefined, '2026-09-15']) {
+      await esperar400(await editar(conDatosAlMalo, registra({ datos_al: datosAl })), ERROR_DATOS_AL_FIN_DE_MES, conDatosAlMalo);
+    }
+
+    // 2. La carga, no anterior a la guardada (antes que la recepción)
+    await esperar400(await editar(id, registra({ ultima_actualizacion: '2026-01-09', recibido_el: undefined })),
+      mensajeCargaAnterior('2026-01-10'), id);
+
+    // 3. La recepción: obligatoria, no posterior a hoy ni a la carga (antes que el origen)
+    for (const recibido of [undefined, null, '']) {
+      await esperar400(await editar(id, registra({ recibido_el: recibido, origen_datos: undefined })), MENSAJE_FALTA_RECIBIDO, id);
+    }
+    await esperar400(await editar(id, registra({ recibido_el: sumarDias(HOY, 1), origen_datos: undefined })),
+      `La fecha de recepción no puede ser posterior a hoy (${formatoCorto(HOY)})`, id);
+    const carga = sumarDias(HOY, -5);
+    const recibido = sumarDias(HOY, -3);
+    await esperar400(await editar(id, registra({ ultima_actualizacion: carga, recibido_el: recibido, origen_datos: undefined })),
+      `La fecha de recepción (${formatoCorto(recibido)}) no puede ser posterior a la de carga en el portal (${formatoCorto(carga)})`, id);
+
+    // 4. En externa, el origen
+    for (const origen of [undefined, null, '']) {
+      await esperar400(await editar(id, registra({ origen_datos: origen })), MENSAJE_FALTA_ORIGEN, id);
+    }
+  });
+
+  it('la gestión final manda', async () => {
+    // Un interno que pasa a externo en la misma edición tiene que decir quién entregó los datos
+    const interno = await cargarDataset({ ...GUARDADO, gestion: 'interna' });
+    await esperar400(await editar(interno, registra({ tipo_gestion: 'externa', requiere_nota: 1, origen_datos: undefined })),
+      MENSAJE_FALTA_ORIGEN, interno);
+    const aExterno = await editar(interno, registra({ tipo_gestion: 'externa', requiere_nota: 1, origen_datos: 'fuente_publica' }));
+    assert.equal(aExterno.status, 200, JSON.stringify(aExterno.body));
+    const nuevos = (await cambioEnDb(aExterno.body.data.cambio_pendiente_id)).datos_nuevos;
+    assert.deepEqual([nuevos.tipo_gestion, nuevos.origen_datos], ['externa', 'fuente_publica']);
+
+    // Un externo que pasa a interno no lo pide, y queda null aunque llegue
+    const externo = await cargarDataset(GUARDADO);
+    const aInterno = await editar(externo, registra({ tipo_gestion: 'interna', origen_datos: 'area' }));
+    assert.equal(aInterno.status, 200, JSON.stringify(aInterno.body));
+    assert.strictEqual((await cambioEnDb(aInterno.body.data.cambio_pendiente_id)).datos_nuevos.origen_datos, null);
+  });
+
+  it('el tipo de pedido final manda: Datos al se valida con el de la edición', async () => {
+    // Un Datos al guardado de mitad de año, sin tocar, pasa con el tipo de siempre y no con un presupuesto
+    const id = await cargarDataset({ ...GUARDADO, datosAl: '2026-06-30' });
+    await esperar400(await editar(id, registra({ datos_al: undefined, tipo_pedido: 'ejercicio' })), ERROR_DATOS_AL_EJERCICIO, id);
+    const res = await editar(id, registra({ datos_al: undefined }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal((await cambioEnDb(res.body.data.cambio_pendiente_id)).datos_nuevos.datos_al, '2026-06-30');
+  });
+
+  // La frecuencia de la edición, no la guardada. Lo único del registro que depende de ella es si es Eventual: el tipo
+  // sugerido cambia con los meses, pero Datos al solo se valida distinto en un presupuesto (topeDatosAl), que nunca es
+  // sugerido. Un Eventual (sin próxima) que pasa a una frecuencia con meses en la edición que registra: con la frecuencia
+  // guardada daría «la próxima tiene que ir vacía»
+  it('la frecuencia final manda', async () => {
+    const medioAnio = await idDeFrecuencia('Cada medio año');
+    // El uso real: un interno que pasa de «Cada dos años» a «Cada medio año» en la misma edición
+    const interno = await cargarDataset({ ...GUARDADO, gestion: 'interna', frecuencia: 'Cada dos años' });
+    const res = await editar(interno, registra({ frecuencia_id: medioAnio }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const nuevos = (await cambioEnDb(res.body.data.cambio_pendiente_id)).datos_nuevos;
+    assert.deepEqual([nuevos.frecuencia_id, nuevos.registro_actualizacion], [medioAnio, true]);
+
+    // Un Eventual que deja de serlo: registra, y como no tenía próxima, el historial queda sin vencimiento
+    const eventual = await cargarDataset({ ...GUARDADO, frecuencia: 'Eventual', proxima: null });
+    const deEventual = await editar(eventual, registra({ frecuencia_id: medioAnio }));
+    assert.equal(deEventual.status, 200, JSON.stringify(deEventual.body));
+    const cambioId = deEventual.body.data.cambio_pendiente_id;
+    const cambio = await cambioEnDb(cambioId);
+    assert.deepEqual([cambio.datos_nuevos.frecuencia_id, cambio.datos_nuevos.registro_actualizacion], [medioAnio, true]);
+    assert.equal(cambio.datos_anteriores.proxima_actualizacion, null);
+    assert.equal((await aprobar(cambioId)).status, 200);
+    const [fila] = await historialDe(eventual);
+    assert.deepEqual([fila.cambio_id, fila.vencimiento, fila.proxima_nueva], [cambioId, null, enMeses(3)]);
+  });
+
+  it('una recepción que no es una fecha, o que no es un texto, da 400 con el mensaje del formato', async () => {
+    const id = await cargarDataset(GUARDADO);
+    for (const recibido of ['04/12/2026', 20261204]) {
+      await esperar400(await editar(id, registra({ recibido_el: recibido })),
+        'La fecha de recepción tiene que ser una fecha válida (AAAA-MM-DD)', id);
+    }
+  });
+
+  it('sin carga guardada, poner carga y mover la próxima registra', async () => {
+    const id = await cargarDataset({ ...GUARDADO, ultima: null });
+    // Sin carga guardada no hay control de carga anterior: cualquier fecha pasada vale
+    const res = await editar(id, registra({ ultima_actualizacion: '2025-03-15', datos_al: '2025-02-28', recibido_el: '2025-03-14' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.message, MENSAJE_REGISTRO);
+    const { datos_nuevos: nuevos, datos_anteriores: anteriores } = await cambioEnDb(res.body.data.cambio_pendiente_id);
+    assert.strictEqual(nuevos.registro_actualizacion, true);
+    assert.equal(nuevos.ultima_actualizacion, '2025-03-15');
+    assert.deepEqual([anteriores.ultima_actualizacion, anteriores.proxima_actualizacion], [null, enMeses(1)]);
+  });
+
+  it('sin el true literal sigue el 400 de hoy', async () => {
+    const id = await cargarDataset(GUARDADO);
+    // La pestaña con la página anterior no manda la marca; un texto, un número u otro valor tampoco valen
+    for (const pide of [undefined, 'true', 1, false, null, 'si']) {
+      await esperar400(await editar(id, registra({ registra_actualizacion: pide })), MENSAJE_EDICION_REGISTRA, id);
+    }
+    // Vaciar la carga mientras se mueve la próxima no es una carga nueva, aunque traiga la marca
+    for (const vacia of ['', null]) {
+      await esperar400(await editar(id, registra({ ultima_actualizacion: vacia })), MENSAJE_EDICION_REGISTRA, id);
+    }
+    // Pasar a Eventual (que vacía la próxima) moviendo la carga, tampoco
+    const eventual = await idDeFrecuencia('Eventual');
+    await esperar400(await editar(id, registra({ frecuencia_id: eventual, tipo_pedido: 'eventual', proxima_actualizacion: '' })),
+      MENSAJE_EDICION_REGISTRA, id);
+  });
+
+  it('con una sola fecha movida, la marca se ignora', async () => {
+    // Corregir la carga hacia atrás sigue siendo posible: no es un registro y no se frena
+    const id = await cargarDataset(GUARDADO);
+    const res = await editar(id, {
+      ultima_actualizacion: '2026-01-05', proxima_actualizacion: GUARDADO.proxima,
+      registra_actualizacion: true, recibido_el: '2026-01-04', origen_datos: 'area'
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.message, MENSAJE_EDICION);
+    const cambio = await cambioEnDb(res.body.data.cambio_pendiente_id);
+    assert.equal(cambio.datos_nuevos.ultima_actualizacion, '2026-01-05');
+    for (const campo of ['registro_actualizacion', 'recibido_el', 'origen_datos']) {
+      assert.ok(!Object.hasOwn(cambio.datos_nuevos, campo), campo);
+    }
+    // Las fechas anteriores de una edición que no registra quedan como siempre (el instante que guarda la edición)
+    assert.match(cambio.datos_anteriores.ultima_actualizacion, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal((await aprobar(res.body.data.cambio_pendiente_id)).status, 200);
+    assert.deepEqual(await historialDe(id), []);
+
+    // Mover solo la próxima, con un origen que no es un origen: también se ignora
+    const otro = await cargarDataset(GUARDADO);
+    const proxima = await editar(otro, {
+      ultima_actualizacion: GUARDADO.ultima, proxima_actualizacion: enMeses(3), registra_actualizacion: true, origen_datos: 'otro'
+    });
+    assert.equal(proxima.status, 200, JSON.stringify(proxima.body));
+    const nuevos = (await cambioEnDb(proxima.body.data.cambio_pendiente_id)).datos_nuevos;
+    for (const campo of ['registro_actualizacion', 'recibido_el', 'origen_datos']) assert.ok(!Object.hasOwn(nuevos, campo), campo);
   });
 });
 

@@ -247,3 +247,57 @@ describe('comparación de las fechas nuevas', () => {
     ]);
   });
 });
+
+// Un registro hecho por la edición en el que además cambia algún campo de la ficha (spec 2026-12-04-editar-cargado-en-el-portal,
+// 4.5): las dos listas y el detalle traen con_otros_cambios, con el que Mi Perfil dice «Actualización registrada, con otros
+// cambios». Los datos se leen de la base como texto JSON y se comparan ya parseados
+describe('con_otros_cambios en las listas y el detalle', () => {
+  const FICHA = Object.freeze({ titulo: '[TEST] Ficha', frecuencia_id: 6, url_dataset: 'https://datos.ejemplo.test/dataset/ficha', formatos: [1, 2] });
+  const FECHAS_ANTERIORES = Object.freeze({ ultima_actualizacion: '2026-07-10', datos_al: '2026-06-30', proxima_actualizacion: '2026-10-31' });
+  const FECHAS_NUEVAS = Object.freeze({
+    ultima_actualizacion: '2026-10-14', datos_al: '2026-09-30', proxima_actualizacion: '2027-01-31', recibido_el: '2026-10-13',
+    origen_datos: 'area', registro_actualizacion: true
+  });
+  const nuevoDataset = (titulo) => crearDataset({ titulo, vencimiento: '2026-10-31' });
+  const registroDeLaEdicion = async (titulo, despues) => insertarCambio({
+    tipo: 'editar', clave: 'adminA', datasetId: await nuevoDataset(titulo),
+    anteriores: { ...FICHA, ...FECHAS_ANTERIORES },
+    nuevos: { ...FICHA, ...despues, ...FECHAS_NUEVAS }
+  });
+  // Cada caso, propuesto por adminA
+  const proponerCasos = async () => ({
+    // Cambia la URL: un cambio mixto
+    mixto: await registroDeLaEdicion('[TEST] Dataset con cambio mixto', { url_dataset: 'https://datos.ejemplo.test/dataset/otra' }),
+    // La ficha igual (los formatos en otro orden): un registro sin otros cambios
+    igual: await registroDeLaEdicion('[TEST] Dataset con la ficha igual', { formatos: [2, 1] }),
+    // «Registrar actualización»: no trae los campos de la ficha
+    modal: await insertarCambio({
+      tipo: 'editar', clave: 'adminA', datasetId: await nuevoDataset('[TEST] Dataset del modal'),
+      anteriores: { ...FECHAS_ANTERIORES }, nuevos: { ...FECHAS_NUEVAS, notas: null }
+    }),
+    edicion: (await proponerEdicion('adminA')).id,
+    alta: await insertarCambio({ tipo: 'crear', clave: 'adminA', nuevos: { titulo: '[TEST] Alta' } }),
+    baja: await proponerBaja('adminA')
+  });
+  const ESPERADO = Object.freeze({ mixto: true, igual: false, modal: false, edicion: false, alta: false, baja: false });
+  const deCadaCaso = (ids, cambios) => Object.fromEntries(Object.entries(ids)
+    .map(([caso, id]) => [caso, cambios.find(c => c.id === id).con_otros_cambios]));
+
+  it('true solo en el registro mixto, en Para revisar, en Mis cambios y en el detalle', async () => {
+    const ids = await proponerCasos();
+    assert.deepEqual(deCadaCaso(ids, await lista('para-revisar', 'adminB')), ESPERADO);
+    assert.deepEqual(deCadaCaso(ids, await lista('mis-cambios', 'adminA')), ESPERADO);
+    for (const [caso, id] of Object.entries(ids)) {
+      assert.equal((await detalle(id, 'adminB')).con_otros_cambios, ESPERADO[caso], caso);
+    }
+  });
+
+  it('la comparación del registro mixto sigue mostrando todos los campos que cambian, con la marca en los datos nuevos', async () => {
+    const { mixto } = await proponerCasos();
+    const cambio = await detalle(mixto, 'adminB');
+    assert.deepEqual(cambio.campos_modificados.map(c => c.campo), [
+      'Datos al', 'Cargado en el portal', 'Recibido el', 'Origen de los datos', 'Proxima Actualizacion', 'URL en Portal'
+    ]);
+    assert.equal(cambio.datos_nuevos.registro_actualizacion, true);
+  });
+});

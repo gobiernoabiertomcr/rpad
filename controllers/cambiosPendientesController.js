@@ -9,7 +9,7 @@ import { permisoParaAuditar, quienesAuditan, MENSAJE_SITUACION_CAMBIADA } from '
 import { esFechaIso, hoyArgentina } from '../services/notasDigitalesCalendario.js';
 import { esFinDeMes, NOMBRES_TIPO_PEDIDO } from '../services/fechasDatasetReglas.js';
 import { textoRequiereNota } from '../services/requiereNotaReglas.js';
-import { textoOrigen } from '../services/registroReglas.js';
+import { textoOrigen, CAMPOS_DE_FECHA, esCambioMixto } from '../services/registroReglas.js';
 
 // ¿Quien pide puede aprobar o rechazar hoy este cambio? (spec 2026-10-15-dias-habiles-licencias-auditoria, 8.2, y spec
 // 2026-10-20-editor-sin-responsabilidad): un auditor siempre; un editor, de respaldo o, el cambio de un auditor, sin
@@ -78,9 +78,10 @@ const enriquecerDatos = (datos, catalogos) => {
 };
 
 // Las fechas se comparan por el día. Al proponer un cambio, las guardadas llegan con hora ("2026-03-15T03:00:00.000Z") y las
-// editadas sin ella ("2026-03-15"): el día es el de los primeros 10 caracteres (igual que valorComparable de
-// services/notasDigitalesContenido.js, que arma la comparación de las notas de auditoría)
-const CAMPOS_DE_FECHA = ['ultima_actualizacion', 'datos_al', 'proxima_actualizacion', 'recibido_el'];
+// editadas sin ella ("2026-03-15"): el día es el de los primeros 10 caracteres, como en valorComparable de
+// services/registroReglas.js, de donde vienen las fechas (CAMPOS_DE_FECHA). La comparación no es la misma, a propósito: Mi
+// Perfil compara los textos que ya armó calcularCambios, con sus claves (los nombres de catálogo, «Requiere nota DGMIT» y el
+// origen como texto, lo vacío como ''), y valorComparable, los valores guardados (un texto en blanco, por ejemplo, es vacío)
 const comparable = (key, texto) => (CAMPOS_DE_FECHA.includes(key) ? texto.slice(0, 10) : texto);
 
 /**
@@ -189,17 +190,23 @@ const fechaQueNoEsFinDeMes = (nuevos, anteriores) => {
 };
 
 /**
- * Una fila de cambios_pendientes con sus datos parseados y enriquecidos con los nombres de catálogo, y los campos que
- * cambiaron (solo en una edición; en un alta o una baja, null). La usan el detalle y las dos listas de Mi Perfil.
+ * Una fila de cambios_pendientes con sus datos parseados y enriquecidos con los nombres de catálogo, los campos que
+ * cambiaron (solo en una edición; en un alta o una baja, null) y con_otros_cambios: si es un registro de actualización en el
+ * que además cambia algún campo de la ficha (spec 2026-12-04-editar-cargado-en-el-portal, 4.5), para que Mi Perfil diga
+ * «Actualización registrada, con otros cambios» sin recalcularlo. La usan el detalle y las dos listas de Mi Perfil.
  */
 const detallarCambio = (fila, catalogos) => {
-  const datosNuevos = enriquecerDatos(parsearDatos(fila.datos_nuevos), catalogos);
-  const datosAnteriores = enriquecerDatos(fila.datos_anteriores ? parsearDatos(fila.datos_anteriores) : null, catalogos);
+  const nuevos = parsearDatos(fila.datos_nuevos);
+  const anteriores = fila.datos_anteriores ? parsearDatos(fila.datos_anteriores) : null;
+  const datosNuevos = enriquecerDatos(nuevos, catalogos);
+  const datosAnteriores = enriquecerDatos(anteriores, catalogos);
   return {
     ...fila,
     datos_nuevos: datosNuevos,
     datos_anteriores: datosAnteriores,
-    campos_modificados: fila.tipo_cambio === 'editar' && datosAnteriores && datosNuevos ? calcularCambios(datosAnteriores, datosNuevos) : null
+    campos_modificados: fila.tipo_cambio === 'editar' && datosAnteriores && datosNuevos ? calcularCambios(datosAnteriores, datosNuevos) : null,
+    // Sobre los datos parseados, como los guardó la propuesta, y no sobre los enriquecidos
+    con_otros_cambios: esCambioMixto({ tipo_cambio: fila.tipo_cambio, datos_nuevos: nuevos, datos_anteriores: anteriores })
   };
 };
 
@@ -578,7 +585,8 @@ export const aprobarCambio = async (req, res) => {
       }
 
       // Un registro de actualización queda en el historial, con sus fechas (spec 2026-10-17-fechas-datasets, 10.1). La
-      // marca solo la pone POST /datasets/:id/actualizar: los registros de la forma vieja se aprueban sin historial.
+      // marca la ponen POST /datasets/:id/actualizar y la edición que mueve a la vez la carga y la próxima (spec
+      // 2026-12-04-editar-cargado-en-el-portal, 4.2): los registros de la forma vieja se aprueban sin historial.
       // vencimiento es la próxima que se cumplió (la anterior del cambio) y usuario_id, quien lo propuso. La carga
       // siempre viene en un registro; si un cambio cargado por SQL no la trae, cuenta el día de la aprobación
       if (datosNuevos.registro_actualizacion === true) {

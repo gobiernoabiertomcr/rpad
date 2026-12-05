@@ -21,6 +21,8 @@ import { estadoDelCorreoDelDatoQuincena } from '../services/datoQuincenaCorreo.j
 import { alertaSinEstadoDelCorreo } from '../services/datoQuincenaCorreoReglas.js';
 import { alertaSinEstadoDeEventos } from '../services/miEspacioEventosReglas.js';
 import { leerCalendario } from '../services/feriadosDatos.js';
+import { jsonDe } from '../services/auditoriaService.js';
+import { esCambioMixto } from '../services/registroReglas.js';
 
 const TIPOS = ['aviso', 'reiteracion'];
 // El libro también filtra las notas de autorización y las de auditoría (spec 2026-10-15, 7.2 y 10.4)
@@ -166,20 +168,24 @@ export const obtenerNota = async (req, res) => {
     // Los cambios que incluye una nota de auditoría (spec 2026-10-15, 10.4). El título es el del dataset o, en un alta, el
     // propuesto (se arma acá y no con COALESCE en SQL: datos_nuevos tiene otra intercalación que datasets.titulo).
     // registro_actualizacion: la marca de un registro de actualización (spec 2026-10-17-fechas-datasets, 9), para que el
-    // Libro diga "Actualización" como la nota
+    // Libro diga "Actualización" como la nota; con_otros_cambios: si en ese registro además cambia algún campo de la ficha
+    // (spec 2026-12-04-editar-cargado-en-el-portal, 4.5), para que diga "Actualización, con otros cambios". Los datos del
+    // cambio no se mandan: solo las dos marcas
     const [filasCambios] = await pool.query(
-      `SELECT k.cambio_id, k.seccion, cp.tipo_cambio, cp.estado, d.titulo AS dataset_titulo, cp.datos_nuevos
+      `SELECT k.cambio_id, k.seccion, cp.tipo_cambio, cp.estado, d.titulo AS dataset_titulo, cp.datos_nuevos, cp.datos_anteriores
        FROM notas_digitales_cambios k
        JOIN cambios_pendientes cp ON cp.id = k.cambio_id
        LEFT JOIN datasets d ON d.id = cp.dataset_id
        WHERE k.nota_id = ? ORDER BY k.seccion, cp.created_at, cp.id`, [id]
     );
-    const cambios = filasCambios.map(({ dataset_titulo: tituloDataset, datos_nuevos: datosNuevos, ...cambio }) => {
-      const datos = typeof datosNuevos === 'string' ? JSON.parse(datosNuevos) : datosNuevos;
+    const cambios = filasCambios.map(({ dataset_titulo: tituloDataset, datos_nuevos: nuevos, datos_anteriores: anteriores, ...cambio }) => {
+      const datosNuevos = jsonDe(nuevos);
+      const datosAnteriores = jsonDe(anteriores);
       return {
         ...cambio,
-        titulo: tituloDataset ?? datos?.titulo ?? null,
-        registro_actualizacion: cambio.tipo_cambio === 'editar' && datos?.registro_actualizacion === true
+        titulo: tituloDataset ?? datosNuevos?.titulo ?? null,
+        registro_actualizacion: cambio.tipo_cambio === 'editar' && datosNuevos?.registro_actualizacion === true,
+        con_otros_cambios: esCambioMixto({ tipo_cambio: cambio.tipo_cambio, datos_nuevos: datosNuevos, datos_anteriores: datosAnteriores })
       };
     });
     res.json({ success: true, data: { ...nota, tiene_anexo: Boolean(nota.tiene_anexo), espera_firma: Boolean(nota.espera_firma), datasets, cambios } });

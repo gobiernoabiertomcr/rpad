@@ -212,6 +212,14 @@
         .gdat-portal { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 12px; }
         .gdat-portal .gdat-ayuda { margin: 0; }
 
+        /* La edición que registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 4.3, como la maqueta aprobada):
+           el recuadro celeste. Adentro, la ayuda va en --pf-texto: --pf-suave sobre el celeste queda en 4,26:1 */
+        .gdat-registro { border: 1px solid #BFD5EA; background: var(--pf-azul-fondo); border-radius: 10px; padding: 12px 14px 10px; margin: 0 0 14px; }
+        .gdat-registro-titulo { display: flex; gap: 8px; align-items: center; margin: 0 0 4px; font-weight: 600; color: var(--pf-azul); font-size: 0.9rem; }
+        .gdat-registro-titulo svg { flex: none; }
+        .gdat-registro .fila { margin-bottom: 4px; }
+        .gdat-registro .gdat-ayuda { color: var(--pf-texto); }
+
         /* Los formatos: botones que se aprietan (aria-pressed), con el check a la vista solo en los elegidos */
         .gdat-formatos { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid var(--pf-linea); border-radius: 10px; background: var(--pf-sutil); margin-bottom: 8px; min-height: 48px; }
         .gdat-formato { font: inherit; font-size: 0.8rem; display: inline-flex; gap: 6px; align-items: center; padding: 6px 12px; border: 1px solid var(--pf-borde-campo); border-radius: 999px; background: #fff; color: var(--pf-texto); cursor: pointer; }
@@ -601,7 +609,7 @@
                         <div>
                             <label for="ultima_actualizacion">Cargado en el portal el</label>
                             <input type="date" id="ultima_actualizacion">
-                            <!-- La edición no registra actualizaciones: si cambian la carga y la próxima, admin.js avisa acá -->
+                            <!-- El error de «Cargado en el portal el»: la edición que mueve las dos fechas dejando una vacía, o la carga anterior de la edición que registra -->
                             <p class="gdat-error" id="form-error-edicion" role="alert" hidden></p>
                         </div>
                     </div>
@@ -624,6 +632,25 @@
                             <p class="gdat-ayuda" id="form-aviso-eventual" hidden></p>
                             <p class="gdat-error" id="form-error-proxima" role="alert" hidden></p>
                         </div>
+                    </div>
+                    <!-- La edición que mueve a la vez la carga y la próxima registra una actualización: admin.js muestra el recuadro.
+                         Sin required: oculto no puede frenar el envío -->
+                    <div class="gdat-registro" id="form-registro" hidden>
+                        <p class="gdat-registro-titulo"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>Esta edición registra una actualización</p>
+                        <p class="gdat-ayuda gdat-arriba" id="form-registro-texto"></p>
+                        <div class="fila">
+                            <div id="form-campo-origen" hidden>
+                                <label for="form-origen">¿Quién entregó los datos? <span class="gdat-obligatorio" aria-hidden="true">*</span></label>
+                                <select id="form-origen" aria-required="true"></select>
+                            </div>
+                            <div>
+                                <label for="form-recibido" id="form-rotulo-recibido">Recibido el</label>
+                                <input type="date" id="form-recibido" aria-required="true">
+                            </div>
+                        </div>
+                        <p class="gdat-error" id="form-error-registro" role="alert" hidden></p>
+                        <p class="gdat-ayuda">Si solo corregís un error de tipeo, cambiá una fecha por vez: así no se cierra el ciclo.</p>
+                        <!-- Fin del recuadro del registro -->
                     </div>
                     <div class="campo">
                         <label for="que_se_solicita">Qué se solicita</label>
@@ -842,7 +869,7 @@
     <script src="js/auth.js?v=20261204"></script>
     <script src="js/main.js?v=20261204"></script>
     <script src="js/api.js?v=20261204"></script>
-    <script src="js/admin-fechas.js?v=20261129"></script>
-    <script src="js/admin.js?v=20261129"></script>
+    <script src="js/admin-fechas.js?v=20261204"></script>
+    <script src="js/admin.js?v=20261204"></script>
 </body>
 </html>

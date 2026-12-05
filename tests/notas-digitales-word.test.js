@@ -412,6 +412,21 @@ describe('bloquesDeNotaDigital: el HTML que arma hoy renderHtml', () => {
     datos_nuevos: { eliminado: true }, datos_anteriores: { titulo: 'Dataset a dar de baja', tipo_gestion: 'externa' },
     solicitado: { numero: 3, anio: 2026, fecha: '2026-10-26', reiteraciones: 0 }
   };
+  // Un registro hecho por la edición que además cambia la frecuencia (spec 2026-12-04-editar-cargado-en-el-portal, 4.5): el
+  // cambio mixto suma filas al detalle, en la misma tabla
+  const FICHA_MIXTA = { titulo: '[TEST] Dataset mixto', frecuencia_id: 6, url_dataset: 'https://datos.ejemplo.test/dataset/mixto' };
+  const MIXTO = {
+    ...PROPONE, id: 3, tipo_cambio: 'editar', dataset_titulo: '[TEST] Dataset mixto', fecha_propuesta: '2026-10-28',
+    datos_anteriores: { ...FICHA_MIXTA, ultima_actualizacion: '2026-04-10', datos_al: '2026-03-31', proxima_actualizacion: '2026-10-31' },
+    datos_nuevos: {
+      ...FICHA_MIXTA, frecuencia_id: 5, ultima_actualizacion: '2026-10-27', datos_al: '2026-09-30', proxima_actualizacion: '2027-04-30',
+      recibido_el: '2026-10-26', origen_datos: null, registro_actualizacion: true
+    }
+  };
+  const auditoriaMixta = (firma) => construirNotaDeAuditoria({
+    numero: 11, anio: 2026, fecha: FECHA, nuevos: [MIXTO], reiterados: [],
+    catalogos: { areas: {}, frecuencias: { 5: 'Cada medio año', 6: 'Anualmente' }, temas: {}, formatos: {} }, firma, config: CONFIG
+  });
   const NOMBRE_DEL_TIPO = { aviso: 'el aviso', reiteracion: 'la reiteración' };
   const NOTAS = [
     ...['aviso', 'reiteracion'].flatMap(tipo => ['interna', 'externa'].map(gestion => [`${NOMBRE_DEL_TIPO[tipo]} de gestión ${gestion}`, (firma) => {
@@ -421,8 +436,15 @@ describe('bloquesDeNotaDigital: el HTML que arma hoy renderHtml', () => {
     ['la auditoría', (firma) => construirNotaDeAuditoria({
       numero: 10, anio: 2026, fecha: FECHA, nuevos: [NUEVO], reiterados: [REITERADO],
       catalogos: { areas: {}, frecuencias: {}, temas: {}, formatos: {} }, firma, config: CONFIG
-    })]
+    })],
+    ['la auditoría con un cambio mixto', auditoriaMixta]
   ];
+
+  it('la auditoría con un cambio mixto: el rótulo y los otros campos llegan al Word', () => {
+    const [cambios, detalle] = tablasDe(bloquesDeNotaDigital(renderHtml(auditoriaMixta(FIRMAS[1]))));
+    assert.ok(textoDe(cambios).includes('[TEST] Dataset mixto Actualización, con otros cambios'), textoDe(cambios));
+    assert.ok(textoDe(detalle).includes('Próxima actualización 31/10/2026 30/04/2027 Frecuencia Anualmente Cada medio año'), textoDe(detalle));
+  });
 
   for (const [nota, armar] of NOTAS) {
     for (const columnas of [1, 2]) {

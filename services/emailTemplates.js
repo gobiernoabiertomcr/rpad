@@ -10,6 +10,7 @@ import { formatoCorto } from './notasDigitalesCalendario.js';
 import { frecuenciaEnNota } from './fechasDatasetReglas.js';
 import { cuandoDelEvento, cuandoCortoDelEvento, cuandoEsElEvento, textoDelEvento } from './miEspacioEventosReglas.js';
 import { diaLargo } from './miEspacioResumen.js';
+import { esCambioMixto, ROTULO_ACTUALIZACION_CON_OTROS } from './registroReglas.js';
 
 // Paleta de los emails
 const COLORES = {
@@ -30,13 +31,17 @@ const COLORES = {
   respaldo: { fondo: '#FBF1DC', borde: '#F0DDB0', texto: '#7A5A14' }
 };
 
+// Un registro de actualización: una edición con la marca registro_actualizacion (esRegistroDeActualizacion)
+const ACTUALIZACION = Object.freeze({ fondo: '#DCEAF7', color: '#24507A', texto: 'Actualización' });
+
 // Etiqueta de cada tipo de cambio; un tipo desconocido va con los colores neutros
 const ETIQUETAS = {
   crear: { fondo: '#DDF1E6', color: '#2E6B4C', texto: 'Crear' },
   editar: { fondo: '#DCEAF7', color: '#24507A', texto: 'Editar' },
   eliminar: { fondo: '#F8E1E1', color: '#8A3434', texto: 'Eliminar' },
-  // Un registro de actualización: una edición con la marca registro_actualizacion (esRegistroDeActualizacion)
-  actualizacion: { fondo: '#DCEAF7', color: '#24507A', texto: 'Actualización' }
+  actualizacion: ACTUALIZACION,
+  // Un registro en el que además cambia algún campo de la ficha (esCambioMixto): la etiqueta de la Actualización, con su texto
+  actualizacion_con_otros: { ...ACTUALIZACION, texto: ROTULO_ACTUALIZACION_CON_OTROS }
 };
 
 const FUENTE = "'Segoe UI', Arial, sans-serif";
@@ -188,14 +193,20 @@ const boton = ({ texto, url }) => `<table role="presentation" width="100%" cells
 // Link del cuerpo o del pie. href y html: ya escapados
 const enlace = (href, html) => `<a href="${href}" style="color: ${COLORES.acento}; text-decoration: none;">${html}</a>`;
 
-// Un registro de actualización (POST /datasets/:id/actualizar) es una edición con la marca registro_actualizacion en
-// datos_nuevos: en los emails es una "Actualización", como en la nota de auditoría, el Libro y Mi Perfil (spec
-// 2026-10-17-fechas-datasets, 9)
+// Un registro de actualización (POST /datasets/:id/actualizar, o una edición que mueve la carga y la próxima) es una edición
+// con la marca registro_actualizacion en datos_nuevos: en los emails es una "Actualización", como en la nota de auditoría, el
+// Libro y Mi Perfil (spec 2026-10-17-fechas-datasets, 9). Si además cambia algún campo de la ficha, es una "Actualización,
+// con otros cambios" (spec 2026-12-04-editar-cargado-en-el-portal, 4.5): el cambio llega con datos_nuevos y
+// datos_anteriores ya parseados (cambiosConCanal y cambiosPendientesParaAdmin)
 const esRegistroDeActualizacion = (c) => c.tipo_cambio === 'editar' && c.datos_nuevos?.registro_actualizacion === true;
+const tipoDeEtiqueta = (c) => {
+  if (esCambioMixto(c)) return 'actualizacion_con_otros';
+  return esRegistroDeActualizacion(c) ? 'actualizacion' : c.tipo_cambio;
+};
 
 // Etiqueta pastel del tipo de cambio en la lista de cambios de los emails (c: el cambio)
 const etiquetaDeTipo = (c) => {
-  const tipo = esRegistroDeActualizacion(c) ? 'actualizacion' : c.tipo_cambio;
+  const tipo = tipoDeEtiqueta(c);
   const { fondo, color, texto } = ETIQUETAS[tipo]
     || { fondo: COLORES.borde, color: COLORES.secundario, texto: tipo.charAt(0).toUpperCase() + tipo.slice(1).toLowerCase() };
   return `<span style="display: inline-block; background-color: ${fondo}; color: ${color}; font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 10px;">${escapeHtml(texto)}</span>`;

@@ -3918,3 +3918,64 @@ describe('el modal de cada tramo (spec 2026-11-07, 5 y 7)', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// La edición que registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 8): las reglas no cambian; estas pruebas
+// atan que el registro que guarda updateDataset cierra el ciclo y le da a Métricas la recepción, el origen y la carga
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('la edición que registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 8)', () => {
+  // Los campos de la ficha que manda el formulario, iguales antes y después salvo el título (un cambio mixto); datos inventados
+  const ficha = (gestion, titulo) => ({
+    titulo, descripcion: '[TEST] Descripción inventada', area_id: 19, frecuencia_id: 5, tema_principal_id: 4, tema_secundario_id: null,
+    url_dataset: 'https://datos.example.com/dataset/prueba', observaciones: null, que_se_solicita: null, tipo_pedido: 'foto',
+    tipo_gestion: gestion, requiere_nota: null, formatos: [1, 2]
+  });
+  // Un externo o un interno que vencía el 31/07/2026 y la edición aprobada el 20/07/2026 que movió la carga y la próxima, como la
+  // guarda updateDataset: los 16 campos del formulario más `recibido_el`, `origen_datos` (null en interna) y la marca, con las tres
+  // fechas anteriores como 'AAAA-MM-DD'. Con `registra` false, la misma edición sin la recepción, el origen ni la marca
+  const conLaEdicion = ({ id = 910, gestion = 'externa', origen = 'area', registra = true } = {}) => solo(
+    { id, titulo: '[TEST] Edición que registra', tipo_gestion: gestion, alta: '2026-01-05 09:00:00', proxima: '2027-01-31', ultima: '2026-07-20', datos_al: '2026-06-30' },
+    {
+      cambios: [cambio({
+        id: 80, creado: '2026-07-20 10:00:00', revisado: '2026-07-20 11:00:00', dataset_id: id,
+        nuevos: {
+          ...ficha(gestion, '[TEST] Edición que registra'),
+          ultima_actualizacion: '2026-07-20', datos_al: '2026-06-30', proxima_actualizacion: '2027-01-31',
+          ...(registra ? { recibido_el: '2026-07-15', origen_datos: origen, registro_actualizacion: true } : {})
+        },
+        anteriores: {
+          ...ficha(gestion, '[TEST] Edición que registra, título viejo'),
+          ultima_actualizacion: '2026-01-05', datos_al: '2025-12-31', proxima_actualizacion: '2026-07-31'
+        }
+      })]
+    }
+  );
+  const cierreDe = (caso) => [caso.venc, caso.inicio, caso.cierre, caso.como, caso.aprobado, caso.recibido, caso.origen, caso.carga, caso.cambio_id];
+
+  it('en externa, cierra el ciclo y el caso trae «Recibido el», el origen y la carga del cambio', () => {
+    const [cerro, abierto] = casosDel(conLaEdicion(), HOY_DE_LAS_METRICAS);
+    assert.deepEqual(cierreDe(cerro),
+      ['2026-07-31', '2026-01-05', '2026-07-20', 'actualizacion', '2026-07-20 11:00:00', '2026-07-15', 'area', '2026-07-20', 80]);
+    assert.equal(cerro.gestion, 'externa');
+    // El ciclo que abre vence en la próxima nueva y todavía no tiene nada de la actualización que lo cierre
+    assert.deepEqual(cierreDe(abierto), ['2027-01-31', '2026-07-20', null, null, null, null, null, null, null]);
+    // Con la fuente pública, también
+    assert.equal(casosDel(conLaEdicion({ origen: 'fuente_publica' }), HOY_DE_LAS_METRICAS)[0].origen, 'fuente_publica');
+  });
+
+  it('en interna, cierra el ciclo con «Recibido el» y la carga, sin origen', () => {
+    const [cerro] = casosDel(conLaEdicion({ id: 911, gestion: 'interna', origen: null }), HOY_DE_LAS_METRICAS);
+    assert.deepEqual(cierreDe(cerro),
+      ['2026-07-31', '2026-01-05', '2026-07-20', 'actualizacion', '2026-07-20 11:00:00', '2026-07-15', null, '2026-07-20', 80]);
+    assert.equal(cerro.gestion, 'interna');
+  });
+
+  it('no queda en «Para completar»; la misma edición sin lo del registro sí', () => {
+    const recibidoDe = (fuentes) => vista(casosDel(fuentes, AL)).para_completar.recibido.map((r) => [r.dataset_id, r.carga, r.falta]);
+    assert.deepEqual(recibidoDe(conLaEdicion()), []);
+    assert.deepEqual(recibidoDe(conLaEdicion({ id: 911, gestion: 'interna', origen: null })), []);
+    // Sin la recepción: cierra el ciclo igual (ciclosDe decide por las fechas), pero falta «Recibido el»
+    assert.deepEqual(recibidoDe(conLaEdicion({ registra: false })), [[910, '2026-07-20', 'recibido']]);
+  });
+});

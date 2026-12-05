@@ -5,6 +5,7 @@ Quién está disponible, por qué canal va cada cambio, la nota de auditoría y 
 Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-10-15-dias-habiles-licencias-auditoria-design.md`
 - `docs/superpowers/specs/2026-10-27-feriados-en-notas-design.md`
+- `docs/superpowers/specs/2026-12-04-editar-cargado-en-el-portal-design.md`
 
 ## Archivos
 
@@ -20,6 +21,14 @@ auditoriaReglas (quién audita cada cambio y por qué canal, puro) y auditoriaSe
 - Recordatorio: solo días hábiles, los cambios propuestos hace una hora o más.
   `created_at` es TIMESTAMP y la base puede estar en UTC: la antigüedad se mide en SQL con `TIMESTAMPDIFF(SECOND, created_at, NOW())` (reloj y zona de la base en los dos extremos), nunca comparando su texto con `ahoraArgentina()`.
 - Nota de auditoría (tipo `auditoria`, sin gestión, numeración del libro): una por día, después de avisos y reiteraciones; nuevos y reiterados a los 5 días hábiles de la última nota; destinatarios `para_auditoria` y `cc_auditoria` de `notas_digitales_config`, con el `cco` general.
+- El tipo de cambio: en la nota de auditoría, Alta, Modificación o Baja (`tipoDelCambio`, `services/notasDigitalesContenido.js`); en el recordatorio de las 14:00, su vista previa en Correos y el aviso a quien propone, Crear, Editar o Eliminar (`etiquetaDeTipo`, `services/emailTemplates.js`).
+  Un registro de actualización (un cambio `editar` con `registro_actualizacion: true`, del modal o de la edición que mueve la carga y la próxima: ver `docs/temas/datasets.md`) es «Actualización» en los dos.
+  Un cambio mixto (`esCambioMixto`, `services/registroReglas.js`: un registro en el que además cambia algún campo de la ficha) es «Actualización, con otros cambios» (`ROTULO_ACTUALIZACION_CON_OTROS`); en los emails, con los colores de la Actualización.
+  Para reconocerlo, los cambios llegan con `datos_nuevos` y `datos_anteriores` parseados (`jsonDe`, `services/auditoriaService.js`; `cambiosConCanal` (auditoriaService) y `cambiosPendientesParaAdmin` (`services/avisosDiariosService.js`)).
+- El detalle de cada cambio en la nota de auditoría (`detalleDelCambio`): de un registro, las cuatro fechas (Datos al, Cargado en el portal, Recibido el y la próxima) con el valor anterior y el nuevo aunque alguna no cambie, con la introducción «Fechas de la actualización registrada, con el valor anterior y el nuevo:».
+  De un cambio mixto, en la misma tabla y debajo de las cuatro fechas, los otros campos que cambian (`otrosCambiosDelRegistro`), como en una modificación, con la introducción «Fechas de la actualización registrada y los demás campos que cambian, con el valor anterior y el nuevo:».
+  La comparación es una sola (`valorComparable`, `services/registroReglas.js`): si la nota muestra la fila de un campo, los emails, Mi Perfil y el Libro dicen que el registro trae otros cambios.
+  Lo ya enviado no cambia: las notas quedan en bytes.
 - Con el calendario (spec 2026-10-27-feriados-en-notas, 3):
   `canalDelCambio` (los 2 días hábiles del primer recordatorio), `seccionDeAuditoria` (los 5 días hábiles entre notas) y `agruparDiasSinAuditor` lo reciben (puras:
   `CALENDARIO_FIJO` si no);

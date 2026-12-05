@@ -462,6 +462,8 @@ const TEXTOS_DEL_PASO1 = Object.freeze({
 });
 // Los textos del servidor (controllers/datasetController.js), sin punto final como todos sus mensajes
 const ERROR_FALTA_DATOS_AL = 'Falta Datos al: la fecha a la que son los datos que llegaron';
+const ERROR_DATOS_AL_FIN_DE_MES = 'Datos al tiene que ser el último día de un mes (febrero, el 28)';
+const ERROR_DATOS_AL_EJERCICIO = 'En un presupuesto, Datos al tiene que ser el 31/12 del ejercicio publicado';
 const ERROR_FALTA_CARGA = 'Falta la fecha de carga en el portal';
 
 // «Recibido el» y el origen de los datos (spec 2026-10-24-metricas-y-reportes, 4): la recepción es obligatoria y, en gestión
@@ -474,6 +476,15 @@ const OPCIONES_ORIGEN = Object.freeze({
   area: 'Los entregó el área',
   fuente_publica: 'Los obtuvo Datos Públicos de una fuente pública'
 });
+
+/**
+ * Una carga anterior a la guardada armaría un ciclo que cierra antes de empezar (spec 2026-12-04-editar-cargado-en-el-portal,
+ * 4.4): la frenan el paso 2 de la ventana y la edición que registra. Copia de mensajeCargaAnterior de
+ * services/registroReglas.js (un test verifica que den lo mismo). `ultima`: la carga guardada, 'AAAA-MM-DD'.
+ */
+function mensajeDeCargaAnterior(ultima) {
+  return `La fecha de carga en el portal no puede ser anterior a la última carga (${fechaCorta(ultima)})`;
+}
 
 // El origen elegido, 'area' o 'fuente_publica', o null si no es ninguno ('' sin elegir, o cualquier otra cosa)
 function origenDelRegistro(valor) {
@@ -552,12 +563,17 @@ function defectoDeDatosAl(dataset, hoy) {
 }
 
 /**
- * El error del paso 1, o null: "Todavía no puede haber datos al dd/mm/aaaa" si pasa del tope (el fin del mes actual; en
- * un ejercicio, el 31/12 del año siguiente). Son las palabras del servidor, que lo vuelve a validar.
+ * El error de "Datos al", o null, con las palabras y el orden de errorDeDatosAl del servidor: sin fecha, ERROR_FALTA_DATOS_AL;
+ * después, que sea fin de mes (febrero en 28) y, en un ejercicio, el 31/12; y por último, "Todavía no puede haber datos al
+ * dd/mm/aaaa" si pasa del tope (el fin del mes actual; en un ejercicio, el 31/12 del año siguiente). Lo usan el paso 1 de la
+ * ventana (sus selectores siempre dan un fin de mes) y la edición que registra una actualización, que revisa así el "Datos
+ * al" final aunque no se haya tocado (spec 2026-12-04-editar-cargado-en-el-portal, 4.2). El servidor lo vuelve a validar.
  */
 function errorDeDatosAl(datosAl, tipo, hoy) {
   const fecha = soloFecha(datosAl);
   if (!fecha) return ERROR_FALTA_DATOS_AL;
+  if (fecha !== finDeMesDe(fecha.slice(0, 4), fecha.slice(5, 7))) return ERROR_DATOS_AL_FIN_DE_MES;
+  if (tipo === 'ejercicio' && !fecha.endsWith('-12-31')) return ERROR_DATOS_AL_EJERCICIO;
   return fecha > topeDeDatosAl(tipo, hoy) ? `Todavía no puede haber datos al ${fechaCorta(fecha)}` : null;
 }
 
@@ -574,16 +590,20 @@ function datosAlDelPaso1({ tipo, mes, anio } = {}) {
 
 /**
  * El problema del paso 2, { campo, mensaje }, o null. `mensaje` lleva las palabras del servidor, en su mismo orden
- * (errorDelRegistro): la carga en el portal es obligatoria y no puede ser posterior a hoy; la recepción es obligatoria
- * (spec 2026-10-24-metricas-y-reportes, 4) y no puede ser posterior a hoy ni a la carga; y en gestión externa (`gestion`)
- * hay que decir quién entregó los datos (`origen`: 'area' o 'fuente_publica'). `campo` ('cargado', 'recibido' u 'origen')
- * es el campo al que se refiere, para marcarlo (aria-invalid).
+ * (errorDelRegistro): la carga en el portal es obligatoria, no puede ser posterior a hoy ni anterior a la carga guardada
+ * (`ultima`, 'AAAA-MM-DD' o ISO con hora; sin carga guardada no hay control, e igual a la guardada pasa: spec
+ * 2026-12-04-editar-cargado-en-el-portal, 4.4); la recepción es obligatoria (spec 2026-10-24-metricas-y-reportes, 4) y no
+ * puede ser posterior a hoy ni a la carga; y en gestión externa (`gestion`) hay que decir quién entregó los datos (`origen`:
+ * 'area' o 'fuente_publica'). `campo` ('cargado', 'recibido' u 'origen') es el campo al que se refiere, para marcarlo
+ * (aria-invalid).
  */
-function problemaDeFechasDelRegistro({ recibido, cargado, hoy, gestion, origen } = {}) {
+function problemaDeFechasDelRegistro({ recibido, cargado, hoy, gestion, origen, ultima } = {}) {
   const fecha = hoyDe(hoy);
   const carga = soloFecha(cargado);
   if (!carga) return { campo: 'cargado', mensaje: ERROR_FALTA_CARGA };
   if (carga > fecha) return { campo: 'cargado', mensaje: `La fecha de carga en el portal no puede ser posterior a hoy (${fechaCorta(fecha)})` };
+  const cargaGuardada = soloFecha(ultima);
+  if (cargaGuardada && carga < cargaGuardada) return { campo: 'cargado', mensaje: mensajeDeCargaAnterior(cargaGuardada) };
   const recepcion = soloFecha(recibido);
   if (!recepcion) return { campo: 'recibido', mensaje: MENSAJE_FALTA_RECIBIDO };
   if (recepcion > fecha) return { campo: 'recibido', mensaje: `La fecha de recepción no puede ser posterior a hoy (${fechaCorta(fecha)})` };
@@ -652,12 +672,13 @@ const FALTA_EN_EL_PASO2 = Object.freeze({ recibido: MENSAJE_FALTA_RECIBIDO, orig
  * (`cargando`: la elección se acaba de borrar y el servidor todavía no revisó "Datos al") y sin un envío en curso.
  * `tocados`: los campos del paso 2 por los que ya pasó la persona ('recibido', 'origen'). Que falte uno que todavía no se
  * tocó no se muestra (la ventana recién abierta no dice nada, como con la próxima sin elegir), pero el botón sigue
- * deshabilitado. Los demás errores se muestran siempre.
+ * deshabilitado. Los demás errores se muestran siempre. `formulario.ultima`: la carga guardada del dataset; la nueva no puede
+ * ser anterior (spec 2026-12-04-editar-cargado-en-el-portal, 4.4).
  */
 function revisionDelRegistro({ formulario, errorDatosAl = null, cargando = false, enviando = false, hoy, tocados = [] } = {}) {
   const f = formulario ?? {};
   const problema = problemaDeFechasDelRegistro({
-    recibido: f.recibido, cargado: f.cargado, hoy, gestion: f.gestion, origen: f.origen
+    recibido: f.recibido, cargado: f.cargado, hoy, gestion: f.gestion, origen: f.origen, ultima: f.ultima
   });
   const falta = problema !== null && Object.hasOwn(FALTA_EN_EL_PASO2, problema.campo)
     && FALTA_EN_EL_PASO2[problema.campo] === problema.mensaje;
@@ -714,8 +735,9 @@ function textoDeError(error, porDefecto) {
 // Formulario del dataset: alta y edición (spec 8.4)
 // =====================================================
 // Lo que muestra la sección "Actualización y pedido" (el tipo de pedido y su sugerencia, el aviso por las frases de
-// período, los selectores de "Datos al" y de la próxima, la vista previa) y el cuerpo de POST y PUT /datasets. Lo que toca
-// el DOM está en admin.js. El pedido de la vista previa lo calcula el servidor (GET /datasets/calculo-pedido).
+// período, los selectores de "Datos al" y de la próxima, el recuadro de la edición que registra una actualización, la vista
+// previa) y el cuerpo de POST y PUT /datasets. Lo que toca el DOM está en admin.js. El pedido de la vista previa lo calcula
+// el servidor (GET /datasets/calculo-pedido).
 
 /**
  * Los tipos de pedido, en el orden del servidor, con su nombre en pantalla: [[valor, nombre], ...]. Es una copia de
@@ -738,9 +760,10 @@ const QUE_SE_SOLICITA_POR_DEFECTO = 'La versión actualizada del conjunto de dat
 // Lo que avisa el formulario cuando un dataset externo queda sin "Requiere nota DGMIT": copia de MENSAJE_FALTA_REQUIERE_NOTA de
 // services/requiereNotaReglas.js (el servidor responde 400 con el mismo texto). Un test verifica que sean iguales
 const MENSAJE_FALTA_REQUIERE_NOTA = 'Indicá si el dataset requiere nota DGMIT.';
-// La edición no registra actualizaciones (spec 2026-10-24-metricas-y-reportes, 4): si cambian a la vez «Cargado en el portal» y
-// la próxima, el servidor responde 400 con este texto. Copia de MENSAJE_EDICION_REGISTRA de services/registroReglas.js; un
-// test verifica que sean iguales
+// Una edición que cambia a la vez «Cargado en el portal» y la próxima, pero deja una de las dos vacía (vaciar la carga, o pasar
+// a Eventual), no registra una actualización: el servidor responde 400 con este texto (spec
+// 2026-12-04-editar-cargado-en-el-portal, 4.1). Copia de MENSAJE_EDICION_REGISTRA de services/registroReglas.js; un test
+// verifica que sean iguales
 const MENSAJE_EDICION_REGISTRA = 'Para registrar una actualización, usá «Registrar actualización».';
 // Los años de "Datos al" empiezan acá (el selector se amplía si la fecha guardada es anterior)
 const PRIMER_ANIO_DE_DATOS_AL = 2015;
@@ -969,12 +992,29 @@ function textoDeRequiereNota(valor) {
  *   cargado                       "Cargado en el portal el" ('AAAA-MM-DD' o ''): va como ultima_actualizacion
  *   datosMes, datosAnio           "Datos al" (en un ejercicio cuenta solo el año)
  *   proxMes, proxAnio             la próxima actualización
+ *   recibido, origen              el recuadro «Esta edición registra una actualización»: «Recibido el» ('AAAA-MM-DD' o '') y
+ *                                 «¿Quién entregó los datos?» ('area', 'fuente_publica' o '' sin elegir)
  *   original                      el dataset de GET /datasets/:id al editar; null en un alta
  * Las fechas que nadie tocó van como están guardadas (Ruling 18) y las cambiadas, como fin de mes. Con la frecuencia
- * Eventual la próxima va vacía.
+ * Eventual la próxima va vacía. Si la edición registra una actualización (registraLaEdicion; spec
+ * 2026-12-04-editar-cargado-en-el-portal, 4.3), suma registra_actualizacion (el true literal), recibido_el y origen_datos
+ * (null con la gestión elegida interna, que no lo pregunta); si no, no lleva ninguna de las tres.
  */
 function cuerpoDelDataset(formulario) {
   const f = formulario ?? {};
+  const cuerpo = camposDelDataset(f);
+  if (!registraLaEdicion(f)) return cuerpo;
+  return {
+    ...cuerpo,
+    registra_actualizacion: true,
+    recibido_el: soloFecha(f.recibido),
+    origen_datos: f.tipo_gestion === 'externa' ? origenDelRegistro(f.origen) : null
+  };
+}
+
+// El cuerpo de la edición sin lo del registro (los campos del dataset): lo que se compara con lo guardado para saber si la
+// edición registra una actualización
+function camposDelDataset(f) {
   const original = f.original ?? null;
   const texto = (valor) => (typeof valor === 'string' ? valor : '');
   return {
@@ -1016,21 +1056,48 @@ function hayCambiosSinGuardar(huella, formulario) {
   return typeof huella === 'string' && huellaDelFormulario(formulario) !== huella;
 }
 
+// ¿La edición cambia esta fecha contra la guardada? Como el servidor: por el día, y lo vacío cuenta como un valor
+function cambiaLaFecha(cuerpo, original, campo) {
+  return (cuerpo[campo] ?? '') !== (soloFecha(original?.[campo]) ?? '');
+}
+
 /**
- * Lo que se revisa antes de proponer, con el error de cada campo o null: { formatos, requiereNota, datosAl, proxima, edicion }.
+ * ¿La edición registra una actualización? (spec 2026-12-04-editar-cargado-en-el-portal, 4.1) Sí, si contra lo guardado
+ * (`original`) cambian a la vez «Cargado en el portal» y la próxima, y las dos quedan con valor. Copia de caminoDeLaEdicion
+ * de services/registroReglas.js con el true literal (el formulario lo manda siempre que registra): un test verifica que den
+ * lo mismo. En un alta no hay nada guardado: nunca registra. `formulario`: el de cuerpoDelDataset.
+ */
+function registraLaEdicion(formulario) {
+  const f = formulario ?? {};
+  const original = f.original ?? null;
+  if (!original) return false;
+  const cuerpo = camposDelDataset(f);
+  return cambiaLaFecha(cuerpo, original, 'ultima_actualizacion') && cambiaLaFecha(cuerpo, original, 'proxima_actualizacion')
+    && Boolean(cuerpo.ultima_actualizacion) && Boolean(cuerpo.proxima_actualizacion);
+}
+
+/**
+ * Lo que se revisa antes de proponer, con el error de cada campo o null:
+ * { formatos, requiereNota, datosAl, proxima, edicion, registro }.
  * - formatos: al menos uno;
  * - requiereNota: un externo tiene que decir si requiere nota DGMIT (errorDeRequiereNota);
  * - datosAl: uno nuevo (distinto del guardado) no pasa del tope, con las palabras del servidor (topeDeDatosAl);
  * - proxima: fuera de la frecuencia Eventual es obligatoria (la exige el formulario; el servidor no, spec 10.1);
- * - edicion: una edición que, contra lo guardado (`original`), cambia a la vez «Cargado en el portal» y la próxima es
- *   registrar una actualización, y eso va por «Registrar actualización» (MENSAJE_EDICION_REGISTRA; spec
- *   2026-10-24-metricas-y-reportes, 4). Se compara como el servidor: por el día, y lo vacío cuenta como un valor. En un
- *   alta no hay nada guardado.
+ * - edicion: el error de «Cargado en el portal el». Una edición que, contra lo guardado (`original`), cambia a la vez la
+ *   carga y la próxima pero deja una de las dos vacía no registra y el servidor la rechaza: MENSAJE_EDICION_REGISTRA (spec
+ *   2026-12-04-editar-cargado-en-el-portal, 4.1). Se compara como el servidor: por el día, y lo vacío cuenta como un valor.
+ *   En un alta no hay nada guardado;
+ * - registro: { campo: 'recibido' | 'origen', mensaje } o null, el error del recuadro «Esta edición registra una
+ *   actualización».
+ * Si la edición registra (registraLaEdicion), se revisa como el paso 2 de «Registrar actualización», con los mensajes y el
+ * orden del servidor (spec 4.2): «Datos al» es obligatorio y se revisa aunque no se haya tocado, como el servidor
+ * (errorDeDatosAl, con el tipo elegido: fin de mes, el 31/12 en un ejercicio y el tope); la carga no puede ser posterior a
+ * hoy ni anterior a la guardada (en `edicion`); y la recepción y, con la gestión elegida externa, el origen van en `registro`.
  * Lo demás lo revisan el navegador (los campos obligatorios) y el servidor. `formulario`: el de cuerpoDelDataset.
  */
 function problemasDelFormulario(formulario, hoy) {
   const f = formulario ?? {};
-  const cuerpo = cuerpoDelDataset(f);
+  const cuerpo = camposDelDataset(f);
   let proxima = null;
   if (tieneMeses(f.meses) && !cuerpo.proxima_actualizacion) {
     const elegidos = [f.proxMes, f.proxAnio].filter((valor) => enteroDe(valor) !== null).length;
@@ -1039,14 +1106,42 @@ function problemasDelFormulario(formulario, hoy) {
   const datosAl = cuerpo.datos_al;
   const nuevo = Boolean(datosAl) && datosAl !== soloFecha(f.original?.datos_al);
   const original = f.original ?? null;
-  const cambia = (campo) => (cuerpo[campo] ?? '') !== (soloFecha(original?.[campo]) ?? '');
-  return {
+  const problemas = {
     formatos: Array.isArray(f.formatos) && f.formatos.length > 0 ? null : 'Elegí al menos un formato',
     requiereNota: errorDeRequiereNota({ gestion: f.tipo_gestion, valor: f.requiere_nota }),
     datosAl: nuevo && datosAl > topeDeDatosAl(f.tipo_pedido, hoy) ? `Todavía no puede haber datos al ${fechaCorta(datosAl)}` : null,
     proxima,
-    edicion: original && cambia('ultima_actualizacion') && cambia('proxima_actualizacion') ? MENSAJE_EDICION_REGISTRA : null
+    edicion: null,
+    registro: null
   };
+  if (registraLaEdicion(f)) {
+    // Sin "Datos al", errorDeDatosAl da ERROR_FALTA_DATOS_AL
+    problemas.datosAl = errorDeDatosAl(datosAl, f.tipo_pedido, hoy);
+    const problema = problemaDeFechasDelRegistro({
+      recibido: f.recibido, cargado: cuerpo.ultima_actualizacion, hoy, gestion: f.tipo_gestion, origen: f.origen,
+      ultima: original.ultima_actualizacion
+    });
+    if (problema?.campo === 'cargado') problemas.edicion = problema.mensaje;
+    else problemas.registro = problema;
+  } else if (original && cambiaLaFecha(cuerpo, original, 'ultima_actualizacion')
+    && cambiaLaFecha(cuerpo, original, 'proxima_actualizacion')) {
+    // Mueve las dos pero deja una vacía: el servidor la rechaza
+    problemas.edicion = MENSAJE_EDICION_REGISTRA;
+  }
+  return problemas;
+}
+
+/**
+ * El texto del recuadro «Esta edición registra una actualización» (spec 2026-12-04-editar-cargado-en-el-portal, 4.3): qué
+ * ciclo cierra, con la próxima guardada (`proximaGuardada`, 'AAAA-MM-DD' o ISO con hora): «vence» si es de hoy en adelante,
+ * «venció» si ya pasó; sin próxima guardada, solo que queda en el historial. Texto plano: va con textContent.
+ */
+function textoDelRegistro({ proximaGuardada, hoy } = {}) {
+  const vencimiento = soloFecha(proximaGuardada);
+  const queHace = vencimiento
+    ? `cierra el ciclo que ${vencimiento >= hoyDe(hoy) ? 'vence' : 'venció'} el ${fechaCorta(vencimiento)} y queda en el historial`
+    : 'queda en el historial';
+  return `Cambiaste «Cargado en el portal» y la próxima. Al aprobarse, cuenta como «Registrar actualización»: ${queHace}.`;
 }
 
 /**

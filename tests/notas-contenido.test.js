@@ -5,6 +5,7 @@ import {
   construirNota, construirNotaDeAutorizacion, construirNotaDeAuditoria, textoLeyendaAutorizacion, textoAdelanto, renderHtml, renderTexto, cargoEnTexto
 } from '../services/notasDigitalesContenido.js';
 import { RPAD_URL } from '../services/emailTemplates.js';
+import { CAMPOS_DE_LA_FICHA } from '../services/registroReglas.js';
 
 const config = {
   linea_cc_interna: 'CC. Dir. de Investigación Territorial',
@@ -1300,6 +1301,108 @@ describe('nota de auditoría (spec 2026-10-15-dias-habiles-licencias-auditoria, 
       const texto = renderTexto(n);
       assert.ok(texto.includes(['- Datos al', '    Valor anterior: 30/06/2026', '    Valor nuevo: 30/09/2026'].join('\n')), texto);
       assert.ok(texto.includes('    Tipo de cambio: Actualización\n'));
+    });
+
+    // Un registro hecho por la edición (spec 2026-12-04-editar-cargado-en-el-portal, 4.5) trae la ficha completa además de las
+    // fechas. Si cambia algún campo de la ficha es un cambio mixto: «Actualización, con otros cambios», con las cuatro fechas
+    // y debajo los otros campos que cambian. Con la ficha igual se ve exactamente como un registro del modal
+    describe('registro hecho por la edición', () => {
+      const FICHA = {
+        titulo: '[TEST] Conjunto mixto', descripcion: 'Descripción de prueba', area_id: 10, frecuencia_id: 6,
+        tema_principal_id: 1, tema_secundario_id: null, url_dataset: 'https://datos.ejemplo.test/dataset/mixto', observaciones: null,
+        que_se_solicita: null, tipo_pedido: null, tipo_gestion: 'externa', requiere_nota: 1, formatos: [1, 2]
+      };
+      // Como lo guarda updateDataset: las tres fechas anteriores como 'AAAA-MM-DD' y la ficha entera en los dos lados
+      const deLaEdicion = ({ antes = {}, despues = {} } = {}) => registro({
+        dataset_titulo: '[TEST] Conjunto mixto',
+        datos_anteriores: { ...FICHA, ...antes, ultima_actualizacion: '2026-07-10', datos_al: '2026-06-30', proxima_actualizacion: '2026-10-31' },
+        datos_nuevos: {
+          ...FICHA, ...despues, ultima_actualizacion: '2026-10-14', datos_al: '2026-09-30', proxima_actualizacion: '2027-01-31',
+          recibido_el: '2026-10-13', origen_datos: 'area', registro_actualizacion: true
+        }
+      });
+      const CATALOGOS_MIXTO = { ...CATALOGOS, frecuencias: { 6: 'Anualmente', 5: 'Cada medio año' } };
+      const URL_NUEVA = 'https://datos.ejemplo.test/dataset/mixto-nuevo';
+      const mixto = () => deLaEdicion({ despues: { frecuencia_id: 5, url_dataset: URL_NUEVA } });
+      const conMixto = (cambio = mixto(), opciones = {}) => auditoria({ nuevos: [cambio], catalogos: CATALOGOS_MIXTO, ...opciones });
+      const INTRODUCCION_MIXTA = 'Propuesta por Persona Editora el 16/10/2026. Fechas de la actualización registrada y los demás campos que cambian, con el valor anterior y el nuevo:';
+
+      it('un cambio mixto se llama «Actualización, con otros cambios» en la tabla, también de los reiterados, y en el título del detalle', () => {
+        const n = conMixto();
+        assert.deepEqual(n.secciones[0].filas[0].valores,
+          ['[TEST] Conjunto mixto', 'Actualización, con otros cambios', 'Persona Editora, Cargo de Prueba', '16/10/2026', '1']);
+        assert.equal(n.detalles.secciones[0].titulo, '1. [TEST] Conjunto mixto – Actualización, con otros cambios');
+        const reiterado = { ...mixto(), solicitado: { numero: 12, anio: 2026, fecha: '2026-10-09', reiteraciones: 0 } };
+        assert.equal(conMixto(undefined, { nuevos: [], reiterados: [reiterado] }).secciones[0].filas[0].valores[1], 'Actualización, con otros cambios');
+      });
+
+      it('el detalle de un cambio mixto: las cuatro fechas y debajo, en la misma tabla, los otros campos que cambian', () => {
+        const [detalle] = conMixto().detalles.secciones;
+        assert.equal(detalle.introduccion, INTRODUCCION_MIXTA);
+        assert.deepEqual(detalle.columnas, ['Campo', 'Valor anterior', 'Valor nuevo']);
+        assert.deepEqual(detalle.filas.map(f => f.valores), [
+          ...FILAS,
+          ['Frecuencia', 'Anualmente', 'Cada medio año'],
+          ['URL en Portal', 'https://datos.ejemplo.test/dataset/mixto', URL_NUEVA]
+        ]);
+      });
+
+      it('ningún campo de la ficha que cambia queda escondido: cada uno tiene su fila, con las etiquetas del formulario', () => {
+        const cambio = deLaEdicion({
+          antes: { tema_secundario_id: null, observaciones: null, que_se_solicita: null, tipo_pedido: null },
+          despues: {
+            titulo: '[TEST] Conjunto mixto renombrado', descripcion: 'Descripción nueva', area_id: 11, frecuencia_id: 5,
+            tema_principal_id: 2, tema_secundario_id: 1, url_dataset: URL_NUEVA, observaciones: 'Observación nueva',
+            que_se_solicita: 'Planilla nueva', tipo_pedido: 'ejercicio', tipo_gestion: 'interna', requiere_nota: 0, formatos: [2]
+          }
+        });
+        const filas = conMixto(cambio).detalles.secciones[0].filas.map(f => f.valores);
+        assert.equal(filas.length, 4 + CAMPOS_DE_LA_FICHA.length);
+        assert.deepEqual(filas.slice(0, 4).map(f => f[0]), FILAS.map(f => f[0]));
+        assert.deepEqual(filas.slice(4), [
+          ['Título', '[TEST] Conjunto mixto', '[TEST] Conjunto mixto renombrado'],
+          ['Área Responsable', 'Área Uno', 'Área Dos'],
+          ['Descripción', 'Descripción de prueba', 'Descripción nueva'],
+          ['Tema Principal', 'Economía y Finanzas', '2'],
+          ['Tema Secundario', 'Sin dato', 'Economía y Finanzas'],
+          ['Frecuencia', 'Anualmente', 'Cada medio año'],
+          ['Tipo de Gestión', 'Externa', 'Interna'],
+          ['Requiere nota DGMIT', 'Sí', 'No'],
+          ['Formatos del Dataset', 'CSV, XLSX', 'XLSX'],
+          ['Tipo de pedido', 'Sin dato', 'Ejercicio que empieza'],
+          ['URL en Portal', 'https://datos.ejemplo.test/dataset/mixto', URL_NUEVA],
+          ['Qué se solicita', 'Sin dato', 'Planilla nueva'],
+          ['Observaciones', 'Sin dato', 'Observación nueva']
+        ]);
+      });
+
+      it('con la ficha igual (los formatos en otro orden, el Sí como true, un id como texto, lo vacío como null) se ve como hoy', () => {
+        const igual = deLaEdicion({
+          antes: { formatos: [1, 2], requiere_nota: 1, area_id: 10, observaciones: null },
+          despues: { formatos: [2, 1], requiere_nota: true, area_id: '10', observaciones: '' }
+        });
+        const n = conMixto(igual);
+        assert.deepEqual(n.secciones[0].filas[0].valores.slice(0, 2), ['[TEST] Conjunto mixto', 'Actualización']);
+        const [detalle] = n.detalles.secciones;
+        assert.equal(detalle.titulo, '1. [TEST] Conjunto mixto – Actualización');
+        assert.equal(detalle.introduccion, 'Propuesta por Persona Editora el 16/10/2026. Fechas de la actualización registrada, con el valor anterior y el nuevo:');
+        assert.deepEqual(detalle.filas.map(f => f.valores), FILAS);
+        // Y un registro del modal, igual que siempre
+        assert.deepEqual(conRegistro().detalles.secciones[0].filas.map(f => f.valores), FILAS);
+        assert.equal(conRegistro().secciones[0].filas[0].valores[1], 'Actualización');
+      });
+
+      it('HTML y texto de un cambio mixto', () => {
+        const n = conMixto();
+        const html = renderHtml(n);
+        assert.ok(html.includes('<b>1. [TEST] Conjunto mixto – Actualización, con otros cambios</b>'), html);
+        assert.ok(html.includes('>Actualización, con otros cambios</td>'), html);
+        assert.ok(html.includes('>Frecuencia</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Anualmente</td>'), html);
+        const texto = renderTexto(n);
+        assert.ok(texto.includes('    Tipo de cambio: Actualización, con otros cambios\n'), texto);
+        assert.ok(texto.includes(INTRODUCCION_MIXTA), texto);
+        assert.ok(texto.includes(['- Frecuencia', '    Valor anterior: Anualmente', '    Valor nuevo: Cada medio año'].join('\n')), texto);
+      });
     });
   });
 

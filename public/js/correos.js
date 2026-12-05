@@ -26,12 +26,17 @@ const celdaCantidad = (n) => {
   return `${n.cantidad_datasets}${n.seccion_dataset ? ` (${n.seccion_dataset === 'vencido' ? 'vencido' : 'próximo'})` : ''}`;
 };
 const TIPO_DE_CAMBIO = { crear: 'Alta', editar: 'Modificación', eliminar: 'Baja' };
-// Un registro de actualización (POST /datasets/:id/actualizar) es una edición con la marca registro_actualizacion, que el
-// detalle de la nota trae en cada cambio: es una "Actualización", como en la nota y en Mi Perfil (spec
-// 2026-10-17-fechas-datasets, 9)
-const tipoDeCambioDeNota = (c) => (c.tipo_cambio === 'editar' && c.registro_actualizacion === true
-  ? 'Actualización'
-  : TIPO_DE_CAMBIO[c.tipo_cambio] ?? c.tipo_cambio);
+// Un registro de actualización (POST /datasets/:id/actualizar, o una edición que mueve la carga y la próxima) es una edición
+// con la marca registro_actualizacion, que el detalle de la nota trae en cada cambio: es una "Actualización", como en la nota
+// y en Mi Perfil (spec 2026-10-17-fechas-datasets, 9). Si además cambia algún campo de la ficha, el detalle trae
+// con_otros_cambios y es una "Actualización, con otros cambios", como en la nota y en los emails (spec
+// 2026-12-04-editar-cargado-en-el-portal, 4.5). Las dos marcas, con el true literal: la página no recalcula nada
+const tipoDeCambioDeNota = (c) => {
+  if (c.tipo_cambio === 'editar' && c.registro_actualizacion === true) {
+    return c.con_otros_cambios === true ? 'Actualización, con otros cambios' : 'Actualización';
+  }
+  return TIPO_DE_CAMBIO[c.tipo_cambio] ?? c.tipo_cambio;
+};
 // Un cambio incluido en una nota de auditoría, para el detalle de la nota
 const textoCambioDeNota = (c) => `${tipoDeCambioDeNota(c)}: ${c.titulo ?? 'Sin título'} `
   + `(${c.seccion === 'nuevo' ? 'nuevo' : 'reiterado'}${c.estado === 'pendiente' ? '' : `, ${c.estado}`})`;

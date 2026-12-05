@@ -367,3 +367,50 @@ describe('la nota de auditoría en un mes sin reiteración', () => {
     assert.deepEqual(await incluidos(nota.id), [{ cambio_id: id, seccion: 'nuevo' }]);
   });
 });
+
+// Un registro hecho por la edición, leído de la base (spec 2026-12-04-editar-cargado-en-el-portal, 4.5): datos_nuevos y
+// datos_anteriores llegan como texto JSON. Si además cambia un campo de la ficha, la nota que se guarda y se envía lo llama
+// «Actualización, con otros cambios» y suma, debajo de las cuatro fechas, los otros campos con los nombres de los catálogos;
+// con la ficha igual, «Actualización», como siempre
+describe('la nota de auditoría con un registro hecho por la edición', () => {
+  const CELDA = '<td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;"';
+  const fila = (valores) => valores.map(v => `>${v}</td>`).join(CELDA);
+  const proponerRegistro = async (usuario, { titulo, cambia = {} }) => {
+    const [anual] = await query("SELECT id FROM frecuencias WHERE nombre = 'Anualmente'");
+    const datasetId = await crearDataset({ titulo });
+    const ficha = { titulo, frecuencia_id: anual.id, url_dataset: 'https://datos.ejemplo.test/dataset/registro', formatos: [1, 2] };
+    return (await query(
+      `INSERT INTO cambios_pendientes (tipo_cambio, dataset_id, datos_nuevos, datos_anteriores, usuario_id, created_at, primer_recordatorio_at)
+       VALUES ('editar', ?, ?, ?, ?, FROM_UNIXTIME(?), ?)`,
+      [datasetId,
+        JSON.stringify({
+          ...ficha, ...cambia, ultima_actualizacion: '2026-10-14', datos_al: '2026-09-30', proxima_actualizacion: '2027-09-30',
+          recibido_el: '2026-10-13', origen_datos: null, registro_actualizacion: true
+        }),
+        JSON.stringify({ ...ficha, ultima_actualizacion: '2025-10-10', datos_al: '2025-09-30', proxima_actualizacion: '2026-09-30' }),
+        usuario.id, instante('2026-10-15 10:00:00'), '2026-10-15 14:00:00']
+    )).insertId;
+  };
+
+  it('el mixto sale como «Actualización, con otros cambios», con sus otros campos; el de la ficha igual, como «Actualización»', async () => {
+    const [mensual] = await query("SELECT id FROM frecuencias WHERE nombre = 'Mensualmente'");
+    const mixto = await proponerRegistro(titular, { titulo: '[TEST] Dataset con cambio mixto', cambia: { frecuencia_id: mensual.id } });
+    const igual = await proponerRegistro(titular, { titulo: '[TEST] Dataset con la ficha igual', cambia: { formatos: [2, 1] } });
+
+    const resumen = await correr('2026-10-19');
+
+    assert.deepEqual(resumen.errores, []);
+    const [nota] = await auditorias();
+    assert.deepEqual((await incluidos(nota.id)).map(c => c.cambio_id), [mixto, igual]);
+    assert.ok(nota.html.includes(fila(['[TEST] Dataset con cambio mixto', 'Actualización, con otros cambios'])), nota.html);
+    assert.ok(nota.html.includes(fila(['[TEST] Dataset con la ficha igual', 'Actualización'])), nota.html);
+    assert.ok(nota.html.includes('<b>1. [TEST] Dataset con cambio mixto – Actualización, con otros cambios</b>'), nota.html);
+    assert.ok(nota.html.includes('Fechas de la actualización registrada y los demás campos que cambian, con el valor anterior y el nuevo:'), nota.html);
+    // La Frecuencia va en la fila que sigue a la Próxima actualización, en la misma tabla
+    const fechaYFrecuencia = `${fila(['Próxima actualización', '30/09/2026', '30/09/2027'])}</tr><tr>${CELDA}${fila(['Frecuencia', 'Anualmente', 'Mensualmente'])}`;
+    assert.ok(nota.html.includes(fechaYFrecuencia), nota.html);
+    assert.ok(nota.html.includes('<b>2. [TEST] Dataset con la ficha igual – Actualización</b>'), nota.html);
+    assert.ok(nota.html.includes('Fechas de la actualización registrada, con el valor anterior y el nuevo:'), nota.html);
+    assert.equal(nota.html.split('>Frecuencia</td>').length - 1, 1);
+  });
+});

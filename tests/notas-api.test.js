@@ -890,7 +890,8 @@ describe('nota de auditoría en Correos (spec 2026-10-15-dias-habiles-licencias-
       assert.deepEqual(libro.map(n => [n.id, n.gestion, n.cantidad_cambios]), [[auditoria, null, 1]]);
       const detalle = (await api.get(`/notificaciones/notas-digitales/${auditoria}`, comoAdmin())).body.data;
       assert.deepEqual(detalle.cambios, [{
-        cambio_id: cambioId, seccion: 'nuevo', tipo_cambio: 'crear', estado: 'pendiente', titulo: 'Alta auditada', registro_actualizacion: false
+        cambio_id: cambioId, seccion: 'nuevo', tipo_cambio: 'crear', estado: 'pendiente', titulo: 'Alta auditada', registro_actualizacion: false,
+        con_otros_cambios: false
       }]);
     } finally {
       await query('DELETE FROM cambios_pendientes WHERE id = ?', [cambioId]);
@@ -917,6 +918,50 @@ describe('nota de auditoría en Correos (spec 2026-10-15-dias-habiles-licencias-
         [ids[0], 'editar', true, 'Dataset con registro en la nota'],
         [ids[1], 'editar', false, 'Dataset con registro en la nota']
       ]);
+    } finally {
+      await query('DELETE FROM cambios_pendientes WHERE id IN (?)', [ids.length ? ids : [0]]);
+    }
+  });
+
+  // Para que el Libro diga «Actualización, con otros cambios» como la nota (spec 2026-12-04-editar-cargado-en-el-portal, 4.5):
+  // cada cambio trae con_otros_cambios junto a registro_actualizacion, comparando los datos leídos de la base ya parseados
+  it('el detalle de una nota de auditoría marca el registro mixto (con_otros_cambios)', async () => {
+    const auditoria = await crearNota({ tipo: 'auditoria', gestion: null, fecha: '2026-10-21', numero: 6 });
+    const datasetId = await crearDataset({ titulo: '[TEST] Dataset con registro mixto en la nota' });
+    const FICHA = { titulo: '[TEST] Ficha', frecuencia_id: 6, url_dataset: 'https://datos.ejemplo.test/dataset/ficha', formatos: [1, 2] };
+    const FECHAS_ANTERIORES = { ultima_actualizacion: '2026-07-10', datos_al: '2026-06-30', proxima_actualizacion: '2026-10-31' };
+    const FECHAS_NUEVAS = {
+      ultima_actualizacion: '2026-10-14', datos_al: '2026-09-30', proxima_actualizacion: '2027-01-31', recibido_el: '2026-10-13',
+      origen_datos: 'area', registro_actualizacion: true
+    };
+    // [caso, datos_nuevos, datos_anteriores]: el mixto (cambia la URL), el de la ficha igual (los formatos en otro orden), el del
+    // modal (sin los campos de la ficha) y una edición
+    const casos = [
+      ['mixto', { ...FICHA, url_dataset: 'https://datos.ejemplo.test/dataset/otra', ...FECHAS_NUEVAS }, { ...FICHA, ...FECHAS_ANTERIORES }],
+      ['igual', { ...FICHA, formatos: [2, 1], ...FECHAS_NUEVAS }, { ...FICHA, ...FECHAS_ANTERIORES }],
+      ['modal', { ...FECHAS_NUEVAS, notas: null }, { ...FECHAS_ANTERIORES }],
+      ['edicion', { ...FICHA, titulo: '[TEST] Otro título' }, { ...FICHA }]
+    ];
+    const ids = [];
+    try {
+      for (const [, nuevos, anteriores] of casos) {
+        const { insertId } = await query(
+          `INSERT INTO cambios_pendientes (tipo_cambio, dataset_id, datos_nuevos, datos_anteriores, usuario_id, created_at)
+           VALUES ('editar', ?, ?, ?, ?, NOW() - INTERVAL ? MINUTE)`,
+          [datasetId, JSON.stringify(nuevos), JSON.stringify(anteriores), usuarios.adminA.id, 10 - ids.length]
+        );
+        ids.push(insertId);
+        await query("INSERT INTO notas_digitales_cambios (nota_id, cambio_id, seccion) VALUES (?, ?, 'nuevo')", [auditoria, insertId]);
+      }
+      const detalle = (await api.get(`/notificaciones/notas-digitales/${auditoria}`, comoAdmin())).body.data;
+      assert.deepEqual(detalle.cambios.map(c => [c.cambio_id, c.registro_actualizacion, c.con_otros_cambios]), [
+        [ids[0], true, true],
+        [ids[1], true, false],
+        [ids[2], true, false],
+        [ids[3], false, false]
+      ]);
+      // El detalle no manda los datos del cambio: solo las marcas
+      assert.ok(detalle.cambios.every(c => !Object.hasOwn(c, 'datos_nuevos') && !Object.hasOwn(c, 'datos_anteriores')));
     } finally {
       await query('DELETE FROM cambios_pendientes WHERE id IN (?)', [ids.length ? ids : [0]]);
     }

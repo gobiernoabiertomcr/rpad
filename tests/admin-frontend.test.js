@@ -9,7 +9,8 @@ import vm from 'vm';
 import { NOMBRES_TIPO_PEDIDO, TIPOS_PEDIDO, frecuenciaEnNota, tipoSugerido } from '../services/fechasDatasetReglas.js';
 import { MENSAJE_FALTA_REQUIERE_NOTA, textoRequiereNota } from '../services/requiereNotaReglas.js';
 import {
-  MENSAJE_EDICION_REGISTRA, MENSAJE_FALTA_ORIGEN, MENSAJE_FALTA_RECIBIDO, OPCIONES_ORIGEN, origenSugerido, rotuloDeLaFecha
+  MENSAJE_EDICION_REGISTRA, MENSAJE_FALTA_ORIGEN, MENSAJE_FALTA_RECIBIDO, OPCIONES_ORIGEN, caminoDeLaEdicion, mensajeCargaAnterior,
+  origenSugerido, rotuloDeLaFecha
 } from '../services/registroReglas.js';
 
 // api.js es un script de navegador: se ejecuta en un contexto aislado y se expone el Utils de verdad, para que el escape
@@ -1461,6 +1462,38 @@ describe('admin-fechas.js: errorDeDatosAl', () => {
     assert.equal(admin.errorDeDatosAl(null, 'acumulado', HOY), 'Falta Datos al: la fecha a la que son los datos que llegaron');
     assert.equal(admin.errorDeDatosAl('basura', 'acumulado', HOY), 'Falta Datos al: la fecha a la que son los datos que llegaron');
   });
+
+  // Spec 2026-12-04-editar-cargado-en-el-portal, 4.2: la edición que registra revisa el "Datos al" final aunque no se haya
+  // tocado, y uno guardado puede no ser fin de mes. Las copias de los mensajes de controllers/datasetController.js
+  it('los mensajes de fin de mes y del ejercicio son los del servidor, con el texto exacto', () => {
+    const copia = (nombre) => vm.runInContext(nombre, admin);
+    assert.equal(copia('ERROR_DATOS_AL_FIN_DE_MES'), 'Datos al tiene que ser el último día de un mes (febrero, el 28)');
+    assert.equal(copia('ERROR_DATOS_AL_EJERCICIO'), 'En un presupuesto, Datos al tiene que ser el 31/12 del ejercicio publicado');
+    // El controlador no los exporta: se leen de su texto
+    const controlador = fs.readFileSync(new URL('../controllers/datasetController.js', import.meta.url), 'utf8');
+    for (const nombre of ['ERROR_FALTA_DATOS_AL', 'ERROR_DATOS_AL_FIN_DE_MES', 'ERROR_DATOS_AL_EJERCICIO']) {
+      const delServidor = controlador.match(new RegExp(`const ${nombre} = '([^']*)';`))?.[1];
+      assert.equal(copia(nombre), delServidor, nombre);
+    }
+  });
+
+  it('el orden del servidor: falta, fin de mes (febrero en 28), el 31/12 de un ejercicio y el tope', () => {
+    const FIN_DE_MES = 'Datos al tiene que ser el último día de un mes (febrero, el 28)';
+    const EJERCICIO = 'En un presupuesto, Datos al tiene que ser el 31/12 del ejercicio publicado';
+    assert.equal(admin.errorDeDatosAl('2026-07-30', 'acumulado', HOY), FIN_DE_MES);
+    assert.equal(admin.errorDeDatosAl('2028-02-29', 'acumulado', HOY), FIN_DE_MES, 'febrero va en 28, también en un bisiesto');
+    assert.equal(admin.errorDeDatosAl('2026-02-28', 'acumulado', HOY), null);
+    assert.equal(admin.errorDeDatosAl('2026-07-31T03:00:00.000Z', 'acumulado', HOY), null, 'leída por su texto');
+    // Fin de mes antes que el ejercicio, y el ejercicio antes que el tope
+    assert.equal(admin.errorDeDatosAl('2028-12-30', 'ejercicio', HOY), FIN_DE_MES);
+    assert.equal(admin.errorDeDatosAl('2026-11-30', 'ejercicio', HOY), EJERCICIO);
+    assert.equal(admin.errorDeDatosAl('2029-11-30', 'ejercicio', HOY), EJERCICIO);
+    assert.equal(admin.errorDeDatosAl('2026-07-30', 'ejercicio', HOY), FIN_DE_MES);
+    assert.equal(admin.errorDeDatosAl('2027-12-31', 'ejercicio', HOY), null);
+    // Fin de mes antes que el tope
+    assert.equal(admin.errorDeDatosAl('2027-03-30', 'acumulado', HOY), FIN_DE_MES);
+    assert.equal(admin.errorDeDatosAl('2027-03-31', 'acumulado', HOY), 'Todavía no puede haber datos al 31/03/2027');
+  });
 });
 
 describe('admin-fechas.js: textosDelPaso1 y datosAlDelPaso1', () => {
@@ -1608,6 +1641,31 @@ describe('admin-fechas.js: «Recibido el» y el origen de los datos', () => {
     it('sin argumentos no tira error', () => {
       assert.deepEqual(plano(admin.problemaDeFechasDelRegistro()), { campo: 'cargado', mensaje: 'Falta la fecha de carga en el portal' });
     });
+
+    // Spec 2026-12-04-editar-cargado-en-el-portal, 4.4: una carga anterior a la guardada armaría un ciclo que cierra antes de
+    // empezar. El orden es el de errorDelRegistro: después de la carga futura y antes de la recepción
+    it('con ultima, una carga anterior a la guardada se frena, después de la carga futura y antes de la recepción', () => {
+      const ANTERIOR = { campo: 'cargado', mensaje: 'La fecha de carga en el portal no puede ser anterior a la última carga (13/10/2026)' };
+      // La guardada llega como la devuelve GET /datasets: ISO con hora, leída por su texto
+      assert.deepEqual(problema({ cargado: '2026-10-12', ultima: '2026-10-13T03:00:00.000Z' }), ANTERIOR);
+      assert.deepEqual(problema({ cargado: '2026-10-12', ultima: '2026-10-13', recibido: '' }), ANTERIOR, 'antes que la recepción');
+      assert.deepEqual(problema({ cargado: '2026-10-18', ultima: '2026-10-19' }), {
+        campo: 'cargado', mensaje: 'La fecha de carga en el portal no puede ser posterior a hoy (17/10/2026)'
+      }, 'la carga futura va primero');
+      // Igual a la guardada pasa, como hasta ahora; y sin carga guardada no hay control
+      assert.equal(problema({ cargado: '2026-10-13', recibido: '2026-10-13', ultima: '2026-10-13T03:00:00.000Z' }), null);
+      for (const ultima of [null, undefined, '', '0000-00-00']) {
+        assert.equal(problema({ cargado: '2026-01-05', recibido: '2026-01-05', ultima }), null, String(ultima));
+      }
+    });
+  });
+
+  it('mensajeDeCargaAnterior es el del servidor (mensajeCargaAnterior), con el texto exacto', () => {
+    for (const ultima of ['2026-07-14', '2026-10-13', '2027-02-28', '2025-12-31']) {
+      assert.equal(admin.mensajeDeCargaAnterior(ultima), mensajeCargaAnterior(ultima), ultima);
+    }
+    assert.equal(admin.mensajeDeCargaAnterior('2026-07-14'),
+      'La fecha de carga en el portal no puede ser anterior a la última carga (14/07/2026)');
   });
 });
 
@@ -1763,6 +1821,15 @@ describe('admin-fechas.js: revisionDelRegistro (el error del paso 2 y si se pued
   it('los errores que no son "falta" se muestran aunque el campo no se haya tocado (como hasta ahora)', () => {
     assert.equal(revision({}, { recibido: '2026-10-18' }).errorFechas, 'La fecha de recepción no puede ser posterior a hoy (17/10/2026)');
     assert.equal(revision({}, { cargado: '' }).errorFechas, 'Falta la fecha de carga en el portal');
+  });
+
+  // Spec 2026-12-04-editar-cargado-en-el-portal, 4.4: el paso 2 frena la carga anterior a la guardada (`ultima`, la del dataset)
+  it('una carga anterior a la última carga guardada no deja proponer, y el error se muestra aunque no se haya tocado nada', () => {
+    assert.deepEqual(revision({}, { cargado: '2026-10-12', recibido: '2026-10-12', ultima: '2026-10-13T03:00:00.000Z' }), {
+      errorFechas: 'La fecha de carga en el portal no puede ser anterior a la última carga (13/10/2026)', campoFechas: 'cargado', puedeProponer: false
+    });
+    assert.equal(revision({}, { cargado: '2026-10-13', recibido: '2026-10-13', ultima: '2026-10-13T03:00:00.000Z' }).puedeProponer, true);
+    assert.equal(revision({}, { ultima: null }).puedeProponer, true);
   });
 
   it('mientras llegan las opciones o mientras se envía, no', () => {
@@ -2266,6 +2333,23 @@ describe('admin.js: Registrar actualización, la ventana (con una página de men
   });
 
   describe('revisarRegistro', () => {
+    // Spec 2026-12-04-editar-cargado-en-el-portal, 4.4: el paso 2 frena la carga anterior a la carga guardada del dataset
+    it('frena una carga anterior a la última carga guardada, con el mensaje del servidor; igual a la guardada pasa', () => {
+      const armado = armar({ valores: { 'registrar-cargado': '2026-10-12', 'registrar-recibido': '2026-10-12' }, consultas: ELEGIDA });
+      abierta(armado, { dataset: { ...PAUTA, ultima_actualizacion: '2026-10-13T03:00:00.000Z' } });
+      armado.contexto.revisarRegistro();
+      const error = armado.pagina.elemento('registrar-error-fechas');
+      assert.equal(error.hidden, false);
+      assert.equal(error.textContent, 'La fecha de carga en el portal no puede ser anterior a la última carga (13/10/2026)');
+      assert.equal(armado.pagina.elemento('registrar-cargado').getAttribute('aria-invalid'), 'true');
+      assert.equal(armado.pagina.elemento('registrar-recibido').hasAttribute('aria-invalid'), false);
+      assert.equal(armado.pagina.elemento('registrar-proponer').disabled, true);
+      armado.pagina.elemento('registrar-cargado').value = '2026-10-13';
+      armado.contexto.alCambiarElFormulario();
+      assert.equal(error.hidden, true);
+      assert.equal(armado.pagina.elemento('registrar-proponer').disabled, false);
+    });
+
     it('marca el campo del paso 2 que tiene el error', () => {
       const armado = armar({ valores: { 'registrar-recibido': '2026-10-18' }, consultas: ELEGIDA });
       abierta(armado);
@@ -2751,25 +2835,32 @@ describe('admin-fechas.js: problemasDelFormulario (lo que se revisa antes de pro
   const problemas = (extra) => plano(admin.problemasDelFormulario(base(extra), HOY));
 
   it('sin problemas da todo en null', () => {
-    assert.deepEqual(problemas(), { formatos: null, requiereNota: null, datosAl: null, proxima: null, edicion: null });
+    assert.deepEqual(problemas(), { formatos: null, requiereNota: null, datosAl: null, proxima: null, edicion: null, registro: null });
   });
 
-  // Spec 2026-10-24-metricas-y-reportes, 4: la edición no registra actualizaciones. Si contra lo guardado cambian a la vez
-  // «Cargado en el portal» y la próxima, el servidor responde 400 con este mensaje: el formulario lo avisa antes
-  it('problemasDelFormulario marca la edición que mueve carga y próxima', () => {
+  // Spec 2026-12-04-editar-cargado-en-el-portal, 4.1: si contra lo guardado cambian a la vez «Cargado en el portal» y la
+  // próxima, y las dos quedan con valor, la edición registra una actualización (pide la recepción en el recuadro). Si una
+  // queda vacía, el servidor sigue respondiendo 400 con MENSAJE_EDICION_REGISTRA: el formulario lo avisa antes
+  it('problemasDelFormulario marca la edición que mueve carga y próxima con una vacía; con las dos, registra', () => {
     const MENSAJE = 'Para registrar una actualización, usá «Registrar actualización».';
     // Como lo devuelve GET /datasets/:id: las fechas de MySQL con hora
     const original = { ultima_actualizacion: '2026-10-13T03:00:00.000Z', proxima_actualizacion: '2027-01-31T03:00:00.000Z', datos_al: '2026-07-31' };
-    const edicion = (extra) => problemas({ original, cargado: '2026-10-13', proxMes: '1', proxAnio: '2027', ...extra }).edicion;
+    const revisar = (extra) => problemas({ original, cargado: '2026-10-13', proxMes: '1', proxAnio: '2027', ...extra });
+    const edicion = (extra) => revisar(extra).edicion;
     assert.equal(edicion(), null, 'sin tocar nada');
-    assert.equal(edicion({ cargado: HOY, proxMes: '4' }), MENSAJE, 'las dos');
+    // Las dos con valor: ya no es el aviso, sino lo del registro (acá, la recepción que falta)
+    assert.equal(edicion({ cargado: HOY, proxMes: '4' }), null, 'las dos');
+    assert.deepEqual(revisar({ cargado: HOY, proxMes: '4' }).registro, { campo: 'recibido', mensaje: 'Indicá cuándo se recibieron los datos.' });
     assert.equal(edicion({ cargado: HOY }), null, 'solo la carga');
     assert.equal(edicion({ proxMes: '4' }), null, 'solo la próxima');
     // Vaciar una de las dos también es cambiarla (como en el servidor, que compara lo que llega con lo guardado)
     assert.equal(edicion({ cargado: '', proxMes: '4' }), MENSAJE, 'carga vaciada y próxima movida');
+    assert.equal(revisar({ cargado: '', proxMes: '4' }).registro, null);
     assert.equal(edicion({ cargado: HOY, meses: null, tipo_pedido: 'eventual', proxMes: '', proxAnio: '' }), MENSAJE, 'pasa a Eventual y cambia la carga');
-    // Un dataset sin las dos fechas guardadas: completar las dos también es moverlas
-    assert.equal(problemas({ original: { datos_al: null }, cargado: HOY }).edicion, MENSAJE);
+    // Un dataset sin las dos fechas guardadas: completarlas registra, sin control de la carga anterior (Review Focus 2)
+    assert.equal(problemas({ original: { datos_al: null }, cargado: HOY }).edicion, null);
+    assert.equal(problemas({ original: { datos_al: null }, cargado: HOY }).registro.campo, 'recibido');
+    assert.equal(problemas({ original: { datos_al: null }, cargado: HOY, recibido: '2026-10-16' }).registro, null);
     assert.equal(problemas({ original: { datos_al: null }, cargado: '', proxMes: '', proxAnio: '', meses: null, tipo_pedido: 'eventual' }).edicion, null);
   });
 
@@ -2806,6 +2897,208 @@ describe('admin-fechas.js: problemasDelFormulario (lo que se revisa antes de pro
 
   it('un "Datos al" guardado que no se tocó no se revisa', () => {
     assert.equal(problemas({ datosMes: '11', datosAnio: '2026', original: { datos_al: '2026-11-30' } }).datosAl, null);
+  });
+});
+
+// =====================================================
+// La edición que registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 4.1 a 4.4)
+// =====================================================
+
+describe('admin-fechas.js: la edición que registra una actualización', () => {
+  // Un dataset como lo devuelve GET /datasets/:id: las fechas de MySQL con hora
+  const GUARDADO = {
+    id: 10, titulo: '[TEST] Pauta', frecuencia_id: 3, tipo_gestion: 'externa', requiere_nota: 1,
+    ultima_actualizacion: '2026-10-13T03:00:00.000Z', proxima_actualizacion: '2027-01-31T03:00:00.000Z', datos_al: '2026-07-31',
+    tipo_pedido: 'acumulado', tipo_pedido_guardado: 'acumulado', tipo_pedido_nombre: 'Acumulado', frecuencia_meses: 3
+  };
+  // El formulario recién abierto, sin tocar nada; `MOVIDAS` mueve la carga a hoy y la próxima a abril
+  const formulario = (extra = {}) => ({
+    titulo: '[TEST] Pauta', area_id: '4', descripcion: '', tema_principal_id: '2', tema_secundario_id: '', frecuencia_id: '3',
+    formatos: [1], url_dataset: '', observaciones: '', que_se_solicita: '', tipo_gestion: 'externa', requiere_nota: '1',
+    tipo_pedido: 'acumulado', meses: 3, cargado: '2026-10-13', datosMes: '7', datosAnio: '2026', proxMes: '1', proxAnio: '2027',
+    recibido: '', origen: '', original: GUARDADO, ...extra
+  });
+  const MOVIDAS = { cargado: HOY, proxMes: '4' };
+  const COMPLETO = { ...MOVIDAS, recibido: '2026-10-16', origen: 'area' };
+
+  describe('registraLaEdicion (la copia de caminoDeLaEdicion con el true literal)', () => {
+    // Los casos de caminoDeLaEdicion (tests/registro-reglas.test.js) llevados al formulario
+    const CASOS = {
+      'sin tocar nada': {},
+      'las dos': MOVIDAS,
+      'solo la carga': { cargado: HOY },
+      'solo la próxima': { proxMes: '4' },
+      'la carga vaciada y la próxima movida': { cargado: '', proxMes: '4' },
+      'pasa a Eventual (la próxima queda vacía) y cambia la carga': { cargado: HOY, meses: null, tipo_pedido: 'eventual', proxMes: '', proxAnio: '' },
+      'la próxima sin el año': { cargado: HOY, proxMes: '4', proxAnio: '' },
+      'la misma fecha guardada con hora, sin tocar': { original: { ...GUARDADO, ultima_actualizacion: '2026-10-13T00:00:00.000Z' } },
+      'sin las fechas guardadas, completar las dos': { original: { ...GUARDADO, ultima_actualizacion: null, proxima_actualizacion: null }, cargado: HOY },
+      'sin las fechas guardadas, completar solo la carga': { original: { ...GUARDADO, ultima_actualizacion: null, proxima_actualizacion: null }, cargado: HOY, proxMes: '', proxAnio: '' }
+    };
+    const ESPERADO = {
+      'sin tocar nada': false, 'las dos': true, 'solo la carga': false, 'solo la próxima': false,
+      'la carga vaciada y la próxima movida': false, 'pasa a Eventual (la próxima queda vacía) y cambia la carga': false,
+      'la próxima sin el año': false, 'la misma fecha guardada con hora, sin tocar': false,
+      'sin las fechas guardadas, completar las dos': true, 'sin las fechas guardadas, completar solo la carga': false
+    };
+
+    it('registra solo si cambian las dos fechas, por el día, y las dos quedan con valor', () => {
+      for (const [nombre, extra] of Object.entries(CASOS)) {
+        assert.equal(admin.registraLaEdicion(formulario(extra)), ESPERADO[nombre], nombre);
+      }
+    });
+
+    it('da lo mismo que caminoDeLaEdicion del servidor con el true literal, comparando lo que se manda con lo guardado', () => {
+      for (const [nombre, extra] of Object.entries(CASOS)) {
+        const f = formulario(extra);
+        const cuerpo = admin.cuerpoDelDataset(f);
+        const guardada = (campo) => (typeof f.original[campo] === 'string' ? f.original[campo].slice(0, 10) : '');
+        const cambia = (campo) => (cuerpo[campo] ?? '') !== guardada(campo);
+        const camino = caminoDeLaEdicion({
+          cambiaCarga: cambia('ultima_actualizacion'), cambiaProxima: cambia('proxima_actualizacion'),
+          cargaFinal: cuerpo.ultima_actualizacion, proximaFinal: cuerpo.proxima_actualizacion, pide: true
+        });
+        assert.equal(admin.registraLaEdicion(f), camino === 'registro', nombre);
+      }
+    });
+
+    it('un alta nunca registra, y sin formulario no tira error', () => {
+      assert.equal(admin.registraLaEdicion(formulario({ ...MOVIDAS, original: null })), false);
+      assert.equal(admin.registraLaEdicion(), false);
+      assert.equal(admin.registraLaEdicion(null), false);
+    });
+  });
+
+  describe('problemasDelFormulario cuando registra', () => {
+    const problemas = (extra) => plano(admin.problemasDelFormulario(formulario(extra), HOY));
+
+    it('con la recepción y, en externa, el origen, no hay problemas: ya no da MENSAJE_EDICION_REGISTRA', () => {
+      assert.deepEqual(problemas(COMPLETO), { formatos: null, requiereNota: null, datosAl: null, proxima: null, edicion: null, registro: null });
+      assert.deepEqual(problemas({ ...COMPLETO, origen: 'fuente_publica' }).registro, null);
+    });
+
+    it('sin la recepción: el error del recuadro, en «Recibido el», con el mensaje del servidor', () => {
+      for (const recibido of ['', undefined, '2026-02-31']) {
+        const resultado = problemas({ ...COMPLETO, recibido });
+        assert.deepEqual(resultado.registro, { campo: 'recibido', mensaje: MENSAJE_FALTA_RECIBIDO }, String(recibido));
+        assert.equal(resultado.edicion, null);
+      }
+    });
+
+    it('la recepción futura o posterior a la carga, con los textos del servidor', () => {
+      assert.deepEqual(problemas({ ...COMPLETO, recibido: '2026-10-18' }).registro, {
+        campo: 'recibido', mensaje: 'La fecha de recepción no puede ser posterior a hoy (17/10/2026)'
+      });
+      assert.deepEqual(problemas({ ...COMPLETO, cargado: '2026-10-15', recibido: '2026-10-16' }).registro, {
+        campo: 'recibido', mensaje: 'La fecha de recepción (16/10/2026) no puede ser posterior a la de carga en el portal (15/10/2026)'
+      });
+    });
+
+    it('externo sin origen: el error del recuadro, en «¿Quién entregó los datos?»; interno, no se pregunta', () => {
+      assert.deepEqual(problemas({ ...COMPLETO, origen: '' }).registro, { campo: 'origen', mensaje: MENSAJE_FALTA_ORIGEN });
+      assert.deepEqual(problemas({ ...COMPLETO, origen: 'x' }).registro, { campo: 'origen', mensaje: MENSAJE_FALTA_ORIGEN });
+      assert.equal(problemas({ ...COMPLETO, tipo_gestion: 'interna', requiere_nota: '', origen: '' }).registro, null);
+    });
+
+    // Review Focus 1: la gestión que vale es la elegida en el formulario, no la guardada
+    it('si la misma edición pasa de interna a externa, pide el origen; si pasa de externa a interna, no', () => {
+      const interno = { ...GUARDADO, tipo_gestion: 'interna', requiere_nota: null };
+      assert.deepEqual(problemas({ ...COMPLETO, original: interno, origen: '' }).registro, { campo: 'origen', mensaje: MENSAJE_FALTA_ORIGEN });
+      assert.equal(problemas({ ...COMPLETO, tipo_gestion: 'interna', requiere_nota: '', origen: '' }).registro, null);
+    });
+
+    it('la carga anterior a la guardada va en el error de «Cargado en el portal el», antes que la recepción', () => {
+      const resultado = problemas({ ...MOVIDAS, cargado: '2026-10-12' });
+      assert.equal(resultado.edicion, 'La fecha de carga en el portal no puede ser anterior a la última carga (13/10/2026)');
+      assert.equal(resultado.registro, null);
+      // La carga futura, también ahí
+      assert.equal(problemas({ ...COMPLETO, cargado: '2026-10-18' }).edicion, 'La fecha de carga en el portal no puede ser posterior a hoy (17/10/2026)');
+    });
+
+    it('corregir solo la carga hacia atrás sigue pasando: no registra', () => {
+      const resultado = problemas({ cargado: '2026-10-12' });
+      assert.equal(resultado.edicion, null);
+      assert.equal(resultado.registro, null);
+    });
+
+    it('«Datos al» es obligatorio, en el error de «Datos al», con el texto del servidor', () => {
+      assert.equal(problemas({ ...COMPLETO, datosMes: '' }).datosAl, 'Falta Datos al: la fecha a la que son los datos que llegaron');
+      assert.equal(problemas({ ...COMPLETO, datosMes: '', original: { ...GUARDADO, datos_al: null } }).datosAl,
+        'Falta Datos al: la fecha a la que son los datos que llegaron');
+      // Sin registrar, un "Datos al" vacío sigue pasando, como hasta ahora
+      assert.equal(problemas({ datosMes: '' }).datosAl, null);
+    });
+
+    it('«Datos al» se revisa como el servidor aunque no se haya tocado (fin de mes y el tope, con el tipo elegido)', () => {
+      const adelantado = { ...GUARDADO, datos_al: '2026-11-30' };
+      assert.equal(problemas({ ...COMPLETO, original: adelantado, datosMes: '11' }).datosAl, 'Todavía no puede haber datos al 30/11/2026');
+      assert.equal(problemas({ original: adelantado, datosMes: '11' }).datosAl, null, 'sin registrar, uno guardado sin tocar no se revisa');
+      // Uno viejo que no es fin de mes, sin tocar, va como está guardado (Ruling 18): registrando, el servidor lo rechaza
+      const viejo = { ...GUARDADO, datos_al: '2026-07-30' };
+      assert.equal(problemas({ ...COMPLETO, original: viejo }).datosAl, 'Datos al tiene que ser el último día de un mes (febrero, el 28)');
+      assert.equal(problemas({ original: viejo }).datosAl, null, 'sin registrar, no se revisa');
+      // Con el orden del servidor: «Datos al» no tapa lo del recuadro, que va en su lugar
+      assert.deepEqual(problemas({ ...MOVIDAS, original: viejo }).registro, { campo: 'recibido', mensaje: MENSAJE_FALTA_RECIBIDO });
+      // En un ejercicio el tope es el 31/12 del año siguiente
+      const ejercicio = { ...GUARDADO, tipo_pedido: 'ejercicio', tipo_pedido_guardado: 'ejercicio', datos_al: '2027-12-31' };
+      assert.equal(problemas({ ...COMPLETO, original: ejercicio, tipo_pedido: 'ejercicio', datosAnio: '2027' }).datosAl, null);
+    });
+  });
+
+  describe('cuerpoDelDataset cuando registra', () => {
+    it('suma registra_actualizacion (el true literal), recibido_el y origen_datos', () => {
+      const cuerpo = plano(admin.cuerpoDelDataset(formulario(COMPLETO)));
+      assert.strictEqual(cuerpo.registra_actualizacion, true);
+      assert.equal(cuerpo.recibido_el, '2026-10-16');
+      assert.equal(cuerpo.origen_datos, 'area');
+      assert.equal(cuerpo.ultima_actualizacion, HOY);
+      assert.equal(cuerpo.proxima_actualizacion, '2027-04-30');
+    });
+
+    it('con la gestión elegida interna, origen_datos va null aunque el selector oculto tenga uno', () => {
+      const cuerpo = admin.cuerpoDelDataset(formulario({ ...COMPLETO, tipo_gestion: 'interna', requiere_nota: '' }));
+      assert.strictEqual(cuerpo.registra_actualizacion, true);
+      assert.strictEqual(cuerpo.origen_datos, null);
+    });
+
+    it('sin elegir, el origen y la recepción van null (el formulario no deja proponer así)', () => {
+      const cuerpo = admin.cuerpoDelDataset(formulario(MOVIDAS));
+      assert.strictEqual(cuerpo.recibido_el, null);
+      assert.strictEqual(cuerpo.origen_datos, null);
+    });
+
+    it('sin registro no lleva ninguna de las tres claves, aunque la recepción y el origen tengan algo', () => {
+      for (const extra of [{}, { cargado: HOY }, { proxMes: '4' }, { cargado: '', proxMes: '4' }]) {
+        const cuerpo = admin.cuerpoDelDataset(formulario({ ...extra, recibido: '2026-10-16', origen: 'area' }));
+        for (const clave of ['registra_actualizacion', 'recibido_el', 'origen_datos']) {
+          assert.equal(Object.hasOwn(cuerpo, clave), false, `${clave} con ${JSON.stringify(extra)}`);
+        }
+      }
+      assert.equal(Object.hasOwn(admin.cuerpoDelDataset(formulario({ ...COMPLETO, original: null })), 'registra_actualizacion'), false, 'un alta');
+    });
+  });
+
+  describe('textoDelRegistro (el texto del recuadro)', () => {
+    const INICIO = 'Cambiaste «Cargado en el portal» y la próxima. Al aprobarse, cuenta como «Registrar actualización»: ';
+
+    it('cierra el ciclo que vence el dd/mm/aaaa (también el mismo día del vencimiento)', () => {
+      assert.equal(admin.textoDelRegistro({ proximaGuardada: '2027-01-31T03:00:00.000Z', hoy: HOY }),
+        `${INICIO}cierra el ciclo que vence el 31/01/2027 y queda en el historial.`);
+      assert.equal(admin.textoDelRegistro({ proximaGuardada: '2026-10-17', hoy: HOY }),
+        `${INICIO}cierra el ciclo que vence el 17/10/2026 y queda en el historial.`);
+    });
+
+    it('si la próxima guardada ya pasó, «venció»', () => {
+      assert.equal(admin.textoDelRegistro({ proximaGuardada: '2026-09-30', hoy: HOY }),
+        `${INICIO}cierra el ciclo que venció el 30/09/2026 y queda en el historial.`);
+    });
+
+    it('sin próxima guardada, solo «queda en el historial»; sin argumentos no tira error', () => {
+      for (const proximaGuardada of [null, undefined, '', '0000-00-00']) {
+        assert.equal(admin.textoDelRegistro({ proximaGuardada, hoy: HOY }), `${INICIO}queda en el historial.`, String(proximaGuardada));
+      }
+      assert.doesNotThrow(() => admin.textoDelRegistro());
+    });
   });
 });
 
@@ -3162,6 +3455,43 @@ describe('admin.html: el formulario del dataset (spec 8.4)', () => {
     assert.match(formulario, /<p class="gdat-error gdat-error-envio" id="form-error" role="alert" hidden><\/p>/);
     assert.match(formulario, /<button type="submit" class="gdat-btn primario" id="submit-btn">/);
   });
+
+  // Spec 2026-12-04-editar-cargado-en-el-portal, 4.3: el recuadro de la maqueta aprobada
+  describe('el recuadro «Esta edición registra una actualización»', () => {
+    const pedido = seccion('Actualización y pedido');
+    const caja = pedido.match(/<div class="gdat-registro" id="form-registro" hidden>([\s\S]*?)<!-- Fin del recuadro del registro -->/)?.[1] ?? '';
+
+    it('está oculto, debajo de «Datos al» y la próxima y antes de «Qué se solicita»', () => {
+      assert.ok(caja, 'el recuadro está en "Actualización y pedido"');
+      assert.ok(pedido.indexOf('id="form-error-proxima"') < pedido.indexOf('id="form-registro"'));
+      assert.ok(pedido.indexOf('id="form-registro"') < pedido.indexOf('id="que_se_solicita"'));
+    });
+
+    it('el título con un ícono decorativo, el texto y la ayuda de la spec', () => {
+      assert.match(caja, /<p class="gdat-registro-titulo"><svg [^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg>Esta edición registra una actualización<\/p>/);
+      assert.match(caja, /<p class="gdat-ayuda gdat-arriba" id="form-registro-texto"><\/p>/);
+      assert.ok(caja.includes('<p class="gdat-ayuda">Si solo corregís un error de tipeo, cambiá una fecha por vez: así no se cierra el ciclo.</p>'));
+    });
+
+    it('«¿Quién entregó los datos?» (oculto hasta que admin.js lo muestra) y «Recibido el», sin required: aria-required', () => {
+      assert.match(caja, /<div id="form-campo-origen" hidden>\s*<label for="form-origen">¿Quién entregó los datos\? <span class="gdat-obligatorio" aria-hidden="true">\*<\/span><\/label>\s*<select id="form-origen" aria-required="true"><\/select>/);
+      assert.match(caja, /<label for="form-recibido" id="form-rotulo-recibido">Recibido el<\/label>\s*<input type="date" id="form-recibido" aria-required="true">/);
+      // Oculto y obligatorio frenaría el envío sin avisar (como «Requiere nota DGMIT»)
+      assert.doesNotMatch(caja, /(^|\s)required(\s|=|>|$)/);
+      assert.ok(caja.indexOf('id="form-origen"') < caja.indexOf('id="form-recibido"'), 'el origen antes que la fecha, como en el modal');
+    });
+
+    it('el error del recuadro, para los lectores de pantalla', () => {
+      assert.match(caja, /<p class="gdat-error" id="form-error-registro" role="alert" hidden><\/p>/);
+    });
+
+    it('celeste, con el texto de la ayuda en un color de 4,5:1 o más sobre el celeste', () => {
+      const estilo = PAGINA_ADMIN.slice(PAGINA_ADMIN.indexOf('<style>'), PAGINA_ADMIN.indexOf('</style>'));
+      assert.match(estilo, /\.gdat-registro \{[^}]*background: var\(--pf-azul-fondo\);/);
+      // --pf-suave (la ayuda de siempre) sobre --pf-azul-fondo queda en 4,26:1: adentro del recuadro va --pf-texto
+      assert.match(estilo, /\.gdat-registro \.gdat-ayuda \{ color: var\(--pf-texto\); \}/);
+    });
+  });
 });
 
 describe('admin.html: "Actualizar desde portal" y las demás ventanas', () => {
@@ -3404,22 +3734,328 @@ describe('admin.js: el formulario del dataset (con una página de mentira)', () 
     });
   });
 
-  // Spec 2026-10-24-metricas-y-reportes, 4: la edición no registra actualizaciones
+  // Spec 2026-12-04-editar-cargado-en-el-portal, 4.1 y 4.3: si la edición mueve a la vez la carga y la próxima, y las dos
+  // quedan con valor, registra una actualización (el recuadro «Esta edición registra una actualización»). Si una de las dos
+  // queda vacía, el servidor sigue respondiendo 400 con MENSAJE_EDICION_REGISTRA, y el formulario lo avisa antes
   describe('la edición que mueve la carga y la próxima', () => {
     const MENSAJE = 'Para registrar una actualización, usá «Registrar actualización».';
-    const GUARDADO = { ...PAUTA, ultima_actualizacion: '2026-10-13T03:00:00.000Z', proxima_actualizacion: '2027-01-31T03:00:00.000Z' };
-    // Abre la edición de la Pauta y deja la carga y la próxima como pide el test (la página de mentira no elige la opción
-    // guardada de los selectores: se escribe a mano)
-    const editar = (armado, { cargado, proxMes = '1', proxAnio = '2027' }) => {
-      armado.contexto.openModal(GUARDADO);
-      armado.pagina.elemento('ultima_actualizacion').value = cargado;
+    const GUARDADO = {
+      ...PAUTA, ultima_actualizacion: '2026-10-13T03:00:00.000Z', proxima_actualizacion: '2027-01-31T03:00:00.000Z', datos_al: '2026-07-31'
+    };
+    const EXTERNO = { ...GUARDADO, tipo_gestion: 'externa', requiere_nota: 1 };
+    const INTERNO = { ...GUARDADO, tipo_gestion: 'interna', requiere_nota: null };
+    const TEXTO = 'Cambiaste «Cargado en el portal» y la próxima. Al aprobarse, cuenta como «Registrar actualización»: '
+      + 'cierra el ciclo que vence el 31/01/2027 y queda en el historial.';
+    // El formulario con hoy fijo: el texto del recuadro dice «vence» o «venció» según hoy
+    const armarConHoy = (opciones) => {
+      const armado = armar(opciones);
+      armado.contexto.hoyEnArgentina = () => HOY;
+      return armado;
+    };
+    // La persona cambia un campo: el formulario escucha change por delegación
+    const cambiar = (armado, id, valor) => {
+      armado.pagina.elemento(id).value = valor;
+      armado.contexto.alCambiarCampoDelFormulario({ target: armado.pagina.elemento(id) });
+    };
+    // Abre la edición y deja la carga y la próxima como pide el test (la página de mentira no elige la opción guardada de los
+    // selectores: se escriben a mano, también los de "Datos al"). Después avisa el cambio, como el change de la carga
+    const editar = (armado, { cargado, proxMes = '1', proxAnio = '2027', dataset = GUARDADO }) => {
+      armado.contexto.openModal(dataset);
+      armado.pagina.elemento('form-datos-mes').value = '7';
+      armado.pagina.elemento('form-datos-anio').value = '2026';
       armado.pagina.elemento('form-prox-mes').value = proxMes;
       armado.pagina.elemento('form-prox-anio').value = proxAnio;
+      cambiar(armado, 'ultima_actualizacion', cargado);
     };
+    const MOVIDAS = { cargado: HOY, proxMes: '4' };
+    const recuadro = (armado) => armado.pagina.elemento('form-registro');
 
-    it('no se manda: el aviso queda junto a «Cargado en el portal el» y el foco va ahí', async () => {
+    it('el recuadro se muestra al mover las dos fechas y se oculta al volver una; con su texto y la fecha hasta hoy', () => {
+      const armado = armarConHoy();
+      editar(armado, { cargado: '2026-10-13' });
+      assert.equal(recuadro(armado).hidden, true, 'sin tocar nada');
+      cambiar(armado, 'ultima_actualizacion', HOY);
+      assert.equal(recuadro(armado).hidden, true, 'solo la carga');
+      cambiar(armado, 'form-prox-mes', '4');
+      assert.equal(recuadro(armado).hidden, false, 'las dos');
+      assert.equal(armado.pagina.elemento('form-registro-texto').textContent, TEXTO);
+      assert.equal(armado.pagina.elemento('form-recibido').max, HOY);
+      cambiar(armado, 'form-prox-mes', '1');
+      assert.equal(recuadro(armado).hidden, true, 'la próxima vuelve a la guardada');
+      // Vaciar la carga mientras se mueve la próxima no registra: sin recuadro
+      cambiar(armado, 'form-prox-mes', '4');
+      cambiar(armado, 'ultima_actualizacion', '');
+      assert.equal(recuadro(armado).hidden, true, 'la carga vaciada');
+    });
+
+    it('con una próxima guardada que ya pasó dice «venció»', () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: { ...GUARDADO, proxima_actualizacion: '2026-09-30T03:00:00.000Z' } });
+      assert.match(armado.pagina.elemento('form-registro-texto').textContent, /cierra el ciclo que venció el 30\/09\/2026 y queda en el historial\.$/);
+    });
+
+    it('«¿Quién entregó los datos?» tiene las opciones del modal (htmlDeOpcionesDeOrigen)', () => {
+      const armado = armarConHoy();
+      armado.contexto.prepararFormulario();
+      assert.equal(armado.pagina.elemento('form-origen').innerHTML, armado.contexto.htmlDeOpcionesDeOrigen());
+    });
+
+    it('con gestión externa y «Requiere nota DGMIT: No» viene elegida la fuente pública y el rótulo dice «Obtenido el»', () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: { ...EXTERNO, requiere_nota: 0 } });
+      assert.equal(armado.pagina.elemento('form-campo-origen').hidden, false);
+      assert.equal(armado.pagina.elemento('form-origen').value, 'fuente_publica');
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Obtenido el');
+      // La sugerencia sigue a «Requiere nota DGMIT» elegido en el formulario mientras la persona no elige un origen
+      cambiar(armado, 'requiere_nota', '1');
+      assert.equal(armado.pagina.elemento('form-origen').value, '');
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Recibido el');
+      cambiar(armado, 'requiere_nota', '0');
+      assert.equal(armado.pagina.elemento('form-origen').value, 'fuente_publica');
+    });
+
+    it('con «Sí» viene sin elegir y el rótulo dice «Recibido el»', () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: EXTERNO });
+      assert.equal(armado.pagina.elemento('form-campo-origen').hidden, false);
+      assert.equal(armado.pagina.elemento('form-origen').value, '');
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Recibido el');
+    });
+
+    it('elegir un origen deja de seguir la sugerencia, y el rótulo sigue al elegido', () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: { ...EXTERNO, requiere_nota: 0 } });
+      cambiar(armado, 'form-origen', 'area');
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Recibido el');
+      cambiar(armado, 'requiere_nota', '1');
+      cambiar(armado, 'requiere_nota', '0');
+      assert.equal(armado.pagina.elemento('form-origen').value, 'area', 'lo elegido no cambia');
+      cambiar(armado, 'form-origen', 'fuente_publica');
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Obtenido el');
+    });
+
+    // Review Focus 1, lado del navegador: la gestión que vale es la elegida en el formulario
+    it('con la gestión elegida interna, el selector se oculta; si la edición pasa una interna a externa, aparece', () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: INTERNO });
+      assert.equal(recuadro(armado).hidden, false);
+      assert.equal(armado.pagina.elemento('form-campo-origen').hidden, true);
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Recibido el');
+      cambiar(armado, 'tipo_gestion', 'externa');
+      assert.equal(armado.pagina.elemento('form-campo-origen').hidden, false);
+      const externa = armarConHoy();
+      editar(externa, { ...MOVIDAS, dataset: { ...EXTERNO, requiere_nota: 0 } });
+      cambiar(externa, 'tipo_gestion', 'interna');
+      assert.equal(externa.pagina.elemento('form-campo-origen').hidden, true);
+      assert.equal(externa.pagina.elemento('form-rotulo-recibido').textContent, 'Recibido el');
+    });
+
+    it('al proponer sin recepción no se manda: el error del recuadro y el foco en «Recibido el»', async () => {
+      const armado = armarConHoy();
+      editar(armado, MOVIDAS);
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      const lugar = armado.pagina.elemento('form-error-registro');
+      assert.equal(lugar.textContent, 'Indicá cuándo se recibieron los datos.');
+      assert.equal(lugar.hidden, false);
+      assert.equal(armado.pagina.elemento('form-recibido').getAttribute('aria-invalid'), 'true');
+      assert.match(armado.pagina.elemento('form-recibido').getAttribute('aria-describedby'), /form-error-registro/);
+      assert.equal(armado.pagina.elemento('form-origen').hasAttribute('aria-invalid'), false);
+      assert.equal(armado.pagina.enfocados.at(-1), 'form-recibido');
+      // Ya no dice que use «Registrar actualización»
+      assert.equal(armado.pagina.elemento('form-error-edicion').hidden, true);
+      assert.equal(armado.pagina.elemento('modal-dataset').hidden, false, 'el formulario sigue abierto');
+    });
+
+    it('externo sin origen: el error del recuadro y el foco en «¿Quién entregó los datos?»', async () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: INTERNO });
+      cambiar(armado, 'tipo_gestion', 'externa');
+      cambiar(armado, 'requiere_nota', '1');
+      cambiar(armado, 'form-recibido', '2026-10-16');
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      assert.equal(armado.pagina.elemento('form-error-registro').textContent, 'Indicá quién entregó los datos.');
+      assert.equal(armado.pagina.elemento('form-origen').getAttribute('aria-invalid'), 'true');
+      assert.equal(armado.pagina.elemento('form-recibido').hasAttribute('aria-invalid'), false);
+      assert.equal(armado.pagina.enfocados.at(-1), 'form-origen');
+    });
+
+    it('un problema de antes en el formulario gana el foco: la carga anterior a la guardada, junto a «Cargado en el portal el»', async () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, cargado: '2026-10-12' });
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      const lugar = armado.pagina.elemento('form-error-edicion');
+      assert.equal(lugar.textContent, 'La fecha de carga en el portal no puede ser anterior a la última carga (13/10/2026)');
+      assert.equal(lugar.hidden, false);
+      assert.equal(armado.pagina.elemento('ultima_actualizacion').getAttribute('aria-invalid'), 'true');
+      assert.equal(armado.pagina.enfocados.at(-1), 'ultima_actualizacion');
+    });
+
+    it('«Datos al» vacío frena aunque no se haya tocado, con el error de «Datos al»', async () => {
+      const armado = armarConHoy();
+      editar(armado, MOVIDAS);
+      cambiar(armado, 'form-recibido', '2026-10-16');
+      armado.pagina.elemento('form-datos-mes').value = '';
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      assert.equal(armado.pagina.elemento('form-error-datos').textContent, 'Falta Datos al: la fecha a la que son los datos que llegaron');
+      assert.equal(armado.pagina.enfocados.at(-1), 'form-datos-mes');
+    });
+
+    it('con la recepción (y en externa, el origen) se manda una sola propuesta, con las tres claves', async () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: { ...EXTERNO, requiere_nota: 0 } });
+      cambiar(armado, 'form-recibido', '2026-10-16');
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 1);
+      const cuerpo = armado.llamadas.enviados[0][2];
+      assert.strictEqual(cuerpo.registra_actualizacion, true);
+      assert.equal(cuerpo.recibido_el, '2026-10-16');
+      assert.equal(cuerpo.origen_datos, 'fuente_publica');
+      assert.equal(cuerpo.ultima_actualizacion, HOY);
+      assert.equal(cuerpo.proxima_actualizacion, '2027-04-30');
+      // Interna: origen_datos null
+      const interna = armarConHoy();
+      editar(interna, { ...MOVIDAS, dataset: INTERNO });
+      cambiar(interna, 'form-recibido', '2026-10-16');
+      await interna.contexto.enviarFormulario(evento);
+      assert.equal(interna.llamadas.enviados.length, 1);
+      assert.strictEqual(interna.llamadas.enviados[0][2].registra_actualizacion, true);
+      assert.strictEqual(interna.llamadas.enviados[0][2].origen_datos, null);
+    });
+
+    it('cambiar la recepción o el origen borra el error del recuadro', async () => {
+      for (const [id, valor] of [['form-recibido', '2026-10-16'], ['form-origen', 'area']]) {
+        const armado = armarConHoy();
+        editar(armado, { ...MOVIDAS, dataset: EXTERNO });
+        await armado.contexto.enviarFormulario(evento);
+        assert.equal(armado.pagina.elemento('form-error-registro').hidden, false, id);
+        cambiar(armado, id, valor);
+        assert.equal(armado.pagina.elemento('form-error-registro').hidden, true, id);
+        assert.equal(armado.pagina.elemento('form-recibido').hasAttribute('aria-invalid'), false, id);
+      }
+    });
+
+    it('al abrir otro dataset, la recepción y el origen elegido se vacían, y la sugerencia vuelve a seguir', async () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: EXTERNO });
+      cambiar(armado, 'form-origen', 'area');
+      cambiar(armado, 'form-recibido', '2026-10-16');
+      armado.contexto.closeModal();
+      editar(armado, { ...MOVIDAS, dataset: { ...EXTERNO, id: 11, requiere_nota: 0 } });
+      assert.equal(armado.pagina.elemento('form-recibido').value, '');
+      assert.equal(armado.pagina.elemento('form-origen').value, 'fuente_publica');
+      assert.equal(armado.pagina.elemento('form-error-registro').hidden, true);
+    });
+
+    // Revisión de la Task 5 (Important 1): el formulario no tiene novalidate. Una fecha posterior al `max` (o a medio escribir)
+    // en «Recibido el», con el recuadro oculto, frenaría «Proponer cambios» sin ningún mensaje: ocultos, sus campos se
+    // deshabilitan (un campo deshabilitado no cuenta para la validación del navegador)
+    it('oculto, «Recibido el» y el origen quedan deshabilitados (no frenan la validación del navegador); a la vista, no', async () => {
+      const armado = armarConHoy();
+      const recibido = armado.pagina.elemento('form-recibido');
+      const origen = armado.pagina.elemento('form-origen');
+      editar(armado, { cargado: '2026-10-13', dataset: EXTERNO });
+      assert.equal(recibido.disabled, true, 'al abrir, sin registrar');
+      assert.equal(origen.disabled, true, 'al abrir, sin registrar');
+      cambiar(armado, 'ultima_actualizacion', HOY);
+      cambiar(armado, 'form-prox-mes', '4');
+      assert.equal(recibido.disabled, false);
+      assert.equal(origen.disabled, false);
+      // Una fecha mal tipeada (posterior a hoy) y la próxima que vuelve a la guardada: el recuadro se oculta
+      cambiar(armado, 'form-recibido', '2099-01-01');
+      cambiar(armado, 'form-prox-mes', '1');
+      assert.equal(recuadro(armado).hidden, true);
+      assert.equal(recibido.disabled, true);
+      assert.equal(origen.disabled, true);
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 1, 'la edición que no registra se manda');
+      assert.equal(Object.hasOwn(armado.llamadas.enviados[0][2], 'recibido_el'), false);
+      // Vuelve a registrar: se habilitan, con lo que tenían
+      const otra = armarConHoy();
+      editar(otra, { ...MOVIDAS, dataset: EXTERNO });
+      cambiar(otra, 'form-recibido', '2026-10-16');
+      cambiar(otra, 'form-prox-mes', '1');
+      cambiar(otra, 'form-prox-mes', '4');
+      assert.equal(otra.pagina.elemento('form-recibido').disabled, false);
+      assert.equal(otra.pagina.elemento('form-recibido').value, '2026-10-16');
+    });
+
+    // Minor 1: el error de la recepción depende de la carga
+    it('con el error del recuadro a la vista, cambiar «Cargado en el portal el» lo borra', async () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: INTERNO });
+      cambiar(armado, 'form-recibido', '2026-10-16');
+      cambiar(armado, 'ultima_actualizacion', '2026-10-15');
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      assert.equal(armado.pagina.elemento('form-error-registro').textContent,
+        'La fecha de recepción (16/10/2026) no puede ser posterior a la de carga en el portal (15/10/2026)');
+      assert.equal(armado.pagina.elemento('form-recibido').getAttribute('aria-invalid'), 'true');
+      cambiar(armado, 'ultima_actualizacion', HOY);
+      assert.equal(recuadro(armado).hidden, false, 'sigue registrando');
+      assert.equal(armado.pagina.elemento('form-error-registro').hidden, true);
+      assert.equal(armado.pagina.elemento('form-recibido').hasAttribute('aria-invalid'), false);
+    });
+
+    // Minor 2: «Falta Datos al…» es solo de la edición que registra
+    it('cuando la edición deja de registrar, el error de «Datos al» del registro se va', async () => {
+      const armado = armarConHoy();
+      editar(armado, MOVIDAS);
+      armado.pagina.elemento('form-datos-mes').value = '';
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.pagina.elemento('form-error-datos').textContent, 'Falta Datos al: la fecha a la que son los datos que llegaron');
+      assert.equal(armado.pagina.elemento('form-datos-mes').getAttribute('aria-invalid'), 'true');
+      cambiar(armado, 'form-prox-mes', '1');
+      assert.equal(recuadro(armado).hidden, true);
+      assert.equal(armado.pagina.elemento('form-error-datos').hidden, true);
+      assert.equal(armado.pagina.elemento('form-datos-mes').hasAttribute('aria-invalid'), false);
+      // Sin registrar, un "Datos al" vacío se manda, como siempre
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 1);
+    });
+
+    // Minor 3: «Elegí una opción» no es elegir un origen
+    it('volver a «Elegí una opción» no cuenta como elegir: la sugerencia sigue a «Requiere nota DGMIT»', () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: EXTERNO });
+      cambiar(armado, 'form-origen', 'area');
+      cambiar(armado, 'form-origen', '');
+      assert.equal(vm.runInContext('edicion.origenElegido', armado.contexto), false);
+      cambiar(armado, 'requiere_nota', '0');
+      assert.equal(armado.pagina.elemento('form-origen').value, 'fuente_publica');
+      assert.equal(armado.pagina.elemento('form-rotulo-recibido').textContent, 'Obtenido el');
+    });
+
+    // Minor 4: con dos errores, el foco va al primero en el orden del formulario ("Datos al" está antes que el recuadro)
+    it('con «Datos al» vacío y sin recepción, se ven los dos errores y el foco va a «Datos al»', async () => {
+      const armado = armarConHoy();
+      editar(armado, MOVIDAS);
+      armado.pagina.elemento('form-datos-mes').value = '';
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      assert.equal(armado.pagina.elemento('form-error-datos').textContent, 'Falta Datos al: la fecha a la que son los datos que llegaron');
+      assert.equal(armado.pagina.elemento('form-error-registro').textContent, 'Indicá cuándo se recibieron los datos.');
+      assert.deepEqual(armado.pagina.enfocados.slice(-1), ['form-datos-mes']);
+      assert.equal(armado.pagina.enfocados.includes('form-recibido'), false);
+    });
+
+    // Spec 4.2: un "Datos al" viejo que no es fin de mes, sin tocar, el servidor lo rechaza al registrar: el formulario lo dice antes
+    it('un «Datos al» guardado que no es fin de mes, sin tocar, frena la edición que registra con el texto del servidor', async () => {
+      const armado = armarConHoy();
+      editar(armado, { ...MOVIDAS, dataset: { ...GUARDADO, datos_al: '2026-07-30' } });
+      cambiar(armado, 'form-recibido', '2026-10-16');
+      await armado.contexto.enviarFormulario(evento);
+      assert.equal(armado.llamadas.enviados.length, 0);
+      assert.equal(armado.pagina.elemento('form-error-datos').textContent, 'Datos al tiene que ser el último día de un mes (febrero, el 28)');
+      assert.equal(armado.pagina.enfocados.at(-1), 'form-datos-mes');
+    });
+
+    it('vaciar una fecha mientras cambia la otra no se manda: el aviso de siempre junto a «Cargado en el portal el»', async () => {
       const { contexto, pagina, llamadas } = armar();
-      editar({ contexto, pagina }, { cargado: HOY, proxMes: '4' });
+      editar({ contexto, pagina }, { cargado: '', proxMes: '4' });
       await contexto.enviarFormulario(evento);
       assert.equal(llamadas.enviados.length, 0);
       const lugar = pagina.elemento('form-error-edicion');
@@ -3428,15 +4064,17 @@ describe('admin.js: el formulario del dataset (con una página de mentira)', () 
       assert.equal(pagina.elemento('ultima_actualizacion').getAttribute('aria-invalid'), 'true');
       assert.match(pagina.elemento('ultima_actualizacion').getAttribute('aria-describedby'), /form-error-edicion/);
       assert.equal(pagina.enfocados.at(-1), 'ultima_actualizacion');
+      assert.equal(pagina.elemento('form-registro').hidden, true);
       assert.equal(pagina.elemento('modal-dataset').hidden, false, 'el formulario sigue abierto');
     });
 
-    it('corregir una sola de las dos se manda', async () => {
-      for (const cambio of [{ cargado: HOY }, { cargado: '2026-10-13', proxMes: '4' }]) {
+    it('corregir una sola de las dos se manda, sin las claves del registro', async () => {
+      for (const cambio of [{ cargado: HOY }, { cargado: '2026-10-12' }, { cargado: '2026-10-13', proxMes: '4' }]) {
         const { contexto, pagina, llamadas } = armar();
         editar({ contexto, pagina }, cambio);
         await contexto.enviarFormulario(evento);
         assert.equal(llamadas.enviados.length, 1, JSON.stringify(cambio));
+        assert.equal(Object.hasOwn(llamadas.enviados[0][2], 'registra_actualizacion'), false, JSON.stringify(cambio));
         assert.equal(pagina.elemento('form-error-edicion').hidden, true);
       }
     });
@@ -3444,7 +4082,7 @@ describe('admin.js: el formulario del dataset (con una página de mentira)', () 
     it('cambiar la carga o la próxima borra el aviso', async () => {
       for (const id of ['ultima_actualizacion', 'form-prox-mes', 'frecuencia_id']) {
         const { contexto, pagina } = armar();
-        editar({ contexto, pagina }, { cargado: HOY, proxMes: '4' });
+        editar({ contexto, pagina }, { cargado: '', proxMes: '4' });
         await contexto.enviarFormulario(evento);
         assert.equal(pagina.elemento('form-error-edicion').hidden, false);
         contexto.alCambiarCampoDelFormulario({ target: pagina.elemento(id) });
@@ -3455,7 +4093,7 @@ describe('admin.js: el formulario del dataset (con una página de mentira)', () 
 
     it('al abrir otra vez, el aviso del intento anterior ya no está', async () => {
       const { contexto, pagina } = armar();
-      editar({ contexto, pagina }, { cargado: HOY, proxMes: '4' });
+      editar({ contexto, pagina }, { cargado: '', proxMes: '4' });
       await contexto.enviarFormulario(evento);
       contexto.openModal(GUARDADO);
       assert.equal(pagina.elemento('form-error-edicion').hidden, true);

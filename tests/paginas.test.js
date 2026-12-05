@@ -46,19 +46,22 @@ const VERSION_FERIADOS = '20261216';
 // la línea de los recordatorios de la agenda en el Estado, spec 2026-10-26-mi-espacio-agenda, 5; la licencia del firmante sin
 // anticipo y la vista previa de otro día, spec 2026-10-27-feriados-en-notas, 6; lo que dice de la reiteración una licencia sin
 // persona autorizada, spec 2026-11-03-reiteracion-bimestral, 5; el certificado al revisar y «Reintentar» de una nota que espera, spec
-// 2026-11-04-firma-digital-leyenda, 2.5 y 2.6): su versión es propia
-const VERSION_CORREOS = '20261227';
+// 2026-11-04-firma-digital-leyenda, 2.5 y 2.6; «Actualización, con otros cambios» en el detalle del Libro, spec
+// 2026-12-04-editar-cargado-en-el-portal, 4.5): su versión es propia
+const VERSION_CORREOS = '20261228';
 // perfil.js cambió después (Mi Perfil en pestañas; "Datos al" y las actualizaciones registradas; "Requiere nota DGMIT" en la
 // comparación, spec 2026-10-20-requiere-nota-y-anexo-reiteracion; el editor que audita sin responsabilidad, spec
 // 2026-10-20-editor-sin-responsabilidad; la vista previa de la firma con el nombre en negrita y el cargo un punto menos; el
-// rótulo «Origen de los datos», spec 2026-10-24-metricas-y-reportes): su versión es propia
-const VERSION_PERFIL = '20261127';
+// rótulo «Origen de los datos», spec 2026-10-24-metricas-y-reportes; «Actualización registrada, con otros cambios», spec
+// 2026-12-04-editar-cargado-en-el-portal, 4.5): su versión es propia
+const VERSION_PERFIL = '20261204';
 // admin.js y admin-fechas.js (la lista con filtros por estado, "Datos publicados" y "Próximo pedido"; después, el ícono "Ver
 // seguimiento" de cada fila, spec 2026-10-20-seguimiento-dataset; "Requiere nota DGMIT" en el formulario, el filtro y la vista
 // previa, spec 2026-10-20-requiere-nota-y-anexo-reiteracion; «Recibido el» obligatorio, el origen de los datos y el aviso de la
 // edición que no registra actualizaciones, spec 2026-10-24-metricas-y-reportes; después, las clases gdat- en lugar de ad-, por los
-// bloqueadores de anuncios): su versión es propia
-const VERSION_ADMIN = '20261129';
+// bloqueadores de anuncios; después, la edición que mueve la carga y la próxima registra una actualización y el paso 2 frena la
+// carga anterior a la guardada, spec 2026-12-04-editar-cargado-en-el-portal): su versión es propia
+const VERSION_ADMIN = '20261204';
 // Los scripts del sitio público ("Datos al", "Cargado en el portal" y la próxima prevista; el estado del servidor), que hasta
 // ahora se cargaban sin ?v=; después, el rediseño de las páginas públicas): su versión es propia
 const VERSION_PUBLICAS = '20261109';

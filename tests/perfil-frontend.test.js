@@ -1376,6 +1376,45 @@ describe('perfil.js: las fechas de los datasets', () => {
     it('un registro sin ninguna fecha que cambie sigue titulándose "Actualización registrada"', () => {
       assert.equal(cargarPerfil().resumenDelCambio({ ...REGISTRO, campos_modificados: [] }), 'Actualización registrada');
     });
+
+    // Un registro hecho por la edición en el que además cambia algún campo de la ficha (spec
+    // 2026-12-04-editar-cargado-en-el-portal, 4.5): el servidor lo dice con con_otros_cambios y la página solo elige el texto
+    describe('con otros cambios', () => {
+      const CAMBIO_DE_URL = { campo: 'URL en Portal', antes: 'https://datos.ejemplo.test/dataset/ficha', despues: 'https://datos.ejemplo.test/dataset/otra' };
+      const MIXTO = { ...REGISTRO, campos_modificados: [...REGISTRO.campos_modificados, CAMBIO_DE_URL], con_otros_cambios: true };
+
+      it('con con_otros_cambios en true se titula "Actualización registrada, con otros cambios", en Para revisar y en Mis cambios', () => {
+        const contexto = cargarPerfil();
+        assert.equal(contexto.resumenDelCambio(MIXTO), 'Actualización registrada, con otros cambios');
+        for (const pestana of ['revisar', 'mio']) {
+          assert.match(contexto.htmlDeFila(MIXTO, pestana, AUDITOR),
+            /<span class="pf-cambio-resumen">Actualización registrada, con otros cambios<\/span>/, pestana);
+        }
+      });
+
+      it('la comparación abierta muestra las fechas y los otros campos que cambian, como hoy', () => {
+        const html = cargarPerfil().htmlDeFila(MIXTO, 'revisar', AUDITOR);
+        assert.ok(html.includes('<del>13/03/2026</del><ins>03/04/2026</ins>'));
+        assert.ok(html.includes('<dt>URL en el portal</dt>'));
+        assert.ok(html.includes('https://datos.ejemplo.test/dataset/otra'));
+      });
+
+      it('con false, sin la clave o con un valor que no es el true literal, "Actualización registrada", como hoy', () => {
+        const contexto = cargarPerfil();
+        for (const valor of [false, undefined, null, 'true', 1]) {
+          assert.equal(contexto.resumenDelCambio({ ...MIXTO, con_otros_cambios: valor }), 'Actualización registrada', String(valor));
+        }
+        const { con_otros_cambios: _, ...sinLaClave } = MIXTO;
+        assert.equal(contexto.resumenDelCambio(sinLaClave), 'Actualización registrada');
+      });
+
+      it('solo un registro: una edición sin la marca registro_actualizacion se resume como siempre aunque traiga la clave', () => {
+        const contexto = cargarPerfil();
+        const edicion = { ...editar([CAMBIO_DE_URL]), con_otros_cambios: true };
+        assert.equal(contexto.resumenDelCambio(edicion), contexto.resumenDelCambio(editar([CAMBIO_DE_URL])));
+        assert.doesNotMatch(contexto.resumenDelCambio(edicion), /Actualización/);
+      });
+    });
   });
 
   describe('un cambio con la forma vieja (sin las claves nuevas)', () => {

@@ -768,16 +768,20 @@ async function fetchAndContinue(evento) {
 //   cerrado. Con ella se sabe si hay cambios sin guardar (Ruling 19).
 const edicion = {
   original: null, tipoAMano: false, soloAnio: false, hoy: null, apertura: 0, enviando: false,
-  secuencia: 0, demora: null, clave: null, sugerencia: null, alerta: null, huella: null
+  secuencia: 0, demora: null, clave: null, sugerencia: null, alerta: null, huella: null, origenElegido: false
 };
 // La vista previa espera este tiempo (ms) después del último cambio antes de pedirle el pedido al servidor
 const DEMORA_DE_VISTA_PREVIA = 250;
 const CAMPOS_DE_DATOS_AL = ['form-datos-mes', 'form-datos-anio'];
 const CAMPOS_DE_PROXIMA = ['form-prox-mes', 'form-prox-anio'];
 const CAMPOS_DE_REQUIERE_NOTA = ['requiere_nota'];
-// El aviso de la edición que mueve la carga y la próxima marca solo la carga: los selectores de la próxima tienen su propio
-// error, y aria-invalid es uno solo por campo
+// El error de «Cargado en el portal el» (la edición que mueve la carga y la próxima con una vacía, o la carga de la edición
+// que registra) marca solo la carga: los selectores de la próxima tienen su propio error, y aria-invalid es uno solo por campo
 const CAMPOS_DE_EDICION = ['ultima_actualizacion'];
+// El recuadro «Esta edición registra una actualización» (spec 2026-12-04-editar-cargado-en-el-portal, 4.3): su error marca el
+// campo al que se refiere (problemasDelFormulario(…).registro.campo)
+const CAMPOS_DEL_RECUADRO = ['form-origen', 'form-recibido'];
+const CAMPO_DEL_RECUADRO = { origen: 'form-origen', recibido: 'form-recibido' };
 
 // Los oyentes del paso 1, del formulario y de sus ventanas. En DOMContentLoaded
 function prepararFormulario() {
@@ -789,6 +793,8 @@ function prepararFormulario() {
   formulario.addEventListener('change', alCambiarCampoDelFormulario);
   formulario.addEventListener('input', alEscribirEnElFormulario);
   formulario.addEventListener('click', alHacerClicEnElFormulario);
+  // «¿Quién entregó los datos?» del recuadro de la edición que registra: las opciones del modal, siempre las mismas
+  document.getElementById('form-origen').innerHTML = htmlDeOpcionesDeOrigen();
   document.getElementById('btn-confirm-update').addEventListener('click', confirmUpdateFromAndino);
   document.getElementById('form-area-rapida').addEventListener('submit', saveQuickArea);
   document.getElementById('btn-confirmar-eliminar').addEventListener('click', confirmDelete);
@@ -814,8 +820,13 @@ function openModal(dataset = null, andinoData = null, origen = undefined) {
   document.getElementById('dataset-form').reset();
   const hoy = hoyEnArgentina();
   Object.assign(edicion, {
-    original: dataset, tipoAMano: false, hoy, apertura: edicion.apertura + 1, enviando: false, clave: null, sugerencia: null, alerta: null
+    original: dataset, tipoAMano: false, hoy, apertura: edicion.apertura + 1, enviando: false, clave: null, sugerencia: null, alerta: null,
+    origenElegido: false
   });
+  // El recuadro de la edición que registra arranca con «Recibido el» vacío y el origen sin elegir: lo de otro dataset no sirve
+  // (el origen lo sugiere actualizarFormulario mientras la persona no elija uno)
+  document.getElementById('form-recibido').value = '';
+  document.getElementById('form-origen').value = '';
 
   const { titulo, subtitulo } = tituloDelFormulario({ dataset, importado: Boolean(andinoData) });
   document.getElementById('form-titulo').textContent = titulo;
@@ -920,6 +931,7 @@ function formularioDelDataset() {
     cargado: valorDe('ultima_actualizacion'),
     datosMes: valorDe('form-datos-mes'), datosAnio: valorDe('form-datos-anio'),
     proxMes: valorDe('form-prox-mes'), proxAnio: valorDe('form-prox-anio'),
+    recibido: valorDe('form-recibido'), origen: valorDe('form-origen'),
     original: edicion.original
   };
 }
@@ -930,6 +942,13 @@ function alCambiarCampoDelFormulario(evento) {
   if (id === 'frecuencia_id' || id === 'tipo_gestion') alCambiarFrecuenciaOGestion();
   else if (id === 'requiere_nota') {
     mostrarError('form-error-requiere-nota', null, { campos: CAMPOS_DE_REQUIERE_NOTA });
+    // El origen sugerido puede cambiar con «Requiere nota DGMIT»: el error del recuadro ya no corresponde
+    mostrarError('form-error-registro', null, { campos: CAMPOS_DEL_RECUADRO });
+    alCambiarElFormularioDelDataset();
+  } else if (id === 'form-origen' || id === 'form-recibido') {
+    // La persona eligió un origen: desde ahora no sigue a la sugerencia. «Elegí una opción» no es elegir: la sugerencia sigue
+    if (id === 'form-origen') edicion.origenElegido = valorDe('form-origen') !== '';
+    mostrarError('form-error-registro', null, { campos: CAMPOS_DEL_RECUADRO });
     alCambiarElFormularioDelDataset();
   } else if (id === 'tipo_pedido') alCambiarTipo();
   else if (CAMPOS_DE_DATOS_AL.includes(id)) alCambiarDatosAlDelFormulario();
@@ -939,6 +958,8 @@ function alCambiarCampoDelFormulario(evento) {
     alCambiarElFormularioDelDataset();
   } else if (id === 'ultima_actualizacion') {
     mostrarError('form-error-edicion', null, { campos: CAMPOS_DE_EDICION });
+    // La recepción se compara con la carga: el error del recuadro puede ya no corresponder
+    mostrarError('form-error-registro', null, { campos: CAMPOS_DEL_RECUADRO });
     alCambiarElFormularioDelDataset();
   } else if (id === 'formato-dropdown') alAgregarFormato(evento.target);
   else alCambiarElFormularioDelDataset();
@@ -969,8 +990,10 @@ function alCambiarFrecuenciaOGestion() {
   mostrarError('form-error-proxima', null, { campos: CAMPOS_DE_PROXIMA });
   // Con la frecuencia Eventual la próxima queda vacía: el aviso de la edición que la mueve puede ya no corresponder
   mostrarError('form-error-edicion', null, { campos: CAMPOS_DE_EDICION });
-  // El aviso de "Requiere nota DGMIT" es de la gestión externa: con otra gestión ya no corresponde
+  // El aviso de "Requiere nota DGMIT" es de la gestión externa: con otra gestión ya no corresponde. Tampoco el del recuadro
+  // (el origen se pregunta solo en la externa, y en Eventual la edición ya no registra)
   mostrarError('form-error-requiere-nota', null, { campos: CAMPOS_DE_REQUIERE_NOTA });
+  mostrarError('form-error-registro', null, { campos: CAMPOS_DEL_RECUADRO });
   alCambiarElFormularioDelDataset();
 }
 
@@ -1038,7 +1061,8 @@ function alCambiarElFormularioDelDataset() {
 
 /**
  * Pinta lo que depende de los campos: la sugerencia del tipo, Eventual (tipo fijo y próxima deshabilitada, con el aviso),
- * el aviso en ámbar por las frases de período (no bloquea) y la vista previa.
+ * el recuadro de la edición que registra una actualización, el aviso en ámbar por las frases de período (no bloquea) y la
+ * vista previa.
  */
 function actualizarFormulario() {
   const f = formularioDelDataset();
@@ -1060,6 +1084,8 @@ function actualizarFormulario() {
   avisoEventual.textContent = eventual ? textoDeProximaEventual(edicion.original?.proxima_actualizacion) : '';
   avisoEventual.hidden = !eventual;
 
+  pintarRecuadroDelRegistro(f);
+
   const alerta = avisarFrases(f.tipo_pedido) ? textoDeAvisoDeFrases(frasesDePeriodo(f.que_se_solicita)) : null;
   if (alerta !== edicion.alerta) {
     document.getElementById('form-alerta-texto').textContent = alerta ?? '';
@@ -1068,6 +1094,43 @@ function actualizarFormulario() {
   }
 
   pintarVistaPrevia(f);
+}
+
+/**
+ * El recuadro «Esta edición registra una actualización» (spec 2026-12-04-editar-cargado-en-el-portal, 4.3): se ve solo si la
+ * edición mueve a la vez «Cargado en el portal» y la próxima, y las dos quedan con valor (registraLaEdicion). Con la gestión
+ * elegida externa pregunta quién entregó los datos, con el origen sugerido por la gestión y «Requiere nota DGMIT» elegidos
+ * (origenSugeridoDe; el '0' del selector pasa por requiereNotaDe) hasta que la persona elige uno. La fecha se llama «Recibido
+ * el» u «Obtenido el», según el origen, y no puede ser posterior a hoy.
+ * Oculto, sus dos campos quedan deshabilitados: el formulario no tiene novalidate, y una fecha posterior al `max` (o a medio
+ * escribir) en un campo que no se ve frenaría «Proponer cambios» sin ningún mensaje. Al ocultarse, se van su error y el de
+ * "Datos al", que con la edición que registra se revisa aunque no se haya tocado (sin registrar, se vuelve a revisar al
+ * proponer).
+ */
+function pintarRecuadroDelRegistro(f) {
+  const registra = registraLaEdicion(f);
+  const recuadro = document.getElementById('form-registro');
+  const seVeia = !recuadro.hidden;
+  recuadro.hidden = !registra;
+  for (const id of CAMPOS_DEL_RECUADRO) document.getElementById(id).disabled = !registra;
+  if (!registra) {
+    mostrarError('form-error-registro', null, { campos: CAMPOS_DEL_RECUADRO });
+    if (seVeia) mostrarError('form-error-datos', null, { campos: CAMPOS_DE_DATOS_AL });
+    return;
+  }
+  const externa = f.tipo_gestion === 'externa';
+  document.getElementById('form-campo-origen').hidden = !externa;
+  const origen = document.getElementById('form-origen');
+  if (!edicion.origenElegido) {
+    origen.value = origenSugeridoDe({ tipo_gestion: f.tipo_gestion, requiere_nota: requiereNotaDe(f.requiere_nota) }) ?? '';
+  }
+  const rotulo = document.getElementById('form-rotulo-recibido');
+  const textoDelRotulo = rotuloDeLaFechaDe(externa ? origen.value : null);
+  if (rotulo.textContent !== textoDelRotulo) rotulo.textContent = textoDelRotulo;
+  document.getElementById('form-recibido').max = edicion.hoy;
+  const texto = document.getElementById('form-registro-texto');
+  const textoNuevo = textoDelRegistro({ proximaGuardada: edicion.original?.proxima_actualizacion, hoy: edicion.hoy });
+  if (texto.textContent !== textoNuevo) texto.textContent = textoNuevo;
 }
 
 /**
@@ -1139,16 +1202,21 @@ function mostrarErrorDeFormatos(texto) {
   mostrarError('form-error-formatos', texto, { campos: ['chips-container'] });
 }
 
-// Los errores de cada campo (problemasDelFormulario), en su lugar y marcando sus campos. `edicion` es el aviso de la edición
-// que registraría una actualización (no el estado del formulario, que también se llama edicion)
+// Los errores de cada campo (problemasDelFormulario), en su lugar y marcando sus campos. `edicion` es el error de «Cargado en
+// el portal el» (no el estado del formulario, que también se llama edicion); `registro`, el del recuadro de la edición que
+// registra, que marca solo su campo (no el estado de la ventana de «Registrar actualización», que también se llama registro)
 function mostrarProblemas({
-  formatos = null, requiereNota = null, datosAl = null, proxima = null, edicion: edicionQueRegistra = null
+  formatos = null, requiereNota = null, datosAl = null, proxima = null, edicion: errorDeLaCarga = null,
+  registro: errorDelRecuadro = null
 } = {}) {
   mostrarErrorDeFormatos(formatos);
   mostrarError('form-error-requiere-nota', requiereNota, { campos: CAMPOS_DE_REQUIERE_NOTA });
-  mostrarError('form-error-edicion', edicionQueRegistra, { campos: CAMPOS_DE_EDICION });
+  mostrarError('form-error-edicion', errorDeLaCarga, { campos: CAMPOS_DE_EDICION });
   mostrarError('form-error-datos', datosAl, { campos: CAMPOS_DE_DATOS_AL });
   mostrarError('form-error-proxima', proxima, { campos: CAMPOS_DE_PROXIMA });
+  mostrarError('form-error-registro', errorDelRecuadro?.mensaje ?? null, {
+    campos: CAMPOS_DEL_RECUADRO, invalidos: errorDelRecuadro ? [CAMPO_DEL_RECUADRO[errorDelRecuadro.campo]] : []
+  });
 }
 
 function limpiarErroresDelFormulario() {
@@ -1157,20 +1225,23 @@ function limpiarErroresDelFormulario() {
   mostrarError('portal-error', null);
 }
 
-// El foco va al primer campo con error (en el orden del formulario: «Cargado en el portal el» está antes que "Datos al")
-function enfocarElPrimerProblema({ formatos, requiereNota, datosAl, proxima, edicion: edicionQueRegistra }) {
+// El foco va al primer campo con error, en el orden del formulario: «Cargado en el portal el» está antes que "Datos al", y el
+// recuadro de la edición que registra, después de la próxima
+function enfocarElPrimerProblema({ formatos, requiereNota, datosAl, proxima, edicion: errorDeLaCarga, registro: errorDelRecuadro }) {
   let campo = null;
   if (formatos) campo = document.querySelector('#chips-container [data-formato]') ?? document.getElementById('formato-dropdown');
   else if (requiereNota) campo = document.getElementById('requiere_nota');
-  else if (edicionQueRegistra) campo = document.getElementById('ultima_actualizacion');
+  else if (errorDeLaCarga) campo = document.getElementById('ultima_actualizacion');
   else if (datosAl) campo = document.getElementById(edicion.soloAnio ? 'form-datos-anio' : 'form-datos-mes');
   else if (proxima) campo = document.getElementById(valorDe('form-prox-mes') ? 'form-prox-anio' : 'form-prox-mes');
+  else if (errorDelRecuadro) campo = document.getElementById(CAMPO_DEL_RECUADRO[errorDelRecuadro.campo]);
   if (campo) campo.focus();
 }
 
 /**
  * "Proponer cambios" o "Proponer alta": revisa lo que el formulario exige (formatos, "Requiere nota DGMIT", "Datos al", la
- * próxima, y que una edición no mueva a la vez la carga y la próxima) y manda el cuerpo armado por cuerpoDelDataset. El
+ * próxima, que una edición no mueva a la vez la carga y la próxima dejando una vacía y, si la edición registra una
+ * actualización, lo del recuadro: la recepción y, en externa, el origen) y manda el cuerpo armado por cuerpoDelDataset. El
  * botón queda deshabilitado mientras tanto. Los errores, también el de "sin cambios", quedan en la ventana (spec 8.6,
  * arreglos 1 y 6). Si sale bien, avisa, cierra y vuelve a pedir la lista y los
  * pendientes: el dataset pasa a "Cambio pendiente".
@@ -1182,7 +1253,8 @@ async function enviarFormulario(evento) {
   const problemas = problemasDelFormulario(f, edicion.hoy);
   mostrarProblemas(problemas);
   mostrarError('form-error', null);
-  if (problemas.formatos || problemas.requiereNota || problemas.edicion || problemas.datosAl || problemas.proxima) {
+  if (problemas.formatos || problemas.requiereNota || problemas.edicion || problemas.datosAl || problemas.proxima
+    || problemas.registro) {
     enfocarElPrimerProblema(problemas);
     return;
   }
@@ -1605,13 +1677,15 @@ function describedbyCon(actual, idDelError, conError) {
 }
 
 // Lo que dicen los campos de la ventana, como lo recibe cuerpoDelRegistro. Un radio deshabilitado (mientras llegan las
-// opciones nuevas) no cuenta como elegido
+// opciones nuevas) no cuenta como elegido. `ultima` es la carga guardada del dataset: la nueva no puede ser anterior (spec
+// 2026-12-04-editar-cargado-en-el-portal, 4.4); no va en el cuerpo
 function formularioDelRegistro() {
   const elegido = document.querySelector('#registrar-opciones input[name="proxima"]:checked:not(:disabled)');
   return {
     tipo: registro.dataset?.tipo_pedido,
     eventual: esEventual(registro.dataset),
     gestion: registro.dataset?.tipo_gestion,
+    ultima: registro.dataset?.ultima_actualizacion,
     mes: valorDe('registrar-mes'),
     anio: valorDe('registrar-anio'),
     origen: valorDe('registrar-origen'),

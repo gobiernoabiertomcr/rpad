@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import vm from 'vm';
+import { ROTULO_ACTUALIZACION_CON_OTROS } from '../services/registroReglas.js';
 
 // correos.js es un script de navegador: se ejecuta en un contexto aislado con los elementos y la API que usa la vista
 // previa. El pedido del anexo queda pendiente hasta que el test lo resuelve.
@@ -369,6 +370,25 @@ describe('correos.js: nota de auditoría (spec 2026-10-15-dias-habiles-licencias
       'Alta: Nuevo (nuevo)');
     assert.equal(evaluar(contexto, "textoCambioDeNota({ tipo_cambio: 'editar', registro_actualizacion: 'true', titulo: 'Pauta', seccion: 'nuevo', estado: 'pendiente' })"),
       'Modificación: Pauta (nuevo)');
+  });
+
+  // Un registro hecho por la edición en el que además cambia algún campo de la ficha (spec 2026-12-04-editar-cargado-en-el-portal,
+  // 4.5): el detalle de la nota trae con_otros_cambios junto a registro_actualizacion y la página solo elige el texto
+  it('el detalle de la nota dice "Actualización, con otros cambios" en un registro mixto', () => {
+    const { contexto } = cargarCorreos();
+    const texto = (marcas) => evaluar(contexto,
+      `textoCambioDeNota({ tipo_cambio: 'editar', ${marcas}, titulo: '[TEST] Pauta', seccion: 'nuevo', estado: 'pendiente' })`);
+    assert.equal(texto('registro_actualizacion: true, con_otros_cambios: true'), 'Actualización, con otros cambios: [TEST] Pauta (nuevo)');
+    // El mismo rótulo que la nota de auditoría y los emails
+    assert.equal(evaluar(contexto, "tipoDeCambioDeNota({ tipo_cambio: 'editar', registro_actualizacion: true, con_otros_cambios: true })"),
+      ROTULO_ACTUALIZACION_CON_OTROS);
+    // Sin la clave, en false o con un valor que no es el true literal: "Actualización", como hoy
+    assert.equal(texto('registro_actualizacion: true'), 'Actualización: [TEST] Pauta (nuevo)');
+    for (const valor of ['false', 'null', "'true'", '1']) {
+      assert.equal(texto(`registro_actualizacion: true, con_otros_cambios: ${valor}`), 'Actualización: [TEST] Pauta (nuevo)', valor);
+    }
+    // Solo un registro: sin la marca registro_actualizacion es una "Modificación" aunque traiga la clave
+    assert.equal(texto('registro_actualizacion: false, con_otros_cambios: true'), 'Modificación: [TEST] Pauta (nuevo)');
   });
 
   it('el Estado dice cuántos cambios van por nota y cuándo sale la próxima', () => {

@@ -357,6 +357,62 @@ describe('recordatorio de cambios pendientes (spec 2026-10-15-dias-habiles-licen
     assert.match(texto, /Editar Dataset con edición común Propuesto por/);
   });
 
+  // Un cambio mixto leído de la base (spec 2026-12-04-editar-cargado-en-el-portal, 4.5): datos_nuevos y datos_anteriores
+  // llegan como texto JSON y se parsean antes de mirar si es mixto, en el recordatorio (cambiosConCanal) y en la vista previa
+  // de Correos (cambiosPendientesParaAdmin)
+  describe('un registro hecho por la edición, leído de la base', () => {
+    const FICHA = Object.freeze({ titulo: '[TEST] Ficha', frecuencia_id: 6, url_dataset: 'https://datos.ejemplo.test/dataset/ficha', formatos: [1, 2] });
+    const ANTERIORES = Object.freeze({ ...FICHA, ultima_actualizacion: '2026-07-10', datos_al: '2026-06-30', proxima_actualizacion: '2026-10-31' });
+    const FECHAS_NUEVAS = Object.freeze({
+      ultima_actualizacion: '2026-10-14', datos_al: '2026-09-30', proxima_actualizacion: '2027-01-31', recibido_el: '2026-10-13',
+      origen_datos: 'area', registro_actualizacion: true
+    });
+    // Un cambio mixto (cambia la URL) y uno con la ficha igual (los formatos en otro orden), propuestos por a
+    const proponerRegistros = async (a) => {
+      const ids = {};
+      for (const [clave, titulo, despues, minutos] of [
+        ['mixto', '[TEST] Dataset con cambio mixto', { url_dataset: 'https://datos.ejemplo.test/dataset/otra' }, 180],
+        ['igual', '[TEST] Dataset con la ficha igual', { formatos: [2, 1] }, 120]
+      ]) {
+        const datasetId = await crearDataset({ titulo });
+        ids[clave] = (await query(
+          `INSERT INTO cambios_pendientes (tipo_cambio, dataset_id, datos_nuevos, datos_anteriores, usuario_id, created_at)
+           VALUES ('editar', ?, ?, ?, ?, NOW() - INTERVAL ? MINUTE)`,
+          [datasetId, JSON.stringify({ ...FICHA, ...despues, ...FECHAS_NUEVAS }), JSON.stringify(ANTERIORES), a.id, minutos]
+        )).insertId;
+      }
+      return ids;
+    };
+
+    it('el recordatorio: "Actualización, con otros cambios" el mixto y "Actualización" el de la ficha igual', async () => {
+      const a = await crearUsuario('admin');
+      const b = await crearUsuario('admin');
+      await proponerRegistros(a);
+
+      await servicio.enviarCambiosPendientes({ hoy: '2026-10-16', ahora: '2026-10-16 14:00:00' });
+
+      const [mensaje] = para(await mailpit.esperar(m => m.To.some(t => t.Address === b.email)), b.email);
+      const texto = textoVisible(await mailpit.html(mensaje.ID));
+      assert.match(texto, /Actualización, con otros cambios \[TEST\] Dataset con cambio mixto Propuesto por/);
+      assert.match(texto, /Actualización \[TEST\] Dataset con la ficha igual Propuesto por/);
+    });
+
+    it('la vista previa trae datos_anteriores parseado, como datos_nuevos, y arma las mismas etiquetas', async () => {
+      const a = await crearUsuario('admin');
+      const b = await crearUsuario('admin');
+      const ids = await proponerRegistros(a);
+      await proponerCambio(a.id, '[TEST] Alta sin datos anteriores');
+
+      const vista = await servicio.cambiosPendientesParaAdmin(b.id);
+
+      assert.deepEqual(vista.find(c => c.id === ids.mixto).datos_anteriores, ANTERIORES);
+      assert.equal(vista.find(c => c.tipo_cambio === 'crear').datos_anteriores, null);
+      const texto = textoVisible(templates.cambiosPendientesTemplate(vista).html);
+      assert.match(texto, /Actualización, con otros cambios \[TEST\] Dataset con cambio mixto Propuesto por/);
+      assert.match(texto, /Actualización \[TEST\] Dataset con la ficha igual Propuesto por/);
+    });
+  });
+
   it('se repite cada día hábil mientras sigue en el canal recordatorio, sin pisar la fecha del primero', async () => {
     const a = await crearUsuario('admin');
     const b = await crearUsuario('admin');

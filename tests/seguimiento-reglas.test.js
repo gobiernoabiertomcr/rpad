@@ -783,6 +783,25 @@ describe('ciclosDe', () => {
     assert.equal(ciclosDe(fuentes, HOY).length, 1);
   });
 
+  // La edición que mueve la carga y la próxima registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 4.2): el
+  // cambio trae toda la ficha (aquí, con el título cambiado), la marca, «Recibido el» y el origen, y las fechas anteriores como
+  // texto. ciclosDe lo cierra como a uno del modal, por la carga y la próxima: la regla no cambia
+  it('un registro hecho por la edición (con la ficha) cierra el ciclo como actualización', () => {
+    const ficha = {
+      titulo: '[TEST] Ficha de prueba', descripcion: null, area_id: 19, frecuencia_id: 4, tema_principal_id: 3, tema_secundario_id: null,
+      url_dataset: 'https://datos.comodoro.gov.ar/dataset/test', observaciones: null, que_se_solicita: null, tipo_pedido: 'foto',
+      tipo_gestion: 'externa', requiere_nota: 1, formatos: [1, 2]
+    };
+    const fuentes = solo({ proxima: '2027-01-31', alta: '2026-01-10 09:00:00' }, { cambios: [cambio({
+      id: 70, creado: '2026-08-04 10:00:00', revisado: '2026-08-05 10:00:00',
+      nuevos: { ...ficha, titulo: '[TEST] Ficha de prueba corregida', ultima_actualizacion: '2026-08-03', datos_al: '2026-06-30',
+        proxima_actualizacion: '2027-01-31', recibido_el: '2026-08-01', origen_datos: 'area', registro_actualizacion: true },
+      anteriores: { ...ficha, ultima_actualizacion: '2026-01-10', datos_al: '2025-12-31', proxima_actualizacion: '2026-07-31' }
+    })] });
+    assert.deepEqual(ciclosDe(fuentes, HOY).map((c) => [c.venc, c.cierre, c.como, c.diasVencido]),
+      [['2026-07-31', '2026-08-03', 'actualizacion', 3], ['2027-01-31', null, null, 0]]);
+  });
+
   it('los cambios se ordenan por el momento de la aprobación y después por id, no por cómo vienen', () => {
     const a = actualizacion(71, '2026-03-01 10:00:00', '2026-02-20', '2026-08-31', { carga: '2026-01-05', proxima: '2026-02-28' });
     const b = actualizacion(70, '2026-09-05 10:00:00', '2026-09-04', '2027-02-28', { carga: '2026-02-20', proxima: '2026-08-31' });
@@ -2714,5 +2733,67 @@ describe('problemaDeLaSecuencia: la primera nota de un ciclo es la solicitud y l
     const problema = problemaDeLaSecuencia(mapa(otro(900), otro(901), otro(902)), null, nueva('2031-03-16', 'reiteracion', [900, 901, 902]), HOY_EDITAR);
     assert.equal(problema.dataset.id, 900);
     assert.equal(problema.mas, 2);
+  });
+});
+
+// La edición que registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 8): las reglas no cambian; estas pruebas
+// atan que el registro que guarda updateDataset se lee como una actualización, con su recepción, su origen y los demás campos
+describe('movimientosDe y ciclosDe: la edición que registra una actualización (spec 2026-12-04-editar-cargado-en-el-portal, 8)', () => {
+  // Los campos de la ficha que manda el formulario, iguales antes y después salvo el título (un cambio mixto); datos inventados
+  const ficha = (gestion, titulo) => ({
+    titulo, descripcion: '[TEST] Descripción inventada', area_id: 19, frecuencia_id: 5, tema_principal_id: 4, tema_secundario_id: null,
+    url_dataset: 'https://datos.example.com/dataset/prueba', observaciones: null, que_se_solicita: null, tipo_pedido: 'foto',
+    tipo_gestion: gestion, requiere_nota: null, formatos: [1, 2]
+  });
+  // El 52 (cargado el 04/02/2026, vencía el 31/07/2026) con la edición aprobada el 20/07/2026 que movió la carga y la próxima, como la
+  // guarda updateDataset: los 16 campos del formulario más `recibido_el`, `origen_datos` (null en interna) y la marca, con las tres
+  // fechas anteriores como 'AAAA-MM-DD'; el dataset, ya con la edición aplicada
+  const conLaEdicion = (gestion = 'externa', origen = 'area') => {
+    const fuentes = con(52, { cambios: [cambio({
+      id: 80, creado: '2026-07-20 10:00:00', revisado: '2026-07-20 11:00:00',
+      nuevos: {
+        ...ficha(gestion, '[TEST] Nómina de prueba, corregida'),
+        ultima_actualizacion: '2026-07-20', datos_al: '2026-06-30', proxima_actualizacion: '2027-01-31',
+        recibido_el: '2026-07-15', origen_datos: origen, registro_actualizacion: true
+      },
+      anteriores: {
+        ...ficha(gestion, '[TEST] Nómina de prueba'),
+        ultima_actualizacion: '2026-02-04', datos_al: '2025-12-31', proxima_actualizacion: '2026-07-31'
+      }
+    })] });
+    return { ...fuentes, dataset: { ...fuentes.dataset, tipo_gestion: gestion, ultima: '2026-07-20', datos_al: '2026-06-30', proxima: '2027-01-31' } };
+  };
+  const movimientoDel80 = (fuentes) => movimientosDe(fuentes, HOY).find((m) => m.extra.cambio_id === 80);
+
+  it('en externa, «Actualización registrada» con «Recibido el», el origen y «Cambió: título»', () => {
+    const m = movimientoDel80(conLaEdicion());
+    assert.deepEqual([m.tipo, m.filtro, m.titulo, m.fecha, m.momento], ['act', 'actualizaciones', 'Actualización registrada', '2026-07-20', '2026-07-20 11:00:00']);
+    assert.equal(m.detalle, 'Cargado en el portal el 20/07/2026. Datos al 30/06/2026. Recibido el 15/07/2026. '
+      + 'Origen de los datos: Los entregó el área. Próxima: 31/01/2027. Cambió: título. Cambio #80.');
+    assert.deepEqual(m.quien, ['Propuso Ana Uno', 'Aprobó Bruno Dos']);
+    assert.deepEqual(m.extra.campos, [
+      { campo: 'Cargado en el portal', antes: '04/02/2026', despues: '20/07/2026' },
+      { campo: 'Datos al', antes: '31/12/2025', despues: '30/06/2026' },
+      { campo: 'Recibido el', antes: '—', despues: '15/07/2026' },
+      { campo: 'Origen de los datos', antes: '—', despues: 'Los entregó el área' },
+      { campo: 'Próxima actualización', antes: '31/07/2026', despues: '31/01/2027' },
+      { campo: 'Título', antes: '[TEST] Nómina de prueba', despues: '[TEST] Nómina de prueba, corregida' }
+    ]);
+    // La marca no es un campo: no se dice
+    assert.doesNotMatch(m.detalle, /registro_actualizacion/);
+  });
+
+  it('en interna, sin «Origen de los datos»', () => {
+    const m = movimientoDel80(conLaEdicion('interna', null));
+    assert.equal(m.titulo, 'Actualización registrada');
+    assert.equal(m.detalle, 'Cargado en el portal el 20/07/2026. Datos al 30/06/2026. Recibido el 15/07/2026. Próxima: 31/01/2027. Cambió: título. Cambio #80.');
+    assert.ok(!m.extra.campos.some((c) => c.campo === 'Origen de los datos'));
+  });
+
+  it('cierra el ciclo que vencía el 31/07/2026 en la carga y abre el que vence en la próxima nueva', () => {
+    const ciclos = ciclosDe(conLaEdicion(), HOY);
+    const [cerro, abierto] = ciclos.slice(-2);
+    assert.deepEqual([cerro.inicio, cerro.venc, cerro.cierre, cerro.como, cerro.hasta], ['2026-02-04', '2026-07-31', '2026-07-20', 'actualizacion', '2026-07-20 11:00:00']);
+    assert.deepEqual([abierto.inicio, abierto.venc, abierto.cierre, abierto.como, abierto.origen], ['2026-07-20', '2027-01-31', null, null, 'actualizacion']);
   });
 });
