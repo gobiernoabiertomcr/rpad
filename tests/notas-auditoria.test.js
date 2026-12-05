@@ -184,7 +184,7 @@ describe('canal de cada cambio en la corrida (spec 9.1 y 9.4)', () => {
     assert.equal(notas[1].numero, notas[0].numero + 1);
     const [nota] = await auditorias();
     assert.deepEqual([nota.firmante_id, nota.presentada_por_id], [titular.id, auditor.id]);
-    assert.ok(nota.html.includes(`Nota presentada por Firma admin, Cargo de firma admin, en nombre de Firma superadmin, Cargo de firma superadmin, conforme a la autorización conferida mediante Nota Digital N° ${notas[0].numero}/26 (licencia del 19/10/2026 al 30/10/2026).`));
+    assert.ok(nota.html.includes(`Nota presentada por Firma admin, Cargo de firma admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo de firma superadmin, del 19/10/2026 al 30/10/2026, conforme a la autorización conferida mediante Nota Digital N° ${notas[0].numero}/26.`));
   });
 
   it('sin firmante titular, la condición 2 mira al superadmin y firma la configuración de Correos', async () => {

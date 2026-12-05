@@ -17,15 +17,29 @@ const REF = 'Solicitud de gestión de datos para el Portal de Datos Abiertos Mun
 const DESTINATARIO = 'DIRECCIÓN GENERAL DE MODERNIZACIÓN E INVESTIGACIÓN TERRITORIAL';
 const REMITENTE = 'DIRECCIÓN DE DATOS PÚBLICOS Y COMUNICACIÓN';
 
+// El aviso de cada gestión en dos partes, la primera oración (pide) y el resto (solicita): el pedido adelantado de la víspera
+// de una licencia del firmante va entre las dos (parrafoInicialDe). Las internas nombran a la Dirección de Investigación
+// Territorial, que confecciona todos los datasets de gestión interna (decisión del usuario, 05/12/2026)
+const AVISO = {
+  interna: {
+    pide: 'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal, requieren ser actualizados.',
+    solicita: 'En tal sentido, solicito tenga a bien gestionar su actualización ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción.'
+  },
+  // El externo pide el período de cada dataset (spec 2026-10-17-fechas-datasets, 9; desde el 18/10/2026, sin la fecha sugerida
+  // de envío: spec 18). El interno no: casi todos sus pedidos son relevamientos, sin fechas
+  externa: {
+    pide: 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, requieren ser actualizados.',
+    solicita: 'Solicito tenga a bien gestionar, por las vías administrativas correspondientes, ante las áreas responsables, la remisión de la información actualizada en formato digital editable (Excel, CSV, etc.), con los datos del período que se indica en cada caso.'
+  }
+};
+
 const PARRAFO_INICIAL = {
   aviso: {
-    interna: 'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal, requieren ser actualizados. En tal sentido, solicito tenga a bien gestionar su actualización ante las áreas de esta Dirección General responsables de su producción.',
-    // El externo pide el período de cada dataset (spec 2026-10-17-fechas-datasets, 9; desde el 18/10/2026, sin la fecha sugerida
-    // de envío: spec 18). El interno no: casi todos sus pedidos son relevamientos, sin fechas
-    externa: 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, requieren ser actualizados. Solicito tenga a bien gestionar, por las vías administrativas correspondientes, ante las áreas responsables, la remisión de la información actualizada en formato digital editable (Excel, CSV, etc.), con los datos del período que se indica en cada caso.'
+    interna: `${AVISO.interna.pide} ${AVISO.interna.solicita}`,
+    externa: `${AVISO.externa.pide} ${AVISO.externa.solicita}`
   },
   reiteracion: {
-    interna: 'Informo a Ud. el estado, al día de la fecha, de los conjuntos de datos de gestión interna informados oportunamente que continúan pendientes de actualización en el Portal de Datos Abiertos Municipal. Solicito tenga a bien gestionar su actualización ante las áreas de esta Dirección General responsables de su producción.',
+    interna: 'Informo a Ud. el estado, al día de la fecha, de los conjuntos de datos de gestión interna informados oportunamente que continúan pendientes de actualización en el Portal de Datos Abiertos Municipal. Solicito tenga a bien gestionar su actualización ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción.',
     externa: 'Informo a Ud. el estado, al día de la fecha, de los conjuntos de datos informados oportunamente que continúan pendientes de actualización en el Portal de Datos Abiertos Municipal. Solicito tenga a bien gestionar, por las vías administrativas correspondientes, ante las áreas responsables, la remisión de la información actualizada en formato digital editable (Excel, CSV, etc.).'
   }
 };
@@ -93,9 +107,30 @@ export const renglonesDeFirma = ({ nombre, cargo, contratado }) => [
 
 // Autorización para presentar las notas durante la licencia del firmante (spec 2026-10-15-dias-habiles-licencias-auditoria, 7.2).
 // a: { nombre, cargo, contratado, desde, hasta } de la persona autorizada y la licencia
+// La redacción es del usuario, palabra por palabra (05/12/2026): sin «en mi nombre» ni «a cargo de la Dirección», porque la persona
+// autorizada no actúa como el titular y un contratado no puede quedar a cargo de una Dirección; sí deja constancia de que se encarga
+// de la continuidad de las tareas (docs/temas/notas-digitales.md)
 const periodoLicencia = ({ desde, hasta }) => `del ${formatoCorto(desde)} al ${formatoCorto(hasta)}`;
-const PARRAFO_AUTORIZACION = (a) => `Asimismo, por medio de la presente autorizo expresamente a ${a.nombre}, ${cargoEnTexto(a)}, a presentar en mi nombre las Notas Digitales durante mi licencia, ${periodoLicencia(a)}, con el objetivo de mantener el correcto flujo de trabajo.`;
-const TEXTO_NOTA_AUTORIZACION = (a) => `Por medio de la presente informo que, durante mi licencia ${periodoLicencia(a)}, autorizo expresamente a ${a.nombre}, ${cargoEnTexto(a)}, a presentar en mi nombre las Notas Digitales de esta Dirección, con el objetivo de mantener el correcto flujo de trabajo.`;
+const PARRAFO_AUTORIZACION = (a) => `Asimismo, autorizo expresamente a ${a.nombre}, ${cargoEnTexto(a)}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, ${periodoLicencia(a)}. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.`;
+
+// El primer párrafo de un aviso de la víspera de la licencia del firmante (spec 2026-12-05-parrafo-de-la-vispera). Lo decide
+// avisoDelDia (vispera: { version, desde, hasta }): «preaviso» cuando hay persona autorizada y todo lo de la nota vuelve a salir
+// en su fecha, presentado por ella (la DGMIT solo tiene que estar al tanto); «pedido» en cualquier otro caso, porque es el único
+// pedido de esos datasets hasta la reiteración. No dice que vencen durante la licencia (vencen después: se adelantan los pedidos
+// que hubieran salido durante ella) ni el tipo de licencia (de la del firmante el sistema guarda solo las fechas). Textos del
+// usuario, palabra por palabra (05/12/2026)
+const PARRAFO_PREAVISO = {
+  interna: 'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y confeccionados por la Dirección de Investigación Territorial, son los que corresponde solicitar durante mi licencia. La presente es un aviso anticipado, para su conocimiento: cada solicitud será presentada en su fecha, conforme a la autorización que se indica a continuación.',
+  externa: 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, son los que corresponde solicitar durante mi licencia. La presente es un aviso anticipado, para su conocimiento: cada solicitud será presentada en su fecha, conforme a la autorización que se indica a continuación.'
+};
+const ORACION_ANTICIPO = (vispera) => `Con motivo de mi licencia, ${periodoLicencia(vispera)}, se anticipan los que corresponde solicitar durante ese período.`;
+// Una reiteración, o un aviso sin víspera, lleva el párrafo de siempre
+const parrafoInicialDe = (tipo, gestion, vispera) => {
+  if (tipo !== 'aviso' || !vispera) return PARRAFO_INICIAL[tipo][gestion];
+  if (vispera.version === 'preaviso') return PARRAFO_PREAVISO[gestion];
+  return `${AVISO[gestion].pide} ${ORACION_ANTICIPO(vispera)} ${AVISO[gestion].solicita}`;
+};
+const TEXTO_NOTA_AUTORIZACION = (a) => `Por medio de la presente autorizo expresamente a ${a.nombre}, ${cargoEnTexto(a)}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, ${periodoLicencia(a)}. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.`;
 const REF_AUTORIZACION = 'Autorización para la presentación de Notas Digitales';
 
 export const escapeHtml = (texto) => String(texto ?? '')
@@ -116,10 +151,11 @@ export const textoNumero = ({ numero, anio, esPrueba = false }) => {
   return `${numero}/${String(anio).slice(-2)}`;
 };
 
-// Leyenda de una nota presentada por la persona autorizada (spec 2026-10-15, 7.2): cita la nota de autorización
+// Leyenda de una nota presentada por la persona autorizada (spec 2026-10-15, 7.2): cita la nota de autorización. Sin «en nombre
+// de», con el período antes de «conforme» (redacción del usuario, 05/12/2026)
 export const textoLeyendaAutorizacion = ({ presentante, titular, nota, licencia }) =>
-  `Nota presentada por ${presentante.nombre}, ${cargoEnTexto(presentante)}, en nombre de ${titular.nombre}, ${cargoEnTexto(titular)}, `
-  + `conforme a la autorización conferida mediante Nota Digital N° ${textoNumero(nota)} (licencia ${periodoLicencia(licencia)}).`;
+  `Nota presentada por ${presentante.nombre}, ${cargoEnTexto(presentante)}, a cargo de la presentación de las Notas Digitales durante la licencia de `
+  + `${titular.nombre}, ${cargoEnTexto(titular)}, ${periodoLicencia(licencia)}, conforme a la autorización conferida mediante Nota Digital N° ${textoNumero(nota)}.`;
 
 // La firma de la nota: la del titular (o la de la configuración, sin firmante elegido: nunca de personal contratado) y,
 // durante su licencia con autorización, la de quien la presenta con la leyenda (spec 2026-10-15, 7.2). Cada una dice si es
@@ -248,7 +284,7 @@ const agruparPorVencimiento = (incluidos) => {
   });
 };
 
-export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPrueba = false, fecha, datasets, areas = [], config, firma = null, rangoVencimientos = null, autorizacion = null }) => {
+export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPrueba = false, fecha, datasets, areas = [], config, firma = null, rangoVencimientos = null, autorizacion = null, vispera = null }) => {
   const numeroTexto = textoNumero({ numero, anio, esPrueba });
   const ref = `${tipo === 'reiteracion' ? 'Reiteración – ' : ''}${REF}`;
   // El mes de la nota o, en un aviso anticipado por la licencia del firmante, el rango de meses de los vencimientos (7.3)
@@ -332,7 +368,8 @@ export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPru
     ref,
     destinatario: DESTINATARIO,
     avisoAdjunto: AVISO_ADJUNTO.conAnexo,
-    parrafoInicial: PARRAFO_INICIAL[tipo][gestion],
+    // En la víspera de una licencia del firmante, el preaviso o el pedido adelantado (parrafoInicialDe)
+    parrafoInicial: parrafoInicialDe(tipo, gestion, vispera),
     secciones,
     contactos,
     // Una hoja del anexo por dataset, los próximos a vencer y los vencidos

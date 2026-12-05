@@ -2649,7 +2649,7 @@ describe('el nombre corto de los compañeros', () => {
   });
 });
 
-// Lo que necesita el campo «Autorizo a presentar las notas en mi nombre a:» (spec, sección 6): al firmante titular, lo mismo
+// Lo que necesita el campo «Autorizo a presentar las Notas Digitales a:» (spec, sección 6): al firmante titular, lo mismo
 // que le da GET /usuarios/licencias a Configuración
 describe('los datos del campo del firmante', () => {
   beforeEach(async () => {

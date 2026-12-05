@@ -8,6 +8,7 @@ Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-10-20-requiere-nota-y-anexo-reiteracion-design.md`
 - `docs/superpowers/specs/2026-10-24-reiteracion-en-su-anexo-design.md`
 - `docs/superpowers/specs/2026-10-24-notas-hoja-oficio-design.md`
+- `docs/superpowers/specs/2026-12-05-parrafo-de-la-vispera-design.md`
 
 ## Archivos
 
@@ -147,6 +148,29 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
   Mi espacio no deja cargar una licencia sin días hábiles; decisión del usuario, 28/10/2026); el formulario de Configuración → Licencias, con una fecha de inicio nueva, dice «el último día hábil anterior» sin preguntarle al servidor (en una licencia que sigue a otra anuncia un adelanto que no va a pasar; la fila guardada dice lo real, y Mi espacio lo dice antes de guardar, con su cálculo previo); y lo ya enviado no cambia (las notas, sus anexos y los `cuenta_desde` guardados).
 - Personal contratado (`usuarios.vinculo = 'contrato'`): en su firma, entre el nombre y el cargo, va el renglón más chico `Personal contratado, cumpliendo funciones de`; en los párrafos (leyenda, autorización, "Propuesto por") dice `personal contratado, cumpliendo funciones de {cargo}`.
   Sale solo de `cargoEnTexto` y `renglonesDeFirma` (`services/notasDigitalesContenido.js`); quien no es contratado sale sin ese renglón y con el cargo solo.
+- La redacción de la autorización es del usuario, palabra por palabra (decisión del 05/12/2026), en `services/notasDigitalesContenido.js`; el sistema completa los nombres, los cargos (`cargoEnTexto`), el período (`periodoLicencia`) y el número (`textoNumero`).
+  El párrafo de la víspera (`PARRAFO_AUTORIZACION`):
+  «Asimismo, autorizo expresamente a {nombre}, {cargo}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, {del … al …}. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.».
+  La nota de autorización (`TEXTO_NOTA_AUTORIZACION`) dice lo mismo, con «Por medio de la presente autorizo expresamente a …» y «Quede asimismo constancia de que, …».
+  La leyenda (`textoLeyendaAutorizacion`):
+  «Nota presentada por {presentante}, {cargo}, a cargo de la presentación de las Notas Digitales durante la licencia de {titular}, {cargo}, {del … al …}, conforme a la autorización conferida mediante Nota Digital N° {N/AA}.».
+  No dicen «en nombre de» ni «en mi nombre», a propósito: la persona autorizada no actúa como el titular, presenta las notas por autorización.
+  Tampoco dicen que queda «a cargo de la Dirección»: un contratado no puede quedar a cargo de una Dirección (la misma decisión que la nota de licencia en Word: `docs/temas/mi-espacio-nota-word.md`).
+  Sí dejan constancia de que se encarga de la continuidad de las tareas: el trámite de la Dirección sigue y a ella le queda como antecedente.
+  La etiqueta del campo, en Configuración → Licencias y en Mi espacio, es «Autorizo a presentar las Notas Digitales a:».
+  Lo ya enviado conserva el texto con el que salió; la vista previa y la prueba de Correos se arman con el vigente.
+  La leyenda se arma cada día (`firmaParaFecha`): un cambio de estos textos desplegado con una licencia del titular ya comunicada mezcla las dos redacciones en esa licencia.
+- El primer párrafo de los avisos de la víspera (spec 2026-12-05-parrafo-de-la-vispera; textos del usuario, palabra por palabra, en `services/notasDigitalesContenido.js`).
+  Solo en un aviso de la víspera que trae algún dataset adelantado; lo decide `avisoDelDia` (`vispera`: `{ version, desde, hasta }`, con las fechas de la licencia) y lo heredan la corrida, la vista previa y la prueba de Correos.
+  El preaviso (`PARRAFO_PREAVISO`), cuando el aviso comunica la autorización y todo lo que trae vuelve a salir en su fecha: cada dataset es adelantado y la persona autorizada tiene un día para presentarlo (`diaDelAvisoEnSuFecha`, con sus ausencias de ese día).
+  Dice que son los que corresponde solicitar durante la licencia y que «La presente es un aviso anticipado, para su conocimiento: cada solicitud será presentada en su fecha, conforme a la autorización que se indica a continuación.».
+  El pedido adelantado, en cualquier otro caso: el párrafo de la solicitud con «Con motivo de mi licencia, {del … al …}, se anticipan los que corresponde solicitar durante ese período.» después de la primera oración (`ORACION_ANTICIPO`).
+  Sin persona autorizada, ese aviso es el único pedido de esos datasets hasta la reiteración; con un dataset del aviso común de ese mismo día o uno que ella no llega a presentar, alguno no vuelve: un preaviso dejaría a la DGMIT esperando un pedido que no llega.
+  Si falla la consulta de las ausencias de la persona autorizada, sale el pedido, que es la versión que pide, y el error queda en el resumen de la corrida (`errorEnSuFecha`).
+  No dice que los datasets vencen durante la licencia, a propósito: se adelantan los pedidos que hubieran salido durante ella y sus vencimientos caen después.
+  Tampoco dice el tipo de licencia: de la del firmante el sistema guarda solo las fechas (`usuarios_licencias`).
+  Si después de la víspera cambian las ausencias de la persona autorizada, o la licencia se anula, se acorta (el titular vuelve antes) o cambia de persona, un dataset del preaviso puede no volver a salir, porque lo adelantado solo vuelve a salir en un día con persona autorizada: lo toma la reiteración, con los 20 días desde su `cuenta_desde`.
+- La solicitud y la reiteración internas piden gestionar la actualización «ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción», y el preaviso interno dice que los datasets están «confeccionados por la Dirección de Investigación Territorial»: la DIT confecciona todos los datasets de gestión interna (decisión del usuario, 05/12/2026).
 - Letra de la firma (pedido del usuario el 21/10/2026), en todas las notas y en las dos firmas:
   `renglonesDeFirma` devuelve `{ texto, tipo }` (`nombre`, `contratado` o `cargo`) y cada salida elige la letra por el tipo.
   PDF (`LETRA_FIRMA`, `services/notasDigitalesPdf.js`): el nombre en Helvetica negrita de 11 pt, el cargo en 10 y el renglón del personal contratado en 8;

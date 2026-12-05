@@ -3,6 +3,9 @@
 // Los HTML de prueba (tests/fixtures/notas-digitales-html/) los armaron construirNota y renderHtml con los datos de ejemplo()
 // (notasDigitales.js) y firmas inventadas; aviso-interno-viejo.html está escrito a mano con la forma de la nota 1/26 (13/10/2026):
 // sin la primera línea, una tabla de 6 columnas con "Última actualización" y la firma sin negrita.
+// autorizacion.html y reiteracion-externa-dos-firmas.html conservan la redacción de la autorización anterior al 05/12/2026 («en mi
+// nombre», «en nombre de»), a propósito: son notas guardadas, que siguen en la base, y el Word las tiene que seguir leyendo. La
+// redacción vigente la prueban las notas que este archivo arma con el código de hoy («el HTML que arma hoy renderHtml»).
 // La API (GET /notificaciones/notas-digitales/:id/word), contra una base de prueba propia.
 import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';

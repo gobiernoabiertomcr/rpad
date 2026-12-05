@@ -703,6 +703,67 @@ describe('texto plano', () => {
   });
 });
 
+// El primer párrafo de los avisos de la víspera de la licencia del firmante y la DIT en las notas internas (spec
+// 2026-12-05-parrafo-de-la-vispera, 2; textos del usuario, palabra por palabra)
+describe('el primer párrafo de los avisos de la víspera (spec 2026-12-05)', () => {
+  const LICENCIA = { desde: '2027-03-01', hasta: '2027-03-19' };
+  const ANTICIPO = 'Con motivo de mi licencia, del 01/03/2027 al 19/03/2027, se anticipan los que corresponde solicitar durante ese período.';
+  const PIDE_EXTERNA = 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, requieren ser actualizados.';
+  const SOLICITA_EXTERNA = 'Solicito tenga a bien gestionar, por las vías administrativas correspondientes, ante las áreas responsables, la remisión de la información actualizada en formato digital editable (Excel, CSV, etc.), con los datos del período que se indica en cada caso.';
+  const PIDE_INTERNA = 'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal, requieren ser actualizados.';
+  const SOLICITA_INTERNA = 'En tal sentido, solicito tenga a bien gestionar su actualización ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción.';
+  const PREAVISO_EXTERNA = 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, son los que corresponde solicitar durante mi licencia. La presente es un aviso anticipado, para su conocimiento: cada solicitud será presentada en su fecha, conforme a la autorización que se indica a continuación.';
+  const PREAVISO_INTERNA = 'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y confeccionados por la Dirección de Investigación Territorial, son los que corresponde solicitar durante mi licencia. La presente es un aviso anticipado, para su conocimiento: cada solicitud será presentada en su fecha, conforme a la autorización que se indica a continuación.';
+  const REITERACION_INTERNA = 'Informo a Ud. el estado, al día de la fecha, de los conjuntos de datos de gestión interna informados oportunamente que continúan pendientes de actualización en el Portal de Datos Abiertos Municipal. Solicito tenga a bien gestionar su actualización ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción.';
+  const REITERACION_EXTERNA = 'Informo a Ud. el estado, al día de la fecha, de los conjuntos de datos informados oportunamente que continúan pendientes de actualización en el Portal de Datos Abiertos Municipal. Solicito tenga a bien gestionar, por las vías administrativas correspondientes, ante las áreas responsables, la remisión de la información actualizada en formato digital editable (Excel, CSV, etc.).';
+  const conVispera = (version, cambios = {}) => nota({ vispera: { version, ...LICENCIA }, ...cambios });
+
+  it('preaviso externa', () => {
+    assert.equal(conVispera('preaviso', { gestion: 'externa' }).parrafoInicial, PREAVISO_EXTERNA);
+  });
+
+  it('preaviso interna, con la DIT', () => {
+    assert.equal(conVispera('preaviso').parrafoInicial, PREAVISO_INTERNA);
+  });
+
+  it('pedido externa: la solicitud de siempre con la oración de la licencia después de la primera', () => {
+    assert.equal(conVispera('pedido', { gestion: 'externa' }).parrafoInicial, `${PIDE_EXTERNA} ${ANTICIPO} ${SOLICITA_EXTERNA}`);
+  });
+
+  it('pedido interna, con la DIT', () => {
+    assert.equal(conVispera('pedido').parrafoInicial, `${PIDE_INTERNA} ${ANTICIPO} ${SOLICITA_INTERNA}`);
+  });
+
+  it('sin víspera, la solicitud interna nombra a la DIT', () => {
+    assert.equal(nota().parrafoInicial, `${PIDE_INTERNA} ${SOLICITA_INTERNA}`);
+    assert.equal(nota({ vispera: null }).parrafoInicial, `${PIDE_INTERNA} ${SOLICITA_INTERNA}`);
+  });
+
+  it('la reiteración interna nombra a la DIT', () => {
+    assert.equal(nota({ tipo: 'reiteracion' }).parrafoInicial, REITERACION_INTERNA);
+  });
+
+  it('la solicitud y la reiteración externas no cambian', () => {
+    assert.equal(nota({ gestion: 'externa' }).parrafoInicial, `${PIDE_EXTERNA} ${SOLICITA_EXTERNA}`);
+    assert.equal(nota({ tipo: 'reiteracion', gestion: 'externa' }).parrafoInicial, REITERACION_EXTERNA);
+  });
+
+  it('una reiteración ignora la víspera', () => {
+    for (const version of ['preaviso', 'pedido']) {
+      assert.equal(conVispera(version, { tipo: 'reiteracion' }).parrafoInicial, REITERACION_INTERNA, version);
+      assert.equal(conVispera(version, { tipo: 'reiteracion', gestion: 'externa' }).parrafoInicial, REITERACION_EXTERNA, version);
+    }
+  });
+
+  it('el HTML y el texto plano llevan el mismo párrafo', () => {
+    for (const version of ['preaviso', 'pedido']) {
+      const n = conVispera(version);
+      assert.ok(renderHtml(n).includes(`>${n.parrafoInicial}</p>`), version);
+      assert.ok(renderTexto(n).includes(`\n${n.parrafoInicial}\n`), version);
+    }
+  });
+});
+
 describe('textos del 14/10/2026', () => {
   it('el aviso interno dice "En tal sentido, solicito"', () => {
     assert.ok(nota().parrafoInicial.includes('requieren ser actualizados. En tal sentido, solicito tenga a bien gestionar su actualización'));
@@ -798,9 +859,9 @@ describe('párrafo inicial con los datos solicitados', () => {
     }
   });
 
-  it('el aviso interno y las reiteraciones no la llevan, y quedan como estaban', () => {
+  it('el aviso interno y las reiteraciones no la llevan', () => {
     assert.equal(nota().parrafoInicial,
-      'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal, requieren ser actualizados. En tal sentido, solicito tenga a bien gestionar su actualización ante las áreas de esta Dirección General responsables de su producción.');
+      'Informo a Ud. que los conjuntos de datos de gestión interna detallados a continuación, publicados en el Portal de Datos Abiertos Municipal, requieren ser actualizados. En tal sentido, solicito tenga a bien gestionar su actualización ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción.');
     assert.equal(nota({ tipo: 'reiteracion', gestion: 'externa' }).parrafoInicial,
       'Informo a Ud. el estado, al día de la fecha, de los conjuntos de datos informados oportunamente que continúan pendientes de actualización en el Portal de Datos Abiertos Municipal. Solicito tenga a bien gestionar, por las vías administrativas correspondientes, ante las áreas responsables, la remisión de la información actualizada en formato digital editable (Excel, CSV, etc.).');
     for (const [tipo, gestion] of [['aviso', 'interna'], ['reiteracion', 'interna'], ['reiteracion', 'externa']]) {
@@ -835,8 +896,8 @@ describe('textos del 15/10/2026', () => {
 });
 
 const AUTORIZADA = { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', desde: '2026-11-26', hasta: '2027-01-14' };
-const PARRAFO_AUTORIZACION = 'Asimismo, por medio de la presente autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar en mi nombre las Notas Digitales durante mi licencia, del 26/11/2026 al 14/01/2027, con el objetivo de mantener el correcto flujo de trabajo.';
-const LEYENDA = 'Nota presentada por Persona Autorizada, Cargo Autorizado, en nombre de Persona Titular, Cargo Titular, conforme a la autorización conferida mediante Nota Digital N° 15/26 (licencia del 26/11/2026 al 14/01/2027).';
+const PARRAFO_AUTORIZACION = 'Asimismo, autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.';
+const LEYENDA = 'Nota presentada por Persona Autorizada, Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
 
 describe('firma con autorización (spec 2026-10-15-dias-habiles-licencias-auditoria, 7.2)', () => {
   const firma = {
@@ -889,7 +950,7 @@ describe('párrafo de autorización en los avisos de la víspera (spec 7.2)', ()
       return i;
     };
     const ordenado = (salida) => {
-      const orden = ['Informo a Ud. que', 'Asimismo, por medio de la presente', 'Próximos a vencer', 'Dataset A', 'Datos de contacto de las áreas responsables', 'Anexo: reporte']
+      const orden = ['Informo a Ud. que', 'Asimismo, autorizo expresamente', 'Próximos a vencer', 'Dataset A', 'Datos de contacto de las áreas responsables', 'Anexo: reporte']
         .map(t => en(salida, t));
       assert.deepEqual(orden, [...orden].sort((a, b) => a - b), `orden: ${orden}`);
     };
@@ -1070,7 +1131,7 @@ describe('nota de autorización (spec 7.2)', () => {
     assert.equal(autorizacion.asunto, 'Nota Digital N° 15/26 – Ref.: Autorización para la presentación de Notas Digitales (licencia del 26/11/2026 al 14/01/2027)');
     assert.equal(autorizacion.tipo, 'autorizacion');
     assert.equal(autorizacion.gestion, null);
-    assert.equal(autorizacion.parrafoInicial, 'Por medio de la presente informo que, durante mi licencia del 26/11/2026 al 14/01/2027, autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar en mi nombre las Notas Digitales de esta Dirección, con el objetivo de mantener el correcto flujo de trabajo.');
+    assert.equal(autorizacion.parrafoInicial, 'Por medio de la presente autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.');
     assert.deepEqual(autorizacion.firma, { nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: false, presentante: null, leyenda: null });
   });
 
@@ -1522,7 +1583,7 @@ describe('nota de auditoría (spec 2026-10-15-dias-habiles-licencias-auditoria, 
   it('presentada por la persona autorizada: las dos firmas y la leyenda (spec 7.2)', () => {
     const firma = {
       titular: { nombre: 'Firma Titular', cargo: 'Director' }, presentante: { nombre: 'Firma Autorizada', cargo: 'Coordinadora' },
-      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, en nombre de Firma Titular, Director, conforme a la autorización conferida mediante Nota Digital N° 3/26 (licencia del 19/10/2026 al 30/10/2026).'
+      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, a cargo de la presentación de las Notas Digitales durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización conferida mediante Nota Digital N° 3/26.'
     };
     const html = renderHtml(auditoria({ firma }));
     assert.ok(html.includes(firma.leyenda));
@@ -1545,7 +1606,7 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
   const RENGLON = 'Personal contratado, cumpliendo funciones de';
   const titular = (contratado = false) => ({ nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado });
   const autorizada = (contratado = false) => ({ nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado });
-  const LEYENDA_CONTRATADA = 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, en nombre de Persona Titular, Cargo Titular, conforme a la autorización conferida mediante Nota Digital N° 15/26 (licencia del 26/11/2026 al 14/01/2027).';
+  const LEYENDA_CONTRATADA = 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
   const dosFirmas = (presentante, deTitular = titular()) => ({ titular: deTitular, presentante, leyenda: LEYENDA_CONTRATADA });
 
   it('cargoEnTexto: "personal contratado, cumpliendo funciones de {cargo}" solo para quien es contratado', () => {
@@ -1559,12 +1620,12 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
     assert.equal(leyenda(autorizada(true), titular()), LEYENDA_CONTRATADA);
     assert.equal(leyenda(autorizada(false), titular()), LEYENDA);
     assert.equal(leyenda(autorizada(true), titular(true)),
-      'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, en nombre de Persona Titular, personal contratado, cumpliendo funciones de Cargo Titular, conforme a la autorización conferida mediante Nota Digital N° 15/26 (licencia del 26/11/2026 al 14/01/2027).');
+      'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, personal contratado, cumpliendo funciones de Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.');
   });
 
   it('párrafo de autorización de los avisos de la víspera', () => {
     assert.equal(nota({ autorizacion: { ...AUTORIZADA, contratado: true } }).autorizacion,
-      'Asimismo, por medio de la presente autorizo expresamente a Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a presentar en mi nombre las Notas Digitales durante mi licencia, del 26/11/2026 al 14/01/2027, con el objetivo de mantener el correcto flujo de trabajo.');
+      'Asimismo, autorizo expresamente a Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.');
     assert.equal(nota({ autorizacion: { ...AUTORIZADA, contratado: false } }).autorizacion, PARRAFO_AUTORIZACION);
   });
 
@@ -1572,8 +1633,8 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
     const autorizacion = (contratado) => construirNotaDeAutorizacion({
       numero: 15, anio: 2026, fecha: '2026-11-25', firma: { titular: titular(), presentante: null, leyenda: null }, autorizacion: { ...AUTORIZADA, contratado }
     }).parrafoInicial;
-    assert.equal(autorizacion(true), 'Por medio de la presente informo que, durante mi licencia del 26/11/2026 al 14/01/2027, autorizo expresamente a Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a presentar en mi nombre las Notas Digitales de esta Dirección, con el objetivo de mantener el correcto flujo de trabajo.');
-    assert.equal(autorizacion(false), 'Por medio de la presente informo que, durante mi licencia del 26/11/2026 al 14/01/2027, autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar en mi nombre las Notas Digitales de esta Dirección, con el objetivo de mantener el correcto flujo de trabajo.');
+    assert.equal(autorizacion(true), 'Por medio de la presente autorizo expresamente a Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.');
+    assert.equal(autorizacion(false), 'Por medio de la presente autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.');
   });
 
   it('cada firma de la nota dice si es de una persona contratada; la de Correos, nunca', () => {

@@ -1438,7 +1438,9 @@ describe('páginas', () => {
         for (const grupo of ['ml-tipos', 'ms-dias', 'ms-estudios']) {
           assert.match(html(), new RegExp(`<fieldset class="me-grupo" id="${grupo}" aria-describedby="[^"]*${grupo}-error"`), grupo);
         }
-        assert.match(modal('modal-licencia'), /<label class="form-label" for="ml-autorizado">Autorizo a presentar las notas en mi nombre a:<\/label>/);
+        assert.match(modal('modal-licencia'), /<label class="form-label" for="ml-autorizado">Autorizo a presentar las Notas Digitales a:<\/label>/);
+        // La misma etiqueta en Configuración → Licencias (redacción del usuario, 05/12/2026: sin «en mi nombre»)
+        assert.match(leer('configuracion.html'), /<label class="form-label" for="l-autorizado">Autorizo a presentar las Notas Digitales a:<\/label>/);
         assert.match(modal('modal-licencia'), /<p class="form-hint" id="ml-autorizado-ayuda">Solo aparecen los admins y editores activos con su firma cargada en Mi Perfil\.<\/p>/);
         // Las horas extras, de a media hora
         for (const control of ['mh-desde', 'mh-hasta']) assert.match(html(), new RegExp(`<input type="time" class="form-input" id="${control}" step="1800"`), control);

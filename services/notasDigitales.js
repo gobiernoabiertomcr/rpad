@@ -24,7 +24,7 @@ import {
   autorizadoHabilitado, disponibilidadDelAutorizado, modoDelDia, primerDiaConNotas
 } from './notasDigitalesFirmas.js';
 import { licenciaEnFecha, proximaLicencia } from './licenciasService.js';
-import { unirAusencias, visperaDeLaLicencia } from './licenciasReglas.js';
+import { unirAusencias, visperaDeLaLicencia, diaDelAvisoEnSuFecha } from './licenciasReglas.js';
 import { emailValido } from './usuariosReglas.js';
 import {
   contextoDeCanal, seleccionarParaAuditoria, catalogosParaAuditoria, cambiosConCanal, notasDeAuditoriaDe, periodosSinAuditor,
@@ -147,6 +147,7 @@ const reiteracionPropia = ({ numero, anio, gestion, fecha, momento, para, cc, no
  * sus fuentes son las de preparado.fuentesPorId (las de ejemplo) o, sin ellas, las de la base, y cada hoja suma la propia
  * reiteración, enviada, con su número (spec 2026-10-24-reiteracion-en-su-anexo).
  * firma: la de firmaParaFecha (sin ella, la que corresponde a la fecha). rangoVencimientos: asunto de un aviso anticipado.
+ * vispera: el primer párrafo de un aviso de la víspera de la licencia del firmante (avisoDelDia), o null.
  * autorizacion: { nombre, cargo, contratado, email, desde, hasta } de la persona autorizada: en un aviso suma el párrafo
  * de autorización; con tipo 'autorizacion' es la nota de autorización (sin gestión ni datasets), que firma solo el titular.
  * En los dos casos va en CC.
@@ -158,7 +159,7 @@ const reiteracionPropia = ({ numero, anio, gestion, fecha, momento, para, cc, no
  */
 export const generarNota = async ({
   tipo, gestion, fecha, datasets, config, esPrueba = false, usuarioId = null, preparado = null,
-  firma = null, rangoVencimientos = null, autorizacion = null, auditoria = null, copiasParaFirmar = null
+  firma = null, rangoVencimientos = null, autorizacion = null, vispera = null, auditoria = null, copiasParaFirmar = null
 }) => {
   const esAutorizacion = tipo === 'autorizacion';
   const esAuditoria = tipo === 'auditoria';
@@ -195,7 +196,7 @@ export const generarNota = async ({
     } else {
       nota = construirNota({
         tipo, gestion, numero, anio, esPrueba, fecha, datasets: contenido.datasets, areas: contenido.areas, config,
-        firma: firmaNota, rangoVencimientos, autorizacion
+        firma: firmaNota, rangoVencimientos, autorizacion, vispera
       });
     }
     const pdf = await renderPdf(nota, opcionesPdf(config, firmaNota));
@@ -677,8 +678,14 @@ const contextoDelDia = async (config, fecha, calendario) => {
  *   Solo el de la víspera (con anticipo): el aviso en su fecha no lo lleva aunque sus datasets traen cuenta_desde (salvo el
  *   recuperado, con los 20 días cumplidos, que va con null): su asunto lleva el mes de la nota;
  * - autorizacion: la que comunica este aviso (solo la víspera, o sea con anticipo), si no null;
+ * - vispera: el primer párrafo de un aviso de la víspera con algún adelantado (spec 2026-12-05-parrafo-de-la-vispera, 3):
+ *   { version, desde, hasta } con las fechas de la licencia. 'preaviso' si el aviso comunica la autorización y todo lo que trae
+ *   vuelve a salir en su fecha (cada dataset es adelantado y la persona autorizada tiene un día para presentarlo,
+ *   diaDelAvisoEnSuFecha con sus ausencias de hoy); 'pedido' en cualquier otro caso, también si falla la consulta de sus
+ *   ausencias (la versión que pide: el aviso sale igual y el error va en errorEnSuFecha). Sin anticipo o sin adelantados, null;
  * - errorEnSuFecha: el error de buscar lo que sale en su fecha, o null. Si falla, datasets es la selección normal del día:
- *   lo adelantado sale en la corrida siguiente.
+ *   lo adelantado sale en la corrida siguiente. En la víspera, también el de leer las ausencias de la persona autorizada para
+ *   elegir el primer párrafo: ahí datasets es lo de la víspera y el aviso sale igual, con el pedido.
  * calendario: el de quien llama (la corrida se lo pasa siempre); sin él, se lee (leerCalendario). Con él se cuentan el
  * cuenta_desde de lo anticipado, los días libres de la persona autorizada y el día del aviso en su fecha (spec
  * 2026-10-27-feriados-en-notas, 3).
@@ -702,7 +709,23 @@ export const avisoDelDia = async ({ gestion, fecha, modo, licencia = null, antic
   const rangoVencimientos = anticipo && datasets.some(d => d.cuenta_desde)
     ? { desde: datasets[0].vencimiento, hasta: datasets.at(-1).vencimiento }
     : null;
-  return { datasets, rangoVencimientos, autorizacion: anticipo ? autorizacion : null, errorEnSuFecha };
+  const autorizacionDelAviso = anticipo ? autorizacion : null;
+  let vispera = null;
+  if (rangoVencimientos) {
+    let preaviso = false;
+    if (autorizacionDelAviso && datasets.every(d => d.cuenta_desde)) {
+      try {
+        const ausencias = (await disponibilidadDelAutorizado(anticipo.licencia, { calendario: conElCalendario }))?.ausencias;
+        preaviso = Boolean(ausencias) && datasets.every(d => diaDelAvisoEnSuFecha({
+          cuentaDesde: d.cuenta_desde, licencia: anticipo.licencia, ausencias, calendario: conElCalendario
+        }) !== null);
+      } catch (error) {
+        errorEnSuFecha = error;
+      }
+    }
+    vispera = { version: preaviso ? 'preaviso' : 'pedido', desde: anticipo.licencia.desde, hasta: anticipo.licencia.hasta };
+  }
+  return { datasets, rangoVencimientos, autorizacion: autorizacionDelAviso, vispera, errorEnSuFecha };
 };
 
 // ¿Ya se generó la nota de auditoría (no de prueba) de esta fecha? Una sola por día (Decisiones del plan 12)
@@ -863,10 +886,13 @@ const correrPasos = async (resumen, hoy, usuarioId, calendario, ahora) => {
         gestion, fecha: hoy, modo, licencia, anticipo, autorizacion: autorizacionDesactualizada ? null : autorizacion, calendario
       });
       if (aviso.errorEnSuFecha) anotarError(resumen, { tipo: 'aviso', gestion }, aviso.errorEnSuFecha);
-      const { datasets, rangoVencimientos } = aviso;
+      const { datasets, rangoVencimientos, vispera } = aviso;
       conAutorizacion = aviso.autorizacion;
       if (!datasets.length) continue;
-      id = await generarNota({ tipo: 'aviso', gestion, fecha: hoy, datasets, config, usuarioId, firma, rangoVencimientos, autorizacion: conAutorizacion, copiasParaFirmar });
+      id = await generarNota({
+        tipo: 'aviso', gestion, fecha: hoy, datasets, config, usuarioId, firma, rangoVencimientos, autorizacion: conAutorizacion, vispera,
+        copiasParaFirmar
+      });
       resumen.generadas.push({ id, tipo: 'aviso', gestion, datasets: datasets.length });
     } catch (error) {
       anotarError(resumen, { tipo: 'aviso', gestion }, error);
@@ -1148,12 +1174,13 @@ const diaDeVistaPrevia = async (config, hoy, { tipo, gestion }, calendario) => {
 // Los datasets de la vista previa o la prueba de ese día, o el ejemplo si no hay. El aviso sale de avisoDelDia con el contexto
 // del día, igual que en la corrida (víspera de una licencia, aviso en su fecha), con el calendario del contexto (no vuelve a leer
 // la tabla); si buscar lo que sale en su fecha falla, falla también la vista previa: no muestra una nota distinta a la que
-// saldría. La reiteración sigue su selección de siempre.
-// Devuelve { datasets, areas, fichas, rangoVencimientos, autorizacion, ejemplo } y, con datos de ejemplo, fuentesPorId: las fuentes
+// saldría. Lo mismo si en la víspera falla la lectura de las ausencias de la persona autorizada: la corrida saca el pedido, pero
+// la vista previa no muestra una versión que puede no ser la que sale. La reiteración sigue su selección de siempre.
+// Devuelve { datasets, areas, fichas, rangoVencimientos, autorizacion, vispera, ejemplo } y, con datos de ejemplo, fuentesPorId: las fuentes
 // del Seguimiento de esos datasets, que el anexo de la reiteración no puede leer de la base (spec 2026-10-20-requiere-nota-y-anexo-reiteracion, 2.5).
 const contenidoParaMostrar = async (tipo, gestion, fecha, contexto) => {
   let reales;
-  let aviso = { rangoVencimientos: null, autorizacion: null };
+  let aviso = { rangoVencimientos: null, autorizacion: null, vispera: null };
   if (tipo === 'aviso') {
     const { modo, licencia, anticipo, autorizacion, calendario } = contexto;
     aviso = await avisoDelDia({ gestion, fecha, modo, licencia, anticipo, autorizacion, calendario });
@@ -1163,12 +1190,13 @@ const contenidoParaMostrar = async (tipo, gestion, fecha, contexto) => {
     reales = await seleccionarParaReiteracion(gestion, fecha);
   }
   if (reales.length) {
-    const { rangoVencimientos, autorizacion } = aviso;
-    return { ...(await prepararContenido({ tipo, gestion, datasets: reales, fecha })), rangoVencimientos, autorizacion, ejemplo: false };
+    const { rangoVencimientos, autorizacion, vispera } = aviso;
+    return { ...(await prepararContenido({ tipo, gestion, datasets: reales, fecha })), rangoVencimientos, autorizacion, vispera, ejemplo: false };
   }
   const deEjemplo = ejemplo(tipo, gestion, fecha);
   return {
-    ...deEjemplo, fuentesPorId: fuentesDeEjemplo(deEjemplo.datasets, fecha), rangoVencimientos: null, autorizacion: null, ejemplo: true
+    ...deEjemplo, fuentesPorId: fuentesDeEjemplo(deEjemplo.datasets, fecha), rangoVencimientos: null, autorizacion: null, vispera: null,
+    ejemplo: true
   };
 };
 
@@ -1183,9 +1211,10 @@ const notaDeVistaPrevia = async ({ tipo, gestion, hoy, calendario }) => {
     const nota = construirNotaDeAuditoria({ numero: null, anio: null, esPrueba: false, fecha, ...auditoria, firma, config });
     return { nota, ...delDia, ejemplo: esEjemplo, cantidad: esEjemplo ? 0 : auditoria.nuevos.length + auditoria.reiterados.length };
   }
-  const { datasets, areas, rangoVencimientos, autorizacion, ejemplo: esEjemplo } = await contenidoParaMostrar(tipo, gestion, fecha, contexto);
+  const { datasets, areas, rangoVencimientos, autorizacion, vispera, ejemplo: esEjemplo } = await contenidoParaMostrar(tipo, gestion, fecha, contexto);
   const nota = construirNota({
-    tipo, gestion, numero: null, anio: null, esPrueba: false, fecha, datasets, areas, config, firma, rangoVencimientos, autorizacion
+    tipo, gestion, numero: null, anio: null, esPrueba: false, fecha, datasets, areas, config, firma, rangoVencimientos, autorizacion,
+    vispera
   });
   return { nota, ...delDia, ejemplo: esEjemplo, cantidad: esEjemplo ? 0 : datasets.length };
 };
@@ -1261,11 +1290,11 @@ export const enviarPrueba = async ({ tipo, gestion, hoy = hoyArgentina(), usuari
     const id = await generarNota({ tipo, gestion: null, fecha, datasets: [], config, esPrueba: true, usuarioId, firma, auditoria });
     return { id, ejemplo: esEjemplo, ...delDia, ...(await enviarNota(id)) };
   }
-  const { datasets, areas, fichas, fuentesPorId, rangoVencimientos, autorizacion, ejemplo: esEjemplo } = await contenidoParaMostrar(tipo, gestion, fecha, contexto);
+  const { datasets, areas, fichas, fuentesPorId, rangoVencimientos, autorizacion, vispera, ejemplo: esEjemplo } = await contenidoParaMostrar(tipo, gestion, fecha, contexto);
   // fuentesPorId solo viene con datos de ejemplo: el anexo de la reiteración de prueba dibuja sus hojas con ellas (sin ellas, de la base)
   const id = await generarNota({
     tipo, gestion, fecha, datasets, config, esPrueba: true, usuarioId, preparado: { datasets, areas, fichas, fuentesPorId }, firma,
-    rangoVencimientos, autorizacion
+    rangoVencimientos, autorizacion, vispera
   });
   const resultado = await enviarNota(id);
   return { id, ejemplo: esEjemplo, ...delDia, ...resultado };

@@ -1051,7 +1051,7 @@ export const listarAusentes = (req, res) => responder(res, 'Error al obtener qui
   return conDatos(await ausentesPara({ id: req.user.userId, rol: req.user.rol }, { desde, hasta, hoy: hoyArgentina() }));
 });
 
-// GET /api/mi-espacio/firmante: lo que necesita el campo «Autorizo a presentar las notas en mi nombre a:» (spec, sección 6).
+// GET /api/mi-espacio/firmante: lo que necesita el campo «Autorizo a presentar las Notas Digitales a:» (spec, sección 6).
 // Al firmante titular de las Notas Digitales, `{ soy_titular: true, hoy, autorizables }`: las personas que puede autorizar,
 // cada una con sus licencias en curso y futuras y sus ausencias unidas con la vuelta, lo mismo que GET /usuarios/licencias
 // le da a Configuración (el mismo servicio). A cualquier otra persona, `{ soy_titular: false }`
