@@ -7,7 +7,9 @@ import {
   estadoDelResumen, loQueFalta, feriadosDelResumen, tipoDeNovedad, novedadesDelResumen, marcaDe, resumenPublico
 } from '../services/resumenPublicoReglas.js';
 import { estadoDelDataset, tasaDeActualizacion } from '../services/fechasDatasetReglas.js';
-import { NOMBRES_DE_LOS_FIJOS } from '../services/feriadosReglas.js';
+import { NOMBRES_DE_LOS_FIJOS, proximoFeriadoEnSemana } from '../services/feriadosReglas.js';
+import { proximoFeriadoDe } from '../services/miEspacioResumen.js';
+import { sumarDias } from '../services/notasDigitalesCalendario.js';
 
 const HOY = '2026-12-06';
 
@@ -20,7 +22,7 @@ describe('estadoDelResumen: los totales (spec, 4.4)', () => {
   const SET = [
     dataset('2027-03-31'), dataset('2027-06-30', 6, 'interna'),         // actualizados
     dataset('2026-12-31'), dataset('2027-01-31'), dataset('2027-01-31', 3, 'interna'), // próximos
-    dataset('2026-11-30', 1, 'interna'), dataset('2026-07-31'),          // atrasado y sin respuesta
+    dataset('2026-11-30', 1, 'interna'), dataset('2026-09-30'),          // atrasado y sin respuesta
     dataset(null, 1),                                                   // sin fecha
     dataset(null, null), dataset('2027-01-31', null)                    // eventuales (la próxima no cuenta)
   ];
@@ -75,9 +77,9 @@ describe('estadoDelResumen: los vencimientos (spec, 4.5)', () => {
 
   it('de los vencidos da la cantidad, el vencimiento más reciente y hace cuántos días fue', () => {
     const { vencimientos } = estadoDelResumen(
-      [dataset('2025-01-31'), dataset('2026-07-31'), dataset('2026-01-31', 12, 'interna')], HOY
+      [dataset('2025-03-31'), dataset('2026-08-31'), dataset('2026-02-28', 12, 'interna')], HOY
     );
-    assert.deepEqual(vencimientos.vencidos, { cantidad: 3, mas_reciente: '2026-07-31', dias: 128 });
+    assert.deepEqual(vencimientos.vencidos, { cantidad: 3, mas_reciente: '2026-08-31', dias: 97 });
   });
 
   it('vencen_en_7_dias cuenta de hoy al día 7, y vencieron_en_7_dias, de ayer a hace 7 días', () => {
@@ -182,6 +184,33 @@ describe('feriadosDelResumen (spec, 4.2 y 4.3)', () => {
     assert.equal(feriados.proximo.fecha, '2026-12-08');
   });
 
+  it('si no hay ninguno ni este año ni el siguiente, el próximo es null y la tabla sigue disponible', () => {
+    // El 9999 no tiene año siguiente: después del 25/12 no queda ningún feriado
+    const { hoy, feriados } = feriadosDelResumen([], '9999-12-27');
+    assert.deepEqual(feriados, { disponible: true, proximo: null });
+    assert.equal(hoy.es_dia_habil, true);
+  });
+
+  it('el próximo es el de proximoFeriadoEnSemana, el mismo de «Hoy y mañana» de Mi espacio, día por día de 2026 y 2027', () => {
+    const filas = [...FILAS, feriado(4, '2027-02-23', 'Uno que se repite', { se_repite: 1 }), feriado(5, '2027-06-19', 'Un sábado')];
+    for (let dia = '2026-01-01'; dia <= '2027-12-31'; dia = sumarDias(dia, 1)) {
+      const { feriados } = feriadosDelResumen(filas, dia);
+      const regla = proximoFeriadoEnSemana(filas, dia);
+      const deMiEspacio = proximoFeriadoDe(filas, dia);
+      assert.equal(feriados.proximo.fecha, regla.fecha, dia);
+      assert.equal(feriados.proximo.nombre, regla.nombre, dia);
+      assert.equal(deMiEspacio.fecha, regla.fecha, dia);
+      assert.equal(deMiEspacio.nombre, regla.nombre, dia);
+      assert.ok(regla.fecha > dia && regla.rige && !['sábado', 'domingo'].includes(regla.dia_semana), dia);
+    }
+  });
+
+  it('proximoFeriadoEnSemana da null sin un hoy válido', () => {
+    assert.equal(proximoFeriadoEnSemana(FILAS, 'hoy'), null);
+    assert.equal(proximoFeriadoEnSemana(FILAS, undefined), null);
+    assert.equal(proximoFeriadoDe(FILAS, 'hoy'), null);
+  });
+
   it('sin la tabla: el día hábil y el feriado van en null, nunca en true, y no hay próximo', () => {
     for (const hoy of ['2026-12-06', '2026-12-08', '2026-12-09']) {
       const resultado = feriadosDelResumen(null, hoy);
@@ -195,7 +224,7 @@ describe('feriadosDelResumen (spec, 4.2 y 4.3)', () => {
 });
 
 describe('tipoDeNovedad: «se puso al día» (spec, 4.6)', () => {
-  const base = { carga: '2026-11-26', vencimiento: '2026-01-31', proxima_nueva: '2027-01-31', registrada_el: '2026-11-26' };
+  const base = { carga: '2026-11-20', vencimiento: '2026-08-31', proxima_nueva: '2027-08-31', registrada_el: '2026-11-20' };
 
   it('cargó después del vencimiento y la próxima no quedó vencida: se puso al día', () => {
     assert.equal(tipoDeNovedad(base), 'se_puso_al_dia');
@@ -208,8 +237,8 @@ describe('tipoDeNovedad: «se puso al día» (spec, 4.6)', () => {
   });
 
   it('la próxima que dejó ya estaba vencida al registrarse: sigue vencido, es una carga', () => {
-    assert.equal(tipoDeNovedad({ ...base, proxima_nueva: '2026-11-25' }), 'carga');
-    assert.equal(tipoDeNovedad({ ...base, proxima_nueva: '2026-11-26' }), 'se_puso_al_dia');
+    assert.equal(tipoDeNovedad({ ...base, proxima_nueva: '2026-11-19' }), 'carga');
+    assert.equal(tipoDeNovedad({ ...base, proxima_nueva: '2026-11-20' }), 'se_puso_al_dia');
   });
 
   it('sin el vencimiento (una fila anterior a octubre de 2026 o un eventual) o sin la próxima: es una carga', () => {
@@ -229,17 +258,17 @@ describe('novedadesDelResumen (spec, 4.6)', () => {
 
   it('arma cada novedad con su clave, su tipo, su texto, el título y las dos fechas', () => {
     const { novedades } = novedadesDelResumen({
-      altas: [alta(82, '2026-12-04', 300, 'Un dataset nuevo')],
+      altas: [alta(14, '2026-12-03', 300, 'Un dataset nuevo')],
       cargas: [
-        carga(36, '2026-12-01', 200),
-        carga(33, '2026-11-26', 100, { carga: '2026-11-24', vencimiento: '2026-01-31', proxima_nueva: '2027-01-31' })
+        carga(9, '2026-12-02', 200),
+        carga(7, '2026-11-20', 100, { carga: '2026-11-18', vencimiento: '2026-08-31', proxima_nueva: '2027-08-31' })
       ],
       hoy: HOY
     });
     assert.deepEqual(novedades, [
-      { clave: 'alta-82', tipo: 'alta', texto: 'Dataset nuevo', titulo: 'Un dataset nuevo', fecha: '2026-12-04', registrada_el: '2026-12-04' },
-      { clave: 'carga-36', tipo: 'carga', texto: 'Carga', titulo: 'Carga 36', fecha: '2026-12-01', registrada_el: '2026-12-01' },
-      { clave: 'carga-33', tipo: 'se_puso_al_dia', texto: 'Se puso al día', titulo: 'Carga 33', fecha: '2026-11-24', registrada_el: '2026-11-26' }
+      { clave: 'alta-14', tipo: 'alta', texto: 'Dataset nuevo', titulo: 'Un dataset nuevo', fecha: '2026-12-03', registrada_el: '2026-12-03' },
+      { clave: 'carga-9', tipo: 'carga', texto: 'Carga', titulo: 'Carga 9', fecha: '2026-12-02', registrada_el: '2026-12-02' },
+      { clave: 'carga-7', tipo: 'se_puso_al_dia', texto: 'Se puso al día', titulo: 'Carga 7', fecha: '2026-11-18', registrada_el: '2026-11-20' }
     ]);
   });
 
@@ -289,7 +318,7 @@ describe('novedadesDelResumen (spec, 4.6)', () => {
 
 describe('marcaDe y resumenPublico (spec, 4 y 4.1)', () => {
   const LO = {
-    datasets: [dataset('2027-03-31'), dataset('2026-12-31'), dataset('2026-07-31')],
+    datasets: [dataset('2027-03-31'), dataset('2026-12-31'), dataset('2026-09-30')],
     feriados: [feriado(1, '2026-12-07', 'Puente de prueba')],
     altas: [{ id: 3, titulo: 'Alta 3', registrada_el: '2026-12-04', orden: 50 }],
     cargas: []

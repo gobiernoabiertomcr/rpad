@@ -52,7 +52,8 @@ Sumar un campo no lo rompe; cambiar el nombre, el tipo o el sentido de uno oblig
 - Si la tabla no se puede leer, la ruta responde 200 con todo lo demás, `feriados` es `{ disponible: false, proximo: null }`, y `hoy.es_dia_habil` y `hoy.feriado` van en `null`.
   Nunca `true`: quien lee no puede tomar un asueto por día hábil.
   No usa `leerCalendario`, a propósito: ese cae a los 9 fijos, y acá los 9 fijos no se entregan como si fueran el calendario.
-- Con dos feriados el mismo día sale el primero de la lista: el fijo.
+- Con dos feriados el mismo día sale el primero de la lista de `feriadosDelAnio` que rige: el fijo, si uno lo es; si no, por nombre.
+- El próximo es `proximoFeriadoEnSemana` (`services/feriadosReglas.js`), la misma regla de «Hoy y mañana» de Mi espacio (`proximoFeriadoDe`): no se copia.
 
 ## Las novedades
 
@@ -64,6 +65,7 @@ Sumar un campo no lo rompe; cambiar el nombre, el tipo o el sentido de uno oblig
 - `fecha` es el día de la carga en el portal; en un alta, el día en que se registró.
 - `clave` es `alta-<id del dataset>` o `carga-<id de la fila>`: no cambia.
 - `titulo` va entero: lo recorta quien lo muestra, que es quien sabe cuánto entra.
+  Un título tiene hasta 200 caracteres: con cinco largos la respuesta pasa los 2 KB.
 - Los textos: «Dataset nuevo», «Carga» y «Se puso al día» (`TEXTOS_DE_NOVEDAD`).
 
 ### «Se puso al día»
@@ -81,4 +83,4 @@ Si no, es `carga`.
 - Si falla la lectura de los datasets o de las novedades: 500 con «Error al obtener el resumen»; el error completo, solo en la consola.
 - `limiteResumenPublico`: 30 pedidos cada 15 minutos por IP; pasado, 429 con «Demasiados pedidos. Probá de nuevo en unos minutos.».
   El aparato pide cada 15 minutos.
-- El servidor de producción no responde 304: quien lee compara `marca`.
+- No se cuenta con el 304: quien lee pide la respuesta entera y compara `marca`.

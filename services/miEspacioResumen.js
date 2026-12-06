@@ -22,7 +22,7 @@
  * 27/10/2026: spec 2026-10-27-mi-espacio-dias-de-vacaciones, 2.6) y el de las horas de franquicia debajo de «Franquicias»
  * (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.6).
  */
-import { diaDeLaSemana, feriadosDelAnio, proximoDiaHabilCon, esDiaHabilCon } from './feriadosReglas.js';
+import { diaDeLaSemana, feriadosDelAnio, proximoDiaHabilCon, esDiaHabilCon, proximoFeriadoEnSemana } from './feriadosReglas.js';
 import { diasEntre, esFechaIso, formatoCorto, sumarDias } from './notasDigitalesCalendario.js';
 import { esAdmin, esAuditor } from './usuariosReglas.js';
 import {
@@ -1708,19 +1708,10 @@ export const planillaDelMes = (estado, calculo, opciones) => {
 };
 
 /**
- * El próximo feriado de «Hoy y mañana»: el primero después de hoy que rige y cae de lunes a viernes (uno en un fin de semana
- * no cambia nada), de este año o del siguiente, con los 9 fijos y los de la tabla (`feriadosDelAnio`). `{ fecha, cuando:
- * 'Lunes 23/11', nombre }`, o null sin un hoy válido.
+ * El próximo feriado de «Hoy y mañana»: el de `proximoFeriadoEnSemana` (el primero después de hoy que rige y cae de lunes a
+ * viernes, de este año o del siguiente). `{ fecha, cuando: 'Lunes 23/11', nombre }`, o null sin un hoy válido o si no hay.
  */
 export const proximoFeriadoDe = (filasFeriados, hoy) => {
-  if (!esFechaIso(hoy)) return null;
-  const anio = anioDe(hoy);
-  for (const delAnio of [anio, anio + 1]) {
-    const proximo = feriadosDelAnio(filasFeriados, delAnio).find((feriado) => feriado.rige && feriado.fecha > hoy
-      && feriado.dia_semana !== 'sábado' && feriado.dia_semana !== 'domingo');
-    if (proximo !== undefined) {
-      return { fecha: proximo.fecha, cuando: mayuscula(diaLargo(proximo.fecha)), nombre: proximo.nombre };
-    }
-  }
-  return null;
+  const proximo = proximoFeriadoEnSemana(filasFeriados, hoy);
+  return proximo === null ? null : { fecha: proximo.fecha, cuando: mayuscula(diaLargo(proximo.fecha)), nombre: proximo.nombre };
 };

@@ -27,7 +27,7 @@ No se quiere:
 
 ## 3. Caminos considerados
 
-1. **Una sola ruta con todo** (elegido). Menos de 2 KB, un solo «hoy» para todos los cálculos, un solo contrato.
+1. **Una sola ruta con todo** (elegido). Alrededor de 1,5 KB con títulos comunes (hasta unos 3,5 KB si los cinco títulos de las novedades fueran de 200 caracteres), un solo «hoy» para todos los cálculos, un solo contrato.
 2. Dos o tres rutas (estado, feriados, novedades). Más pedidos para el aparato, sin ahorro para el servidor, y dos respuestas alrededor de la medianoche podrían no cerrar entre sí.
 3. Parámetros nuevos en `GET /api/datasets` (campos, orden, límite). No resuelve los feriados, el día hábil ni «se puso al día», y toca una ruta que usa el sitio público.
 
@@ -87,7 +87,8 @@ Los valores del ejemplo son inventados.
 La tabla se lee una sola vez por pedido (`filasDeFeriados`); de esas filas salen el calendario y la lista con nombres.
 
 - `disponible`: `true` si la tabla se leyó.
-- `proximo`: el primer feriado que rige, posterior a hoy y que cae de lunes a viernes, mirando el año de hoy y el siguiente (`feriadosDelAnio`). `null` si no hay ninguno.
+- `proximo`: el primer feriado que rige, posterior a hoy y que cae de lunes a viernes, mirando el año de hoy y el siguiente. `null` si no hay ninguno.
+  Es la misma regla de «Hoy y mañana» de Mi espacio: una sola, `proximoFeriadoEnSemana` en `services/feriadosReglas.js`, que llaman las dos.
   - `fecha`, `dia_semana`, `nombre`, y `tipo` (`fijo`, `nacional`, `provincial`, `municipal` o `no_laborable`).
   - `dias`: los días corridos de hoy a la fecha, de 1 en adelante.
   - `texto`: «Falta 1 día» o «Faltan N días». `antes` («Falta» o «Faltan») y `despues` («día» o «días») son las mismas palabras por separado, para una pantalla que dibuja el número aparte.

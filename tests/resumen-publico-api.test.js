@@ -34,10 +34,11 @@ const CONTACTO = {
 };
 
 // Diez activos y dos de baja. Los próximos no usan el fin del mes actual ni el del siguiente (ver tests/estados-api.test.js):
-// vencen en 30 días (dos, la misma fecha) y en 3 días. registrada: hace cuántos días se dio de alta
+// vencen en 30 días (dos, la misma fecha) y en 3 días. registrada: hace cuántos días se dio de alta. El de id más bajo (act1)
+// es el alta más nueva: ordenar por id no da lo mismo que ordenar por el momento del registro
 const enMeses = (n) => sumarMeses(vencimientoDelMes(HOY), n);
 const SET = [
-  { clave: 'act1', frecuencia: 'Anualmente', gestion: 'externa', vencimiento: enMeses(12), registrada: 400 },
+  { clave: 'act1', frecuencia: 'Anualmente', gestion: 'externa', vencimiento: enMeses(12), registrada: 4 },
   { clave: 'act2', frecuencia: 'Trimestralmente', gestion: 'interna', vencimiento: enMeses(3), registrada: 399 },
   { clave: 'prox1', frecuencia: 'Mensualmente', gestion: 'interna', vencimiento: sumarDias(HOY, 30), registrada: 398 },
   { clave: 'prox2', frecuencia: 'Mensualmente', gestion: 'externa', vencimiento: sumarDias(HOY, 30), registrada: 397 },
@@ -46,7 +47,7 @@ const SET = [
   { clave: 'sinresp1', frecuencia: 'Mensualmente', gestion: 'externa', vencimiento: sumarDias(HOY, -40), registrada: 394 },
   { clave: 'sinfecha1', frecuencia: 'Mensualmente', gestion: 'externa', vencimiento: null, registrada: 393 },
   { clave: 'ev1', frecuencia: 'Eventual', gestion: 'externa', vencimiento: null, registrada: 392 },
-  // El alta más nueva: hace 5 días
+  // La segunda alta más nueva: hace 5 días
   { clave: 'nuevo', frecuencia: 'Eventual', gestion: 'interna', vencimiento: null, registrada: 5 },
   // De baja: ni cuentan ni salen, aunque su alta y su carga sean las más nuevas
   { clave: 'baja1', frecuencia: 'Mensualmente', gestion: 'externa', vencimiento: sumarDias(HOY, -5), registrada: 1, activo: 0 },
@@ -56,18 +57,27 @@ const titulo = (clave) => `Dataset del resumen ${clave}`;
 const tsHace = (dias, segundos = 0) => AHORA - dias * DIA - segundos;
 const diaDe = (ts) => hoyArgentina(new Date(ts * 1000));
 
-// Las cargas del historial: de la más nueva a la más vieja. La de «hoy» se registró hace un minuto
+// Las cargas del historial, en el orden en que se insertan: siete de datasets activos (más que el tope de cinco) y una de uno
+// dado de baja. El orden de los ids, el de la fecha de la carga y el del registro son los tres distintos: la última que se
+// inserta (el id más alto) es la que se registró hace más tiempo, y la que se registró hoy tiene la carga más vieja
 const CARGAS = [
   // De un dataset dado de baja: no sale
   { clave: 'c-baja', dataset: 'baja1', ts: tsHace(0, 30), carga: HOY, vencimiento: sumarDias(HOY, -5), proxima: sumarDias(HOY, 25) },
-  // Cargó hace 3 días, se registró hoy; a tiempo: carga
-  { clave: 'c-hoy', dataset: 'prox1', ts: tsHace(0, 60), carga: sumarDias(HOY, -3), vencimiento: sumarDias(HOY, -1), proxima: sumarDias(HOY, 30) },
+  // Cargó hace 40 días, se registró hoy (hace un minuto); a tiempo: carga
+  { clave: 'c-hoy', dataset: 'prox1', ts: tsHace(0, 60), carga: sumarDias(HOY, -40), vencimiento: sumarDias(HOY, -1), proxima: sumarDias(HOY, 30) },
   // Cargó después del vencimiento y quedó sin vencer: se puso al día
-  { clave: 'c-aldia', dataset: 'act1', ts: tsHace(3), carga: sumarDias(HOY, -3), vencimiento: sumarDias(HOY, -100), proxima: enMeses(12) },
+  { clave: 'c-aldia', dataset: 'act1', ts: tsHace(3), carga: sumarDias(HOY, -3), vencimiento: sumarDias(HOY, -100), proxima: enMeses(12), conUsuario: true },
   // Sin el vencimiento (una fila de la forma vieja): carga
   { clave: 'c-vieja', dataset: 'act2', ts: tsHace(8), carga: sumarDias(HOY, -8), vencimiento: null, proxima: null },
-  { clave: 'c-fuera', dataset: 'prox2', ts: tsHace(20), carga: sumarDias(HOY, -20), vencimiento: sumarDias(HOY, 10), proxima: sumarDias(HOY, 30) }
+  // Las que quedan fuera de las cinco
+  { clave: 'c-fuera1', dataset: 'prox2', ts: tsHace(20), carga: sumarDias(HOY, -20), vencimiento: sumarDias(HOY, 10), proxima: sumarDias(HOY, 30) },
+  { clave: 'c-fuera2', dataset: 'prox3', ts: tsHace(25), carga: sumarDias(HOY, -25), vencimiento: sumarDias(HOY, -20), proxima: sumarDias(HOY, 3) },
+  { clave: 'c-fuera3', dataset: 'ev1', ts: tsHace(30), carga: sumarDias(HOY, -30), vencimiento: null, proxima: null },
+  { clave: 'c-antigua', dataset: 'act2', ts: tsHace(300), carga: sumarDias(HOY, -300), vencimiento: null, proxima: null }
 ];
+
+// Quien propuso una carga: su nombre, su usuario y su email no salen
+const PERSONA = { username: 'reservada.resumen', nombre_completo: 'Persona Del Historial', email: 'historial.reservado@rpad.test' };
 
 let base, servidor, api, dbReal;
 const ids = {};
@@ -88,11 +98,16 @@ before(async () => {
     ids[clave] = await crearDataset({ titulo: titulo(clave), areaId, ...resto });
     await query('UPDATE datasets SET created_at = FROM_UNIXTIME(?) WHERE id = ?', [tsHace(registrada), ids[clave]]);
   }
+  const persona = await query(
+    "INSERT INTO usuarios (username, nombre_completo, email, rol) VALUES (?, ?, ?, 'admin')",
+    [PERSONA.username, PERSONA.nombre_completo, PERSONA.email]
+  );
   for (const c of CARGAS) {
     const resultado = await query(
-      `INSERT INTO historial_actualizaciones (dataset_id, fecha_actualizacion, vencimiento, proxima_nueva, created_at)
-       VALUES (?, ?, ?, ?, FROM_UNIXTIME(?))`,
-      [ids[c.dataset], c.carga, c.vencimiento, c.proxima, c.ts]
+      `INSERT INTO historial_actualizaciones (dataset_id, fecha_actualizacion, vencimiento, proxima_nueva, created_at, usuario_id, notas)
+       VALUES (?, ?, ?, ?, FROM_UNIXTIME(?), ?, ?)`,
+      [ids[c.dataset], c.carga, c.vencimiento, c.proxima, c.ts, c.conUsuario ? persona.insertId : null,
+        c.conUsuario ? 'Nota interna reservada del historial' : null]
     );
     idsCarga[c.clave] = resultado.insertId;
   }
@@ -204,13 +219,18 @@ describe('GET /api/resumen-publico: las novedades', () => {
       const c = CARGAS.find((una) => una.clave === clave);
       return { clave: `carga-${idsCarga[clave]}`, tipo, texto, titulo: titulo(c.dataset), fecha: c.carga, registrada_el: diaDe(c.ts) };
     };
+    const alta = (clave, dias) => ({
+      clave: `alta-${ids[clave]}`, tipo: 'alta', texto: 'Dataset nuevo', titulo: titulo(clave), fecha: diaDe(tsHace(dias)), registrada_el: diaDe(tsHace(dias))
+    });
     assert.deepEqual(novedades, [
       carga('c-hoy', 'carga', 'Carga'),
       carga('c-aldia', 'se_puso_al_dia', 'Se puso al día'),
-      { clave: `alta-${ids.nuevo}`, tipo: 'alta', texto: 'Dataset nuevo', titulo: titulo('nuevo'), fecha: diaDe(tsHace(5)), registrada_el: diaDe(tsHace(5)) },
-      carga('c-vieja', 'carga', 'Carga'),
-      carga('c-fuera', 'carga', 'Carga')
+      alta('act1', 4),
+      alta('nuevo', 5),
+      carga('c-vieja', 'carga', 'Carga')
     ]);
+    // La de hoy va primera aunque su carga en el portal sea la más vieja de las cinco
+    assert.equal(novedades[0].fecha, sumarDias(HOY, -40));
   });
 
   it('novedades_hoy cuenta las que se registraron hoy', async () => {
@@ -228,12 +248,12 @@ describe('GET /api/resumen-publico: las novedades', () => {
 });
 
 describe('GET /api/resumen-publico: lo que no sale', () => {
-  it('no trae el área, sus datos de contacto ni ningún campo de personas', async () => {
+  it('no trae el área, sus datos de contacto, quién propuso una carga ni sus notas', async () => {
     const texto = JSON.stringify((await resumen()).body);
-    for (const reservado of [NOMBRE_AREA, ...Object.values(CONTACTO)]) {
+    for (const reservado of [NOMBRE_AREA, ...Object.values(CONTACTO), ...Object.values(PERSONA), 'Nota interna reservada']) {
       assert.equal(texto.includes(reservado), false, reservado);
     }
-    for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'revisor', 'hora']) {
+    for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'revisor', 'notas', 'hora']) {
       assert.equal(texto.includes(`"${clave}`), false, clave);
     }
   });

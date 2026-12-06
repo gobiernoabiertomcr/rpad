@@ -5,7 +5,7 @@
 import { createHash } from 'crypto';
 import { diasEntre, esFechaIso } from './notasDigitalesCalendario.js';
 import { estadoDelDataset, tasaDeActualizacion } from './fechasDatasetReglas.js';
-import { calendarioCon, diaDeLaSemana, feriadosDelAnio } from './feriadosReglas.js';
+import { calendarioCon, diaDeLaSemana, feriadosDelAnio, proximoFeriadoEnSemana } from './feriadosReglas.js';
 
 // El número del contrato: sube si cambia la forma de la respuesta
 export const VERSION_DEL_RESUMEN = 1;
@@ -15,8 +15,6 @@ export const TOPE_DE_NOVEDADES = 5;
 const DIAS_CERCA = 7;
 
 export const TEXTOS_DE_NOVEDAD = Object.freeze({ alta: 'Dataset nuevo', carga: 'Carga', se_puso_al_dia: 'Se puso al día' });
-
-const FIN_DE_SEMANA = Object.freeze(['sábado', 'domingo']);
 
 /**
  * Los totales y los vencimientos (spec, 4.4 y 4.5). datasets: los activos, [{ proxima, meses, tipo_gestion }], con la próxima
@@ -95,7 +93,7 @@ export const loQueFalta = (dias) => {
  * El día de hoy y el próximo feriado (spec, 4.2 y 4.3). filas: las de filasDeFeriados, o null si la tabla no se pudo leer.
  * Devuelve { hoy: { fecha, dia_semana, es_dia_habil, feriado }, feriados: { disponible, proximo } }.
  * - Con la tabla: es_dia_habil sale de calendarioCon (el calendario único); feriado, el nombre del que rige hoy, caiga el día
- *   que caiga, o null; proximo, el primero que rige después de hoy y cae de lunes a viernes, del año de hoy o del siguiente:
+ *   que caiga, o null; proximo, el de proximoFeriadoEnSemana (la misma regla de «Hoy y mañana» de Mi espacio):
  *   { fecha, dia_semana, nombre, tipo, dias, texto, antes, despues }, o null si no hay.
  * - Sin la tabla: es_dia_habil y feriado en null (nunca true: nadie toma un asueto por día hábil), disponible en false y
  *   proximo en null. Los 9 fijos no se entregan como si fueran el calendario.
@@ -109,10 +107,8 @@ export const feriadosDelResumen = (filas, hoy) => {
     };
   }
 
-  const anio = Number(hoy.slice(0, 4));
-  const queRigen = [...feriadosDelAnio(filas, anio), ...feriadosDelAnio(filas, anio + 1)].filter((f) => f.rige);
-  const deHoy = queRigen.find((f) => f.fecha === hoy);
-  const siguiente = queRigen.find((f) => f.fecha > hoy && !FIN_DE_SEMANA.includes(f.dia_semana));
+  const deHoy = feriadosDelAnio(filas, hoy.slice(0, 4)).find((f) => f.rige && f.fecha === hoy);
+  const siguiente = proximoFeriadoEnSemana(filas, hoy);
   const dias = siguiente ? diasEntre(hoy, siguiente.fecha) : null;
 
   return {
