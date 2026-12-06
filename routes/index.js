@@ -4,7 +4,7 @@ import {
 } from '../middleware/auth.js';
 import {
   limiteLoginPorIp, limiteLoginPorUsuario, limiteRecuperarPorIp, limiteRecuperarPorIdentificador, limiteLinkDeAcceso, limiteDatoQuincena,
-  limiteDatito
+  limiteDatito, limiteResumenPublico
 } from '../middleware/rateLimit.js';
 
 // Controladores
@@ -24,6 +24,7 @@ import {
   getOpcionesProxima
 } from '../controllers/datasetController.js';
 import { getTemas, getFrecuencias, getFormatos } from '../controllers/catalogController.js';
+import { verResumenPublico } from '../controllers/resumenPublicoController.js';
 import { fetchFromAndino } from '../controllers/andinoController.js';
 import {
   getAreas,
@@ -176,6 +177,9 @@ router.get('/datasets/estadisticas', getEstadisticas);
 // Cálculo para la pantalla de admin (esta ruta no es pública). Va antes de /datasets/:id, que si no la tomaría por un id
 router.get('/datasets/calculo-pedido', authMiddleware, adminOnly, getCalculoPedido);
 router.get('/datasets/:id', sesionOpcional, getDatasetById);
+
+// El resumen público (spec 2026-12-06-resumen-publico): sin sesión, para una pantalla chica; con su propio límite de pedidos
+router.get('/resumen-publico', limiteResumenPublico, verResumenPublico);
 
 // Catálogos
 router.get('/catalogos/temas', getTemas);

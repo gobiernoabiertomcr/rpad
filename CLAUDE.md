@@ -49,7 +49,7 @@ controllers/              # Un controlador por tema: en la sección Archivos de 
 services/                 # Reglas puras (*Reglas.js), consultas (*Datos.js) y dibujo (*Pdf.js): en la sección Archivos de cada documento
 middleware/auth.js         # JWT middleware (authMiddleware y sesionOpcional, las dos sobre verificarSesion; adminOnly, cargaNotasDgmit, usaGeneradorDeNotas, cronAuth; y tokenDelDatoQuincena, el token de Datito)
 middleware/cuerpo.js       # Lo que se responde cuando el cuerpo o la query de un pedido no se pueden usar (datosComunes y erroresDelCuerpo)
-middleware/rateLimit.js    # Los límites de pedidos de login, recuperar, links y el dato de la quincena
+middleware/rateLimit.js    # Los límites de pedidos de login, recuperar, links, el dato de la quincena y el resumen público
 routes/index.js           # Todas las rutas
 database/schema.sql       # Schema completo
 database/updates/         # Migraciones SQL
@@ -103,6 +103,7 @@ Si tocás esto, leé este documento de `docs/temas/`:
 | Mi espacio: evento Personal (Público) | `mi-espacio-evento-publico.md` |
 | Mi espacio: nota de licencia en Word | `mi-espacio-nota-word.md` |
 | Datito en Datasets: el panel público con IA, sus límites, los archivos que lee y la pestaña Configuración → Datito | `datito.md` |
+| El resumen público: `GET /api/resumen-publico`, la ruta sin sesión para una pantalla chica, su contrato y «se puso al día» | `resumen-publico.md` |
 
 `miEspacioReglas.js`, `miEspacioResumen.js` y `mi-espacio.js` tienen todos los subtemas adentro: elegí por lo que vas a cambiar, no por el archivo.
 
@@ -255,7 +256,7 @@ Todo cambio a datasets pasa por doble verificación:
 ## Seguridad
 
 - JWT_SECRET obligatorio al iniciar (process.exit(1) si falta)
-- Rate limiting (`middleware/rateLimit.js`): login, 10 fallidos por usuario e IP y 50 por IP cada 15 minutos; recuperar, 5 por hora por IP y 3 por identificador; links de acceso, 20 cada 15 minutos por IP; el dato de la quincena, 20 por hora por IP. Contacto: 5 por hora por IP, en memoria.
+- Rate limiting (`middleware/rateLimit.js`): login, 10 fallidos por usuario e IP y 50 por IP cada 15 minutos; recuperar, 5 por hora por IP y 3 por identificador; links de acceso, 20 cada 15 minutos por IP; el dato de la quincena, 20 por hora por IP; el resumen público, 30 cada 15 minutos por IP. Contacto: 5 por hora por IP, en memoria.
 - El cuerpo de un pedido (`middleware/cuerpo.js`): un JSON roto da 400 y uno de más de 1 MB, 413, con el formato de la API y un texto fijo, sin repetir lo que llegó ni dejarlo en la consola.
   `datosComunes`, después de los dos lectores, rechaza con el mismo 400, en todas las rutas, las claves de `CLAVES_RESERVADAS`, que pisan lo que todo objeto trae de fábrica, en el cuerpo y en la query, y un cuerpo de más de 32 niveles (un multipart no pasa por ahí: Proyectos no lee `req.body` y la nota firmada solo compara `solo_verificar`).
   Los demás errores siguen en 500 (`tests/errores-del-cuerpo.test.js`)
