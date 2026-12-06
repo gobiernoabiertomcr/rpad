@@ -563,6 +563,22 @@ export const feriadosDelAnio = (filas, anio) => {
 };
 
 /**
+ * El próximo feriado que saca un día de trabajo: el primero después de hoy que rige y cae de lunes a viernes (uno en un fin de
+ * semana no cambia nada), de este año o del siguiente, con los 9 fijos y los de la tabla. Es el ítem de `feriadosDelAnio`, o
+ * null sin un hoy válido o si no hay ninguno. Una sola regla para «Hoy y mañana» de Mi espacio y para el resumen público.
+ */
+export const proximoFeriadoEnSemana = (filas, hoy) => {
+  if (!esFechaIso(hoy)) return null;
+  const anio = anioDe(hoy);
+  for (const delAnio of [anio, anio + 1]) {
+    const proximo = feriadosDelAnio(filas, delAnio)
+      .find((feriado) => feriado.rige && feriado.fecha > hoy && !esFinDeSemana(feriado.dia_semana));
+    if (proximo !== undefined) return proximo;
+  }
+  return null;
+};
+
+/**
  * Los avisos de la API al cargar o corregir un feriado (spec, sección 3), que no frenan nada: «Cae domingo: no cambia ningún
  * día hábil.» (o sábado) y, por cada uno que ese día ya rige, «Ese día ya es feriado: <nombre> (fijo del sistema).» o «Ese
  * día ya es feriado: <nombre>.», en el orden de la lista. Se calculan con la lista del año de la fecha (`feriadosDelAnio`:

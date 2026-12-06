@@ -464,6 +464,15 @@ describe('visitante sin sesión', () => {
     }
   });
 
+  // El resumen público (spec 2026-12-06-resumen-publico): la única de esta lista que responde sin sesión, y solo lee. Su
+  // forma, lo que no devuelve y su límite se prueban en tests/resumen-publico-api.test.js, con su base propia
+  it('recibe 200 en GET /resumen-publico', async () => {
+    const res = await api.get('/resumen-publico');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.version, 1);
+  });
+
   // Los feriados (spec 2026-10-26-feriados, 3): para todos los roles con sesión, nunca sin ella
   it('recibe 401 en GET /feriados', async () => {
     const res = await api.get('/feriados');

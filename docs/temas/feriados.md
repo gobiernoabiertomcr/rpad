@@ -50,6 +50,8 @@ si la tabla no se puede leer, el de los 9 fijos con su error).
   `pasa_al`, solo con `rige: false`, opcional, otro día del mismo año), `bajaDesde(fila, desde)` (`{ activo: 0 }` o `{ hasta_anio }`; nunca la hace regir más años), `feriadosDelAnio(filas, anio)`, `avisosDeLaFecha(fecha, filas, excluirId)` y `aniosDelSelector(filas, hoy)`.
   Un error es `{ campo, mensaje }`, con el campo del pedido:
   `nombreLargo` va en `nombre`, `trasladado` en `trasladado_de`, `repite29` en `se_repite`, `despuesDeLaBaja` en `fecha`, `pasaAl` en `pasa_al` y `noSeRepite`, sin campo.
+- El próximo feriado que saca un día de trabajo (`proximoFeriadoEnSemana(filas, hoy)`): el primero después de hoy que rige y cae de lunes a viernes, de este año o del siguiente; null sin un hoy válido o si no hay.
+  Lo llaman «Hoy y mañana» de Mi espacio (`proximoFeriadoDe`) y el resumen público (`docs/temas/resumen-publico.md`): es una sola regla.
 - La lista de un año (`feriadosDelAnio`): los 9 fijos (`id` null, `tipo` 'fijo', «Fijo del sistema») y las filas que van ese año (las que se repiten, proyectadas, también las que ese año no rigen:
   `rige: false` y solo «Este año no rige»), por fecha (el mismo día, el fijo primero y después por nombre), cada una `{ id, fecha, dia_semana, nombre, tipo, tipo_nombre, fijo, se_repite, rige, trasladado_de, aclaraciones, fecha_guardada, trasladado_de_guardado, hasta_anio }` (`fecha` y `trasladado_de`, las del año; los tres últimos, lo guardado en la fila, null en los fijos).
   Las aclaraciones, en este orden:

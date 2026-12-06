@@ -101,3 +101,13 @@ export const limiteDatito = rateLimit({
     res.status(429).json({ success: false, error: MENSAJE_DE_LA_BARRERA });
   }
 });
+
+// El resumen público (spec 2026-12-06-resumen-publico, 4.7): 30 pedidos cada 15 minutos por IP. Lo lee un aparato cada 15
+// minutos; el límite es para que una ruta sin sesión no quede sin ninguno
+export const limiteResumenPublico = rateLimit({
+  windowMs: VENTANA_MS,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { success: false, error: 'Demasiados pedidos. Probá de nuevo en unos minutos.' }
+});
