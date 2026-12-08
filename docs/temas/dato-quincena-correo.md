@@ -143,6 +143,8 @@ dato-quincena.html y dato-quincena.js (las pestañas, la lista en tarjetas, la c
 - El motivo es el de la serie y va solo si la fecha es el día en que la serie la hace salir.
   Decisión: una edición que ya llegó y sale otro día (en reintento, o porque llegó después de las 14:00) dice solo «Edición del lunes 23/11.»: la agenda no sabe la causa y no dice nada falso.
 - No se copia ninguna regla: la serie, la salida y el motivo son los de la pestaña Envío y votación.
+- Las mismas fechas salen por `GET /api/resumen-publico`, en `agenda.dato_quincena`, con la fecha, la hora, el nombre y el detalle.
+  Ahí la tabla de feriados caída se corta antes de llamar a la función, que con las filas en `null` estimaría con los 9 fijos (`docs/temas/resumen-publico.md`).
   Lo que dibuja la agenda está en `docs/temas/mi-espacio-agenda-mes.md`.
 
 ## El mail

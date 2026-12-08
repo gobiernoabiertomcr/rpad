@@ -7,7 +7,7 @@ import { crearArea, crearDataset } from './notas-fixtures.js';
 import { diasEntre, hoyArgentina, sumarDias } from '../services/notasDigitalesCalendario.js';
 import { sumarMeses, vencimientoDelMes } from '../services/fechasDatasetReglas.js';
 import { NOMBRES_DE_LOS_FIJOS } from '../services/feriadosReglas.js';
-import { loQueFalta, marcaDe } from '../services/resumenPublicoReglas.js';
+import { loQueFalta, marcaDe, mesesDeLaAgenda, TOPE_DE_EVENTOS } from '../services/resumenPublicoReglas.js';
 
 const HOY = hoyArgentina();
 const AHORA = Math.floor(Date.now() / 1000);
@@ -79,6 +79,54 @@ const CARGAS = [
 // Quien propuso una carga: su nombre, su usuario y su email no salen
 const PERSONA = { username: 'reservada.resumen', nombre_completo: 'Persona Del Historial', email: 'historial.reservado@rpad.test' };
 
+// La agenda (spec 2026-12-08-resumen-publico-agenda): la grilla de hoy, sus días de lunes a viernes y los eventos de Mi espacio.
+// Salen los Laboral activos de lunes a viernes; lo demás no. Se insertan en un orden que no es el de las fechas
+const { desde: DESDE, hasta: HASTA } = mesesDeLaAgenda(HOY);
+const DIAS_DE_LA_GRILLA = (() => {
+  const dias = [];
+  for (let dia = DESDE; dia <= HASTA; dia = sumarDias(dia, 1)) if (esDeSemana(dia)) dias.push(dia);
+  return dias;
+})();
+const TITULO_LARGO = (() => {
+  const inicio = 'Reunión "de prueba" 📅 ';
+  return inicio + 'ñ'.repeat(150 - Array.from(inicio).length);
+})();
+const DETALLE_RESERVADO = 'Detalle reservado del resumen';
+const CREADORA = { username: 'creadora.resumen', nombre_completo: 'Creadora Del Evento', email: 'creadora.reservada@rpad.test' };
+const INVITADA = { username: 'invitada.resumen', nombre_completo: 'Invitada Al Evento', email: 'invitada.reservada@rpad.test' };
+const laboral = { compartido: 1, para_todos: 0, publico: 0, publico_todos: 0 };
+const EVENTOS = [
+  { clave: 'largo', titulo: TITULO_LARGO, fecha: DIAS_DE_LA_GRILLA[20], desde: '11:00', hasta: '12:00', ...laboral, para_todos: 1 },
+  { clave: 'todos', titulo: 'Laboral para todos del resumen', fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: '11:30',
+    ...laboral, para_todos: 1, detalle: DETALLE_RESERVADO },
+  { clave: 'elegida', titulo: 'Laboral con una persona del resumen', fecha: DIAS_DE_LA_GRILLA[12], desde: '09:00', hasta: null,
+    ...laboral, invitada: true, detalle: DETALLE_RESERVADO },
+  { clave: 'sinCreador', titulo: 'Laboral sin creador del resumen', fecha: DIAS_DE_LA_GRILLA[2], desde: '08:30', hasta: '09:00',
+    ...laboral, para_todos: 1, sinCreador: true },
+  { clave: 'privado', titulo: 'Privado reservado del resumen', fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: null,
+    compartido: 0, para_todos: 0, publico: 0, publico_todos: 0 },
+  { clave: 'publicoTodos', titulo: 'Público reservado del resumen', fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: null,
+    compartido: 0, para_todos: 0, publico: 1, publico_todos: 1, texto_publico: 'Texto público reservado' },
+  { clave: 'publicoElegidas', titulo: 'Público con personas reservado', fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: null,
+    compartido: 0, para_todos: 0, publico: 1, publico_todos: 0, texto_publico: 'Otro texto público reservado', invitada: true },
+  // Una fila que la página no guarda nunca (compartida y pública a la vez): si existiera, tampoco sale
+  { clave: 'mixto', titulo: 'Mixto reservado del resumen', fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: null,
+    compartido: 1, para_todos: 1, publico: 1, publico_todos: 1, texto_publico: 'Texto mixto reservado' },
+  { clave: 'baja', titulo: 'Laboral dado de baja del resumen', fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: null,
+    ...laboral, para_todos: 1, activo: 0 },
+  { clave: 'sabado', titulo: 'Laboral de sábado del resumen', fecha: sumarDias(DESDE, 5), desde: '10:00', hasta: null,
+    ...laboral, para_todos: 1 },
+  { clave: 'fuera', titulo: 'Laboral fuera del rango del resumen', fecha: sumarDias(HASTA, 3), desde: '10:00', hasta: null,
+    ...laboral, para_todos: 1 }
+];
+// Los que salen, en el orden en que tienen que salir: por fecha, por hora de inicio y por id
+const LOS_QUE_SALEN = ['sinCreador', 'elegida', 'todos', 'largo'];
+const idsEvento = {};
+const prenderElDato = (activo) => query(
+  'INSERT INTO dato_quincena_correo_config (id, envio_activo) VALUES (1, ?) ON DUPLICATE KEY UPDATE envio_activo = VALUES(envio_activo)',
+  [activo]
+);
+
 let base, servidor, api, dbReal;
 const ids = {};
 const idsCarga = {};
@@ -112,6 +160,31 @@ before(async () => {
     idsCarga[c.clave] = resultado.insertId;
   }
   await query("INSERT INTO feriados (fecha, nombre, tipo, se_repite, activo) VALUES (?, ?, 'municipal', 0, 1)", [FERIADO, NOMBRE_FERIADO]);
+
+  const creadora = await query(
+    "INSERT INTO usuarios (username, nombre_completo, email, rol) VALUES (?, ?, ?, 'editor')",
+    [CREADORA.username, CREADORA.nombre_completo, CREADORA.email]
+  );
+  const invitada = await query(
+    "INSERT INTO usuarios (username, nombre_completo, email, rol) VALUES (?, ?, ?, 'lector')",
+    [INVITADA.username, INVITADA.nombre_completo, INVITADA.email]
+  );
+  for (const e of EVENTOS) {
+    const resultado = await query(
+      `INSERT INTO mi_espacio_eventos
+         (creado_por, titulo, detalle, fecha, desde, hasta, compartido, para_todos, publico, publico_todos, texto_publico, activo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [e.sinCreador ? null : creadora.insertId, e.titulo, e.detalle ?? null, e.fecha, e.desde, e.hasta, e.compartido, e.para_todos,
+        e.publico, e.publico_todos, e.texto_publico ?? null, e.activo ?? 1]
+    );
+    idsEvento[e.clave] = resultado.insertId;
+    if (e.invitada) {
+      await query('INSERT INTO mi_espacio_evento_personas (evento_id, usuario_id) VALUES (?, ?)', [resultado.insertId, invitada.insertId]);
+    }
+  }
+  // Quien creó los eventos se desactiva: sus Laboral siguen saliendo, como siguen en Mi espacio para sus invitados
+  await query('UPDATE usuarios SET activo = 0 WHERE id = ?', [creadora.insertId]);
+  await prenderElDato(0);
 });
 
 after(async () => {
@@ -132,7 +205,7 @@ describe('GET /api/resumen-publico: sin sesión', () => {
     assert.match(res.headers.get('content-length') ?? '', /^\d+$/);
     assert.equal(res.body.success, true);
     assert.deepEqual(Object.keys(res.body.data),
-      ['marca', 'version', 'hoy', 'feriados', 'estado', 'vencimientos', 'novedades', 'novedades_hoy']);
+      ['marca', 'version', 'hoy', 'feriados', 'estado', 'vencimientos', 'novedades', 'novedades_hoy', 'agenda']);
     assert.equal(res.body.data.version, 1);
   });
 
@@ -142,7 +215,41 @@ describe('GET /api/resumen-publico: sin sesión', () => {
     assert.equal(res.body.success, true);
   });
 
-  it('pesa menos de 4 KB', async () => {
+  it('sin ningún evento pesa menos de 4 KB', async () => {
+    await query('UPDATE mi_espacio_eventos SET activo = 2 WHERE activo = 1');
+    try {
+      const res = await resumen();
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.data.agenda.eventos, []);
+      assert.ok(Number(res.headers.get('content-length')) < 4096, res.headers.get('content-length'));
+    } finally {
+      await query('UPDATE mi_espacio_eventos SET activo = 1 WHERE activo = 2');
+    }
+  });
+
+  it('con el tope de eventos lleno de títulos largos pesa menos de 32 KB, y dice que no están todos', async () => {
+    const titulo = `Tope del resumen ${'á'.repeat(133)}`;
+    assert.equal(Array.from(titulo).length, 150);
+    for (let i = 0; i < TOPE_DE_EVENTOS; i++) {
+      await query(
+        "INSERT INTO mi_espacio_eventos (creado_por, titulo, fecha, desde, hasta, compartido, para_todos) VALUES (NULL, ?, ?, '07:00', '07:30', 1, 1)",
+        [titulo, DESDE]
+      );
+    }
+    try {
+      const res = await resumen();
+      const { agenda } = res.body.data;
+      assert.equal(agenda.eventos.length, TOPE_DE_EVENTOS);
+      assert.equal(agenda.eventos_completos, false);
+      assert.ok(agenda.eventos.every((e) => e.titulo === titulo));
+      assert.ok(Number(res.headers.get('content-length')) < 32768, res.headers.get('content-length'));
+    } finally {
+      await query('DELETE FROM mi_espacio_eventos WHERE titulo = ?', [titulo]);
+    }
+    assert.equal((await resumen()).body.data.agenda.eventos_completos, true);
+  });
+
+  it('con los eventos del set pesa menos de 4 KB', async () => {
     const res = await resumen();
     assert.ok(Number(res.headers.get('content-length')) < 4096, res.headers.get('content-length'));
   });
@@ -253,8 +360,103 @@ describe('GET /api/resumen-publico: lo que no sale', () => {
     for (const reservado of [NOMBRE_AREA, ...Object.values(CONTACTO), ...Object.values(PERSONA), 'Nota interna reservada']) {
       assert.equal(texto.includes(reservado), false, reservado);
     }
-    for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'revisor', 'notas', 'hora']) {
+    for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'revisor', 'notas', 'creado', 'persona']) {
       assert.equal(texto.includes(`"${clave}`), false, clave);
+    }
+  });
+
+  it('la hora del pedido no va: las únicas horas son las de la agenda', async () => {
+    const { agenda, ...resto } = (await resumen()).body.data;
+    assert.equal(JSON.stringify(resto).includes('"hora'), false);
+    assert.ok(agenda.eventos.length > 0);
+  });
+});
+
+describe('GET /api/resumen-publico: la agenda', () => {
+  it('trae los dos meses y el rango de mesesDeLaAgenda, al final de la respuesta', async () => {
+    const { data } = (await resumen()).body;
+    assert.equal(Object.keys(data).at(-1), 'agenda');
+    assert.deepEqual(Object.keys(data.agenda), ['desde', 'hasta', 'meses', 'feriados', 'eventos', 'eventos_completos', 'dato_quincena']);
+    const { desde, hasta, meses } = data.agenda;
+    assert.deepEqual({ desde, hasta, meses }, mesesDeLaAgenda(HOY));
+    assert.equal(data.version, 1);
+  });
+
+  it('salen los Laboral activos de lunes a viernes, también el de una sola persona, los de una creadora desactivada y el que quedó sin creador, en su orden', async () => {
+    const { eventos, eventos_completos: completos } = (await resumen()).body.data.agenda;
+    assert.deepEqual(eventos.map((e) => e.clave), LOS_QUE_SALEN.map((clave) => `evento-${idsEvento[clave]}`));
+    assert.equal(completos, true);
+    assert.deepEqual(eventos[1], {
+      clave: `evento-${idsEvento.elegida}`, fecha: DIAS_DE_LA_GRILLA[12], desde: '09:00', hasta: null, horario: '09:00',
+      titulo: 'Laboral con una persona del resumen'
+    });
+    assert.deepEqual(eventos[2], {
+      clave: `evento-${idsEvento.todos}`, fecha: DIAS_DE_LA_GRILLA[12], desde: '10:00', hasta: '11:30', horario: '10:00 a 11:30',
+      titulo: 'Laboral para todos del resumen'
+    });
+  });
+
+  it('un título con comillas, un emoji y 150 caracteres sale idéntico', async () => {
+    const { eventos } = (await resumen()).body.data.agenda;
+    assert.equal(eventos.at(-1).titulo, TITULO_LARGO);
+    assert.equal(Array.from(eventos.at(-1).titulo).length, 150);
+  });
+
+  it('no salen un Privado, un Público, un Laboral de baja, uno de sábado ni uno fuera del rango, ni nada de las personas', async () => {
+    const texto = JSON.stringify((await resumen()).body);
+    const reservados = [
+      DETALLE_RESERVADO, 'Privado reservado', 'Público reservado', 'Texto público reservado', 'Público con personas',
+      'Otro texto público', 'Mixto reservado', 'Texto mixto', 'dado de baja', 'de sábado', 'fuera del rango', ...Object.values(CREADORA), ...Object.values(INVITADA),
+      'Creadora', 'Invitada'
+    ];
+    for (const reservado of reservados) assert.equal(texto.includes(reservado), false, reservado);
+    for (const clave of ['para_todos', 'compartido', 'publico', 'recordatorio']) {
+      assert.equal(texto.includes(clave), false, clave);
+    }
+  });
+
+  it('los feriados son los del rango, de lunes a viernes, con el de la tabla', async () => {
+    const { feriados } = (await resumen()).body.data.agenda;
+    assert.ok(feriados.some((f) => f.fecha === FERIADO && f.nombre === NOMBRE_FERIADO));
+    for (const f of feriados) {
+      assert.deepEqual(Object.keys(f), ['fecha', 'nombre']);
+      assert.ok(f.fecha >= DESDE && f.fecha <= HASTA && esDeSemana(f.fecha), f.fecha);
+    }
+    const fijos = DIAS_DE_LA_GRILLA.filter((dia) => FIJOS.includes(dia.slice(5)));
+    for (const dia of fijos) assert.ok(feriados.some((f) => f.fecha === dia && f.nombre === NOMBRES_DE_LOS_FIJOS[dia.slice(5)]), dia);
+    assert.deepEqual(feriados.map((f) => f.fecha), feriados.map((f) => f.fecha).sort());
+  });
+
+  it('la marca cambia al cambiar el título de un Laboral, y vuelve con él', async () => {
+    const antes = (await resumen()).body.data;
+    await query('UPDATE mi_espacio_eventos SET titulo = ? WHERE id = ?', ['Laboral para todos del resumen, cambiado', idsEvento.todos]);
+    try {
+      const despues = (await resumen()).body.data;
+      assert.notEqual(despues.marca, antes.marca);
+      assert.equal(despues.agenda.eventos[2].titulo, 'Laboral para todos del resumen, cambiado');
+    } finally {
+      await query('UPDATE mi_espacio_eventos SET titulo = ? WHERE id = ?', ['Laboral para todos del resumen', idsEvento.todos]);
+    }
+    const otra = (await resumen()).body.data;
+    if (otra.hoy.fecha === antes.hoy.fecha) assert.equal(otra.marca, antes.marca);
+  });
+
+  it('el dato de la quincena: con el envío apagado, ninguna; prendido, las fechas del rango con su hora y su texto', async () => {
+    assert.deepEqual((await resumen()).body.data.agenda.dato_quincena, []);
+    await prenderElDato(1);
+    try {
+      const { dato_quincena: fechas } = (await resumen()).body.data.agenda;
+      assert.ok(fechas.length > 0);
+      for (const item of fechas) {
+        assert.deepEqual(Object.keys(item), ['fecha', 'hora', 'texto', 'detalle']);
+        assert.ok(item.fecha >= HOY && item.fecha <= HASTA && esDeSemana(item.fecha), item.fecha);
+        assert.match(item.hora, /^\d{2}:\d{2}$/);
+        assert.match(item.texto, /^(Sale|Salió) el dato de la quincena$/);
+        assert.match(item.detalle, /^Edición del /);
+      }
+      assert.deepEqual(fechas.map((f) => f.fecha), fechas.map((f) => f.fecha).sort());
+    } finally {
+      await prenderElDato(0);
     }
   });
 });
@@ -296,10 +498,54 @@ describe('GET /api/resumen-publico: cuando algo no se puede leer', () => {
       assert.equal(estado.total, 10);
       assert.equal(novedades.length, 5);
       assert.match(servidor.logs(), /Resumen público: no se pudieron leer los feriados/);
+      // La agenda: sin feriados y sin saber del dato de la quincena (no se estima con los 9 fijos), con sus eventos
+      const { agenda } = res.body.data;
+      assert.equal(agenda.feriados, null);
+      assert.equal(agenda.dato_quincena, null);
+      assert.equal(agenda.eventos.length, LOS_QUE_SALEN.length);
+      assert.equal(agenda.meses.length, 2);
     } finally {
       await query('RENAME TABLE feriados_caida TO feriados');
     }
     assert.equal((await resumen()).body.data.feriados.disponible, true);
+  });
+
+  it('sin la tabla de feriados no se estima el dato de la quincena, aunque el envío esté prendido', async () => {
+    await prenderElDato(1);
+    await query('RENAME TABLE feriados TO feriados_caida');
+    try {
+      assert.equal((await resumen()).body.data.agenda.dato_quincena, null);
+    } finally {
+      await query('RENAME TABLE feriados_caida TO feriados');
+      await prenderElDato(0);
+    }
+  });
+
+  it('si no se puede leer lo del dato de la quincena, responde 200 con esa parte en null y lo demás', async () => {
+    await query('RENAME TABLE dato_quincena_correo_config TO dato_quincena_config_caida');
+    try {
+      const res = await resumen();
+      assert.equal(res.status, 200);
+      assert.equal(res.body.data.agenda.dato_quincena, null);
+      assert.equal(res.body.data.agenda.eventos.length, LOS_QUE_SALEN.length);
+      assert.ok(Array.isArray(res.body.data.agenda.feriados));
+      assert.match(servidor.logs(), /Resumen público: no se pudo leer el dato de la quincena/);
+    } finally {
+      await query('RENAME TABLE dato_quincena_config_caida TO dato_quincena_correo_config');
+    }
+    assert.deepEqual((await resumen()).body.data.agenda.dato_quincena, []);
+  });
+
+  it('sin la tabla de los eventos responde 500 con un texto fijo, sin el error de la base', async () => {
+    await query('RENAME TABLE mi_espacio_eventos TO mi_espacio_eventos_caida');
+    try {
+      const res = await resumen();
+      assert.equal(res.status, 500);
+      assert.deepEqual(res.body, { success: false, error: 'Error al obtener el resumen' });
+    } finally {
+      await query('RENAME TABLE mi_espacio_eventos_caida TO mi_espacio_eventos');
+    }
+    assert.equal((await resumen()).status, 200);
   });
 
   it('sin el historial responde 500 con un texto fijo, sin el error de la base', async () => {

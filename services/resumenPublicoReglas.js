@@ -1,16 +1,21 @@
 // El resumen público (spec 2026-12-06-resumen-publico): lo que devuelve GET /api/resumen-publico, para una pantalla chica que
 // no tiene sesión. Todo es puro: recibe hoy ('AAAA-MM-DD', hoyArgentina) y las filas ya leídas (services/resumenPublicoDatos.js),
 // y no copia ninguna regla: el estado es estadoDelDataset, la tasa es tasaDeActualizacion y el día hábil es calendarioCon.
-// No sale nada de áreas ni de personas: las filas que recibe ya no lo traen.
+// No sale nada de áreas, de contactos ni de usuarios: las filas que recibe ya no lo traen. De Mi espacio salen solo los eventos
+// Laboral, con su título entero (spec 2026-12-08-resumen-publico-agenda, 3: decisión del usuario).
 import { createHash } from 'crypto';
-import { diasEntre, esFechaIso } from './notasDigitalesCalendario.js';
+import { diasEntre, esFechaIso, sumarDias } from './notasDigitalesCalendario.js';
 import { estadoDelDataset, tasaDeActualizacion } from './fechasDatasetReglas.js';
 import { calendarioCon, diaDeLaSemana, feriadosDelAnio, proximoFeriadoEnSemana } from './feriadosReglas.js';
+import { nombreDelMes } from './miEspacioReglas.js';
+import { itemsDeFeriados } from './miEspacioEventosReglas.js';
 
 // El número del contrato: sube si cambia la forma de la respuesta
 export const VERSION_DEL_RESUMEN = 1;
 // Cuántas novedades salen
 export const TOPE_DE_NOVEDADES = 5;
+// Cuántos eventos salen en la agenda, como mucho
+export const TOPE_DE_EVENTOS = 60;
 // «En 7 días»: los que vencen de hoy a 7 días y los que vencieron en los últimos 7
 const DIAS_CERCA = 7;
 
@@ -167,6 +172,94 @@ export const novedadesDelResumen = ({ altas, cargas, hoy } = {}) => {
   return { novedades, novedades_hoy: novedades.filter((n) => n.registrada_el === hoy).length };
 };
 
+// El lugar de cada día en una semana que empieza el lunes: del 0 (lunes) al 6 (domingo)
+const LUGAR_EN_LA_SEMANA = Object.freeze({ lunes: 0, martes: 1, 'miércoles': 2, jueves: 3, viernes: 4, 'sábado': 5, domingo: 6 });
+const lugarEnLaSemana = (fecha) => LUGAR_EN_LA_SEMANA[diaDeLaSemana(fecha)];
+const lunesDe = (fecha) => sumarDias(fecha, -lugarEnLaSemana(fecha));
+
+// El mes siguiente a un 'AAAA-MM'
+const mesSiguiente = (mes) => {
+  const anio = Number(mes.slice(0, 4));
+  const numero = Number(mes.slice(5, 7));
+  return numero === 12 ? `${anio + 1}-01` : `${anio}-${String(numero + 1).padStart(2, '0')}`;
+};
+
+// La grilla de un mes ('AAAA-MM'), de lunes a viernes: { mes, titulo, primer_lunes, semanas }. Es la regla de semanasDelMes de la
+// página de Mi espacio sin «Sábado y domingo» (public/js/mi-espacio.js; un test las ata mes por mes): no va una semana cuyos
+// lunes a viernes son todos de otro mes
+const grillaDelMes = (mes) => {
+  const primero = `${mes}-01`;
+  const ultimo = sumarDias(`${mesSiguiente(mes)}-01`, -1);
+  // Si el 1 cae sábado o domingo, su semana no tiene días hábiles del mes: la primera fila es la del lunes siguiente. La última
+  // fila es siempre la del lunes de la semana del último día, que es del mes
+  const primerLunes = lugarEnLaSemana(primero) >= 5 ? sumarDias(lunesDe(primero), 7) : lunesDe(primero);
+  const nombre = nombreDelMes(mes);
+  return {
+    mes,
+    titulo: `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} ${mes.slice(0, 4)}`,
+    primer_lunes: primerLunes,
+    semanas: diasEntre(primerLunes, lunesDe(ultimo)) / 7 + 1
+  };
+};
+
+/**
+ * Los dos meses de la agenda (spec 2026-12-08-resumen-publico-agenda, 5.1): el de hoy y el siguiente, cada uno
+ * { mes, titulo, primer_lunes, semanas } («Marzo 2031», el lunes de su primera fila, que puede ser del mes anterior, y cuántas
+ * filas seguidas tiene, 4 o 5). desde es el primer lunes del primer mes y hasta, el viernes de la última fila del segundo: todo
+ * lo demás de la agenda cae entre esas dos fechas, de lunes a viernes.
+ */
+export const mesesDeLaAgenda = (hoy) => {
+  const este = hoy.slice(0, 7);
+  const meses = [grillaDelMes(este), grillaDelMes(mesSiguiente(este))];
+  const ultimo = meses[1];
+  return { desde: meses[0].primer_lunes, hasta: sumarDias(ultimo.primer_lunes, ultimo.semanas * 7 - 3), meses };
+};
+
+// Lo que entra en la grilla: una fecha del rango que cae de lunes a viernes
+const enLaGrilla = (fecha, { desde, hasta }) => esFechaIso(fecha) && fecha >= desde && fecha <= hasta && lugarEnLaSemana(fecha) < 5;
+const comparar = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// Por fecha, por hora de inicio y por id
+const porCuando = (a, b) => comparar(a.fecha, b.fecha) || comparar(a.desde, b.desde) || (a.id - b.id);
+const horaONada = (hora) => (typeof hora === 'string' && hora !== '' ? hora : null);
+
+// Un evento como sale: su clave, su día, sus horas, el horario armado («10:00» o «10:00 a 11:30») y el título entero. Nada más
+const eventoDeLaAgenda = ({ id, fecha, desde, hasta, titulo }) => {
+  const fin = horaONada(hasta);
+  return {
+    clave: `evento-${id}`, fecha, desde, hasta: fin, horario: fin === null ? desde : `${desde} a ${fin}`, titulo: String(titulo ?? '')
+  };
+};
+
+/**
+ * La agenda (spec 2026-12-08-resumen-publico-agenda, 5): { desde, hasta, meses, feriados, eventos, eventos_completos,
+ * dato_quincena }, todo entre desde y hasta y de lunes a viernes.
+ * - feriados: las filas de filasDeFeriados, o null si la tabla no se pudo leer. Salen los de itemsDeFeriados (los de la agenda de
+ *   Mi espacio), [{ fecha, nombre }]; sin la tabla, null: los 9 fijos no se entregan como si fueran el calendario.
+ * - eventos: los Laboral ya leídos, [{ id, fecha, desde, hasta, titulo }] con las horas como 'HH:MM' (hasta, null o vacía si no
+ *   tiene). Salen por fecha, hora de inicio e id, hasta TOPE_DE_EVENTOS; eventos_completos es false si había más. Un Laboral es
+ *   público por decisión del usuario (spec, 3): sale su título entero, y nunca su detalle, quién lo creó ni con quién.
+ * - datoQuincena: la lista de datoQuincenaEnMiEspacio, o lo que no es una lista si no se puede saber. Salen las del rango,
+ *   [{ fecha, hora, texto, detalle }] (texto: «Sale…» o «Salió el dato de la quincena»); si no se puede saber, null.
+ */
+export const agendaDelResumen = ({ hoy, feriados, eventos, datoQuincena } = {}) => {
+  const rango = mesesDeLaAgenda(hoy);
+  const delRango = (Array.isArray(eventos) ? eventos : []).filter((evento) => enLaGrilla(evento?.fecha, rango)).sort(porCuando);
+  return {
+    ...rango,
+    feriados: Array.isArray(feriados)
+      ? itemsDeFeriados(feriados, rango.desde, rango.hasta)
+        .filter(({ fecha }) => enLaGrilla(fecha, rango))
+        .map(({ fecha, nombre }) => ({ fecha, nombre }))
+      : null,
+    eventos: delRango.slice(0, TOPE_DE_EVENTOS).map(eventoDeLaAgenda),
+    eventos_completos: delRango.length <= TOPE_DE_EVENTOS,
+    dato_quincena: Array.isArray(datoQuincena)
+      ? datoQuincena.filter((item) => enLaGrilla(item?.fecha, rango))
+        .map(({ fecha, hora, nombre, detalle }) => ({ fecha, hora, texto: nombre, detalle }))
+      : null
+  };
+};
+
 /**
  * La marca de la respuesta (spec, 4.1): los primeros 12 caracteres del SHA-256 de los datos, serializados con JSON.stringify.
  * Cambia cuando cambia cualquier dato (también al cambiar el día) y no entre dos pedidos iguales.
@@ -174,15 +267,16 @@ export const novedadesDelResumen = ({ altas, cargas, hoy } = {}) => {
 export const marcaDe = (datos) => createHash('sha256').update(JSON.stringify(datos)).digest('hex').slice(0, 12);
 
 /**
- * Los datos de GET /api/resumen-publico (spec, 4): { marca, version, hoy, feriados, estado, vencimientos, novedades,
- * novedades_hoy }, con la marca primera. Recibe lo de leerLoDelResumen y hoy.
+ * Los datos de GET /api/resumen-publico (spec, 4, y la de la agenda, 5): { marca, version, hoy, feriados, estado, vencimientos,
+ * novedades, novedades_hoy, agenda }, con la marca primera y la agenda al final. Recibe lo de leerLoDelResumen y hoy.
  */
-export const resumenPublico = ({ hoy, datasets, feriados, altas, cargas }) => {
+export const resumenPublico = ({ hoy, datasets, feriados, altas, cargas, eventos, datoQuincena }) => {
   const datos = {
     version: VERSION_DEL_RESUMEN,
     ...feriadosDelResumen(feriados, hoy),
     ...estadoDelResumen(datasets, hoy),
-    ...novedadesDelResumen({ altas, cargas, hoy })
+    ...novedadesDelResumen({ altas, cargas, hoy }),
+    agenda: agendaDelResumen({ hoy, feriados, eventos, datoQuincena })
   };
   return { marca: marcaDe(datos), ...datos };
 };

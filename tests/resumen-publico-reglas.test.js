@@ -2,10 +2,14 @@
 // van por parámetro. Las fechas son de diciembre de 2026 (el 06/12/2026 es domingo) y los datos, inventados.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import {
   VERSION_DEL_RESUMEN, TOPE_DE_NOVEDADES, TEXTOS_DE_NOVEDAD,
-  estadoDelResumen, loQueFalta, feriadosDelResumen, tipoDeNovedad, novedadesDelResumen, marcaDe, resumenPublico
+  estadoDelResumen, loQueFalta, feriadosDelResumen, tipoDeNovedad, novedadesDelResumen, marcaDe, resumenPublico,
+  mesesDeLaAgenda, agendaDelResumen, TOPE_DE_EVENTOS
 } from '../services/resumenPublicoReglas.js';
+import { itemsDeFeriados } from '../services/miEspacioEventosReglas.js';
 import { estadoDelDataset, tasaDeActualizacion } from '../services/fechasDatasetReglas.js';
 import { NOMBRES_DE_LOS_FIJOS, proximoFeriadoEnSemana } from '../services/feriadosReglas.js';
 import { proximoFeriadoDe } from '../services/miEspacioResumen.js';
@@ -14,6 +18,13 @@ import { sumarDias } from '../services/notasDigitalesCalendario.js';
 const HOY = '2026-12-06';
 
 const dataset = (proxima, meses = 12, gestion = 'externa') => ({ proxima, meses, tipo_gestion: gestion });
+// Un evento Laboral como lo lee services/resumenPublicoDatos.js, y una fecha del dato de la quincena como la da
+// datoQuincenaEnMiEspacio. Todo inventado
+const evento = (id, fecha, extra = {}) => ({ id, fecha, desde: '10:00', hasta: '11:30', titulo: `Evento de prueba ${id}`, ...extra });
+const fechaDelDato = (fecha, extra = {}) => ({
+  fecha, hora: '08:05', texto: 'Dato de la quincena', nombre: 'Sale el dato de la quincena',
+  titulo: 'Sale el dato de la quincena, a las 08:05. Edición de prueba.', detalle: 'Edición de prueba.', ...extra
+});
 const feriado = (id, fecha, nombre, extra = {}) => ({
   id, fecha, nombre, tipo: 'provincial', trasladado_de: null, se_repite: 0, hasta_anio: null, activo: 1, no_rige: [], ...extra
 });
@@ -335,7 +346,8 @@ describe('marcaDe y resumenPublico (spec, 4 y 4.1)', () => {
 
   it('la respuesta lleva la marca primera, la versión y las seis partes', () => {
     const datos = resumenPublico({ hoy: HOY, ...LO });
-    assert.deepEqual(Object.keys(datos), ['marca', 'version', 'hoy', 'feriados', 'estado', 'vencimientos', 'novedades', 'novedades_hoy']);
+    assert.deepEqual(Object.keys(datos),
+      ['marca', 'version', 'hoy', 'feriados', 'estado', 'vencimientos', 'novedades', 'novedades_hoy', 'agenda']);
     assert.equal(datos.version, VERSION_DEL_RESUMEN);
     assert.equal(datos.version, 1);
     assert.equal(datos.hoy.fecha, HOY);
@@ -356,10 +368,208 @@ describe('marcaDe y resumenPublico (spec, 4 y 4.1)', () => {
     assert.notEqual(resumenPublico({ hoy: HOY, ...LO, feriados: null }).marca, una);
   });
 
-  it('no trae la hora ni nada de áreas o personas', () => {
-    const texto = JSON.stringify(resumenPublico({ hoy: HOY, ...LO }));
-    for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'hora']) {
+  it('no trae la hora del pedido ni nada de áreas o personas', () => {
+    const datos = resumenPublico({ hoy: HOY, ...LO, eventos: [evento(1, '2026-12-16')], datoQuincena: [fechaDelDato('2026-12-21')] });
+    const texto = JSON.stringify(datos);
+    for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'creado', 'detalle_del', 'persona']) {
       assert.equal(texto.includes(`"${clave}`), false, clave);
     }
+    // Las únicas horas son las de la agenda: la de un evento y la del mail del dato de la quincena
+    const { agenda, ...resto } = datos;
+    assert.equal(JSON.stringify(resto).includes('"hora'), false);
+    assert.deepEqual(Object.keys(agenda.eventos[0]), ['clave', 'fecha', 'desde', 'hasta', 'horario', 'titulo']);
+    assert.deepEqual(Object.keys(agenda.dato_quincena[0]), ['fecha', 'hora', 'texto', 'detalle']);
+  });
+
+  it('la agenda va al final y no cambia nada de lo que ya estaba', () => {
+    const sin = resumenPublico({ hoy: HOY, ...LO });
+    const con = resumenPublico({ hoy: HOY, ...LO, eventos: [evento(1, '2026-12-16')], datoQuincena: [] });
+    const { marca: marcaSin, agenda: agendaSin, ...restoSin } = sin;
+    const { marca: marcaCon, agenda: agendaCon, ...restoCon } = con;
+    assert.deepEqual(restoCon, restoSin);
+    assert.deepEqual(agendaCon, agendaDelResumen({ hoy: HOY, feriados: LO.feriados, eventos: [evento(1, '2026-12-16')], datoQuincena: [] }));
+    assert.notEqual(marcaCon, marcaSin);
+    assert.equal(agendaSin.eventos.length, 0);
+  });
+
+  it('la marca cambia al cambiar el título de un evento, y no entre dos pedidos iguales', () => {
+    const con = (titulo) => resumenPublico({ hoy: HOY, ...LO, eventos: [evento(1, '2026-12-16', { titulo })], datoQuincena: [] }).marca;
+    assert.equal(con('Reunión de prueba'), con('Reunión de prueba'));
+    assert.notEqual(con('Reunión de prueba'), con('Reunión de prueba, cambiada'));
+  });
+});
+
+// La página de Mi espacio en un vm, como tests/mi-espacio-frontend.test.js: al cargarse solo declara
+const paginaDeMiEspacio = () => {
+  const leer = (ruta) => fs.readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
+  const contexto = vm.createContext({
+    CONFIG: { API_URL: '/api' },
+    console,
+    document: { addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    Auth: { isAuthenticated: () => true },
+    window: { location: { search: '', hash: '', href: '/mi-espacio.html' } }
+  });
+  vm.runInContext(leer('js/api.js'), contexto);
+  vm.runInContext(leer('js/mi-espacio.js'), contexto);
+  return (expresion) => vm.runInContext(expresion, contexto);
+};
+
+describe('mesesDeLaAgenda: los dos meses, de lunes a viernes (spec de la agenda, 5.1)', () => {
+  it('marzo de 2031 empieza un sábado: su primera fila es la del lunes 3', () => {
+    assert.deepEqual(mesesDeLaAgenda('2031-03-09'), {
+      desde: '2031-03-03',
+      hasta: '2031-05-02',
+      meses: [
+        { mes: '2031-03', titulo: 'Marzo 2031', primer_lunes: '2031-03-03', semanas: 5 },
+        { mes: '2031-04', titulo: 'Abril 2031', primer_lunes: '2031-03-31', semanas: 5 }
+      ]
+    });
+  });
+
+  it('diciembre de 2026 empieza un martes: la primera fila trae el lunes 30/11', () => {
+    const { desde, hasta, meses } = mesesDeLaAgenda(HOY);
+    assert.equal(desde, '2026-11-30');
+    assert.equal(hasta, '2027-01-29');
+    assert.deepEqual(meses[1], { mes: '2027-01', titulo: 'Enero 2027', primer_lunes: '2026-12-28', semanas: 5 });
+  });
+
+  it('el 31/12 da diciembre y enero', () => {
+    assert.deepEqual(mesesDeLaAgenda('2026-12-31').meses.map((m) => m.mes), ['2026-12', '2027-01']);
+  });
+
+  it('febrero de 2027, que empieza un lunes y tiene 28 días, tiene cuatro filas', () => {
+    assert.deepEqual(mesesDeLaAgenda('2027-02-10').meses[0],
+      { mes: '2027-02', titulo: 'Febrero 2027', primer_lunes: '2027-02-01', semanas: 4 });
+  });
+
+  it('un mes que empieza un domingo no dibuja la semana anterior', () => {
+    assert.equal(mesesDeLaAgenda('2026-11-15').meses[0].primer_lunes, '2026-11-02');
+  });
+
+  it('desde es el primer lunes del primer mes y hasta, el viernes de la última fila del segundo', () => {
+    for (const hoy of ['2026-12-06', '2027-02-10', '2028-02-29', '2031-03-09']) {
+      const { desde, hasta, meses } = mesesDeLaAgenda(hoy);
+      assert.equal(desde, meses[0].primer_lunes, hoy);
+      assert.equal(hasta, sumarDias(meses[1].primer_lunes, meses[1].semanas * 7 - 3), hoy);
+    }
+  });
+
+  it('las filas son las de semanasDelMes de la página, sin «Sábado y domingo», mes por mes de 2026 a 2028', () => {
+    const enLaPagina = paginaDeMiEspacio();
+    for (let anio = 2026; anio <= 2028; anio++) {
+      for (let numero = 1; numero <= 12; numero++) {
+        const mes = `${anio}-${String(numero).padStart(2, '0')}`;
+        const semanas = enLaPagina(`semanasDelMes('${mes}', { finde: false })`);
+        const [primero] = mesesDeLaAgenda(`${mes}-15`).meses;
+        assert.equal(primero.mes, mes);
+        assert.equal(primero.primer_lunes, semanas[0][0].fecha, mes);
+        assert.equal(primero.semanas, semanas.length, mes);
+        assert.ok(semanas.every((semana) => semana.length === 5), mes);
+      }
+    }
+  });
+});
+
+describe('agendaDelResumen: los feriados, los eventos Laboral y el dato de la quincena (spec de la agenda, 5.2 a 5.4)', () => {
+  // Con HOY el 06/12/2026 la grilla va del lunes 30/11/2026 al viernes 29/01/2027
+  const agenda = (partes = {}) => agendaDelResumen({ hoy: HOY, feriados: [], eventos: [], datoQuincena: [], ...partes });
+
+  it('trae el rango y los meses de mesesDeLaAgenda', () => {
+    const { desde, hasta, meses } = agenda();
+    assert.deepEqual({ desde, hasta, meses }, mesesDeLaAgenda(HOY));
+    assert.deepEqual(Object.keys(agenda()), ['desde', 'hasta', 'meses', 'feriados', 'eventos', 'eventos_completos', 'dato_quincena']);
+  });
+
+  it('un evento sale con su clave, su día, sus horas, el horario armado y el título entero', () => {
+    const titulo = `Reunión "de prueba" 📅 ${'á'.repeat(130)}`;
+    assert.deepEqual(agenda({ eventos: [evento(12, '2026-12-16', { titulo })] }).eventos, [
+      { clave: 'evento-12', fecha: '2026-12-16', desde: '10:00', hasta: '11:30', horario: '10:00 a 11:30', titulo }
+    ]);
+  });
+
+  it('sin hora de fin, hasta es null y el horario es solo la de inicio', () => {
+    for (const hasta of [null, undefined, '']) {
+      const [uno] = agenda({ eventos: [evento(9, '2026-12-16', { desde: '15:00', hasta })] }).eventos;
+      assert.equal(uno.hasta, null);
+      assert.equal(uno.horario, '15:00');
+    }
+  });
+
+  it('van por fecha, por hora de inicio y por id, aunque lleguen en otro orden', () => {
+    const eventos = [
+      evento(3, '2026-12-17', { desde: '09:00' }), evento(8, '2026-12-16', { desde: '15:00' }),
+      evento(5, '2026-12-16', { desde: '10:00' }), evento(2, '2026-12-16', { desde: '10:00' }), evento(1, '2027-01-12')
+    ];
+    assert.deepEqual(agenda({ eventos }).eventos.map((e) => e.clave), ['evento-2', 'evento-5', 'evento-8', 'evento-3', 'evento-1']);
+  });
+
+  it('sale el de un día de un mes vecino que la grilla muestra; no salen el de un sábado ni el que queda fuera del rango', () => {
+    const eventos = [
+      evento(1, '2026-11-30'), evento(2, '2026-12-05'), evento(3, '2026-12-06'), evento(4, '2027-01-29'),
+      evento(5, '2027-02-01'), evento(6, '2026-11-27')
+    ];
+    assert.deepEqual(agenda({ eventos }).eventos.map((e) => e.clave), ['evento-1', 'evento-4']);
+  });
+
+  it('con el tope justo están completos; con uno más salen los primeros y lo dice', () => {
+    assert.equal(TOPE_DE_EVENTOS, 60);
+    const muchos = (n) => Array.from({ length: n }, (_, i) => evento(i + 1, '2026-12-16', { desde: '08:00' }));
+    const justo = agenda({ eventos: muchos(60) });
+    assert.equal(justo.eventos.length, 60);
+    assert.equal(justo.eventos_completos, true);
+    const deMas = agenda({ eventos: [evento(999, '2027-01-12'), ...muchos(60)] });
+    assert.equal(deMas.eventos.length, 60);
+    assert.equal(deMas.eventos_completos, false);
+    assert.equal(deMas.eventos.some((e) => e.clave === 'evento-999'), false);
+  });
+
+  it('lo que no es una lista de eventos cuenta como ninguno, y un evento sin fecha no sale', () => {
+    for (const eventos of [undefined, null, 'x', {}]) {
+      assert.deepEqual(agenda({ eventos }).eventos, []);
+      assert.equal(agenda({ eventos }).eventos_completos, true);
+    }
+    assert.deepEqual(agenda({ eventos: [evento(1, null), evento(2, 'ayer'), null] }).eventos, []);
+  });
+
+  it('los feriados son los de itemsDeFeriados, de lunes a viernes y sin su texto', () => {
+    const filas = [
+      feriado(1, '2026-12-12', 'Sábado de prueba'),
+      feriado(2, '2026-12-16', 'Asueto de prueba'),
+      feriado(3, '2026-12-16', 'Otro asueto de prueba'),
+      feriado(4, '2027-02-01', 'Fuera del rango')
+    ];
+    const { desde, hasta, feriados } = agenda({ feriados: filas });
+    const esperados = itemsDeFeriados(filas, desde, hasta)
+      .filter(({ fecha }) => !['2026-12-12'].includes(fecha) && new Date(`${fecha}T12:00:00Z`).getUTCDay() % 6 !== 0)
+      .map(({ fecha, nombre }) => ({ fecha, nombre }));
+    assert.deepEqual(feriados, esperados);
+    assert.deepEqual(feriados.filter((f) => f.fecha === '2026-12-16').map((f) => f.nombre), ['Asueto de prueba', 'Otro asueto de prueba']);
+    assert.equal(feriados.some((f) => f.nombre === 'Sábado de prueba' || f.nombre === 'Fuera del rango'), false);
+    // Los fijos del rango que caen de lunes a viernes: el 08/12 y el 25/12 de 2026 y el 01/01 de 2027
+    assert.deepEqual(agenda().feriados.map((f) => f.fecha), ['2026-12-08', '2026-12-25', '2027-01-01']);
+  });
+
+  it('sin la tabla de feriados, los feriados van en null y los eventos salen igual', () => {
+    const sin = agenda({ feriados: null, eventos: [evento(1, '2026-12-16')] });
+    assert.equal(sin.feriados, null);
+    assert.equal(sin.eventos.length, 1);
+    assert.equal(sin.meses.length, 2);
+  });
+
+  it('del dato de la quincena salen las fechas del rango, con la hora que traen y el nombre como texto', () => {
+    const datoQuincena = [
+      fechaDelDato('2026-12-21', { hora: '08:06', nombre: 'Salió el dato de la quincena', detalle: 'Edición del lunes 21/12.' }),
+      fechaDelDato('2027-01-04'),
+      fechaDelDato('2027-02-01')
+    ];
+    assert.deepEqual(agenda({ datoQuincena }).dato_quincena, [
+      { fecha: '2026-12-21', hora: '08:06', texto: 'Salió el dato de la quincena', detalle: 'Edición del lunes 21/12.' },
+      { fecha: '2027-01-04', hora: '08:05', texto: 'Sale el dato de la quincena', detalle: 'Edición de prueba.' }
+    ]);
+  });
+
+  it('el dato de la quincena: una lista vacía es «ninguno» y lo que no es una lista, «no se sabe»', () => {
+    assert.deepEqual(agenda({ datoQuincena: [] }).dato_quincena, []);
+    for (const datoQuincena of [null, undefined, 'x']) assert.equal(agenda({ datoQuincena }).dato_quincena, null);
   });
 });
