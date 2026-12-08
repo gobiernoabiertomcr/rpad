@@ -1,7 +1,7 @@
 # El resumen público: la agenda
 
 Fecha: 08/12/2026.
-**Estado: la forma fue aprobada por el usuario el 08/12/2026 en la conversación; este documento espera su lectura.**
+**Estado: aprobado por el usuario el 08/12/2026.**
 
 Suma un bloque, `agenda`, a `GET /api/resumen-publico` (`docs/superpowers/specs/2026-12-06-resumen-publico-design.md`, `docs/temas/resumen-publico.md`).
 
