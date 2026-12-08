@@ -120,15 +120,22 @@ Los valores del ejemplo son inventados.
 ### 5.4 El dato de la quincena
 
 - Las fechas de `datoQuincenaEnMiEspacio` (`services/datoQuincenaCorreoReglas.js`), las mismas que ve cualquier rol en la agenda de Mi espacio, que caen entre `desde` y `hasta`.
-- `fecha`, `hora` («08:05» o «14:00»), `texto` (su `nombre`: «Sale el dato de la quincena» o «Salió el dato de la quincena») y `detalle` («Edición del lunes 17/03.», con el motivo cuando lo tiene).
-- Ninguna con el envío automático apagado o sin la tabla de feriados: la función ya lo resuelve así.
-- Lo que hay que leer de más (el interruptor y la última regular con su correo: `leerConfig` y `ultimaRegularConSuCorreo`) va aislado, como en Mi espacio: si la lectura o el armado fallan, `dato_quincena` es `[]`, el error va a la consola y la ruta responde igual.
-- La función recibe `ahora` (hora argentina): el controlador la pasa. El cuerpo sigue sin llevar la hora del pedido; la hora que sale es la del mail.
+- `fecha`, `hora`, `texto` (su `nombre`: «Sale el dato de la quincena» o «Salió el dato de la quincena») y `detalle` («Edición del lunes 17/03.», con el motivo cuando lo tiene).
+- `hora` es cualquier 'HH:MM': «08:05» o «14:00» en una que va a salir, y el minuto real del primer envío en una que ya salió («08:06»).
+- `dato_quincena` es una lista, vacía si el envío automático está apagado o si ninguna fecha cae en el rango, o `null` si no se puede saber.
+  No se puede saber sin la tabla de feriados o si falla la lectura o el armado.
+- **Sin la tabla de feriados no se llama a la función.**
+  En esta ruta la tabla caída llega como filas en `null`, y `calendarioCon(null)` arma un calendario con los 9 fijos y `error` en `null`: la función no cortaría y saldrían fechas estimadas con los 9 fijos.
+  En Mi espacio no pasa, porque ahí la lectura de los feriados tira antes.
+- Lo que hay que leer de más (el interruptor y la última regular con su correo: `leerConfig` y `ultimaRegularConSuCorreo`) y la llamada a la función van juntos y aislados en `services/resumenPublicoDatos.js`, como `datoQuincenaDelListado` en Mi espacio: si algo falla, `null`, el error a la consola y la ruta responde igual.
+  Las reglas del resumen reciben esa lista ya armada, la recortan al rango y eligen los campos: siguen puras y sin `ahora`.
+- La función recibe `ahora` (hora argentina), que el controlador pasa a la lectura. El cuerpo sigue sin llevar la hora del pedido; la hora que sale es la del mail.
 
 ### 5.5 La marca y el tamaño
 
 - La marca no cambia de forma: cubre también `agenda`. Cargar, cambiar o borrar un Laboral la cambia; dos pedidos iguales, no.
-- Con una decena de eventos el bloque suma alrededor de 1,5 KB. Con 60 títulos de 150 caracteres puede pasar los 20 KB: es el tope.
+- Con una decena de eventos el bloque suma alrededor de 1,5 KB. Con 60 títulos de 150 caracteres la respuesta entera puede llegar a unos 25 KB: es el tope, y el aparato tiene memoria de sobra para eso.
+- `tests/resumen-publico-api.test.js` hoy exige menos de 4096 bytes. Pasa a medir dos cosas: sin ningún evento la respuesta sigue por debajo de 4096, y con el tope lleno de títulos largos, por debajo de 32768.
 
 ### 5.6 Errores
 
@@ -137,9 +144,9 @@ Los valores del ejemplo son inventados.
 
 ## 6. Dónde se toca
 
-- `services/resumenPublicoReglas.js`: las semanas y el rango, el armado del bloque y `TOPE_DE_EVENTOS`; `resumenPublico` suma `agenda` y recibe `ahora`.
-- `services/resumenPublicoDatos.js`: la consulta de los Laboral del rango y la lectura aislada del dato de la quincena. El rango sale de las reglas, con `hoy`.
-- `controllers/resumenPublicoController.js`: pasa `ahora`.
+- `services/resumenPublicoReglas.js`: las semanas y el rango, el armado del bloque y `TOPE_DE_EVENTOS`; `resumenPublico` suma `agenda` y recibe los eventos y las fechas del dato de la quincena ya leídos.
+- `services/resumenPublicoDatos.js`: `leerLoDelResumen` pasa a recibir `hoy` y `ahora`; suma la consulta de los Laboral del rango (el rango sale de las reglas, con `hoy`) y la lectura aislada del dato de la quincena, con su armado.
+- `controllers/resumenPublicoController.js`: pasa `hoy` y `ahora` a la lectura.
 - `tests/resumen-publico-reglas.test.js` y `tests/resumen-publico-api.test.js`.
 - `docs/temas/resumen-publico.md` (el bloque, la decisión de la sección 3 y la pantalla de 480 × 320), un renglón en `docs/temas/mi-espacio-agenda.md` (un Laboral sale por el resumen público) y otro en `docs/temas/dato-quincena-correo.md`.
 - `.claude/rules/resumen-publico.md`: el renglón «nada de personas» se reescribe con la sección 3.
@@ -157,7 +164,7 @@ Con datos inventados, nunca los de producción.
   Del que sale, la respuesta no trae su detalle, el nombre de quien lo creó ni el de ninguna persona elegida (se buscan como texto en el cuerpo).
 - El orden (fecha, hora, id) con ids que no siguen el orden de las fechas, y el tope con `eventos_completos` en `false`.
 - Los feriados: solo de lunes a viernes; sin la tabla, `null`, y los eventos salen igual.
-- El dato de la quincena: con el envío prendido, las fechas de la función; apagado, `[]`; si su lectura falla, `[]` y 200.
+- El dato de la quincena: con el envío prendido, las fechas de la función; apagado, `[]`; si su lectura falla, `null` y 200; sin la tabla de feriados, `null`, y la función no se llama.
 - La marca: igual entre dos pedidos iguales; distinta después de cambiar el título de un Laboral.
 - Lo anterior: los campos que ya existían valen lo mismo con y sin eventos.
 
@@ -167,6 +174,8 @@ Con datos inventados, nunca los de producción.
 - El tope de 60 eventos, con `eventos_completos`.
 - `horario` como texto ya armado, además de `desde` y `hasta`.
 - Si falla la lectura de los eventos, la ruta da 500; si falla la del dato de la quincena, sale sin esas fechas.
+- `dato_quincena` en `null` cuando no se puede saber, para que la pantalla no lo confunda con «no sale ninguno».
+- La respuesta puede llegar a unos 25 KB con el tope lleno.
 - El formulario de Mi espacio no cambia: sigue diciendo «Lo ven las personas que elijas». Avisar ahí que un Laboral también sale por el resumen público queda para cuando el usuario lo pida.
 
 ## 9. Lo que queda al constructor
