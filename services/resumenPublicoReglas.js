@@ -16,6 +16,11 @@ export const VERSION_DEL_RESUMEN = 1;
 export const TOPE_DE_NOVEDADES = 5;
 // Cuántos eventos salen en la agenda, como mucho
 export const TOPE_DE_EVENTOS = 60;
+// Cuántos meses trae la agenda: el de hoy y los dos siguientes (spec 2026-12-08-resumen-publico-agenda-tres-meses)
+export const MESES_DE_LA_AGENDA = 3;
+// Cuántas fechas del dato de la quincena se le piden a datoQuincenaEnMiEspacio: tres meses de grilla son a lo sumo quince semanas
+// desde hoy, con una edición cada dos. Con las cinco de Mi espacio el tercer mes quedaría incompleto
+export const FECHAS_DEL_DATO_EN_LA_AGENDA = 8;
 // «En 7 días»: los que vencen de hoy a 7 días y los que vencieron en los últimos 7
 const DIAS_CERCA = 7;
 
@@ -203,15 +208,15 @@ const grillaDelMes = (mes) => {
 };
 
 /**
- * Los dos meses de la agenda (spec 2026-12-08-resumen-publico-agenda, 5.1): el de hoy y el siguiente, cada uno
- * { mes, titulo, primer_lunes, semanas } («Marzo 2031», el lunes de su primera fila, que puede ser del mes anterior, y cuántas
- * filas seguidas tiene, 4 o 5). desde es el primer lunes del primer mes y hasta, el viernes de la última fila del segundo: todo
- * lo demás de la agenda cae entre esas dos fechas, de lunes a viernes.
+ * Los meses de la agenda (spec 2026-12-08-resumen-publico-agenda, 5.1, y la de los tres meses): el de hoy y los dos siguientes
+ * (MESES_DE_LA_AGENDA), cada uno { mes, titulo, primer_lunes, semanas } («Marzo 2031», el lunes de su primera fila, que puede
+ * ser del mes anterior, y cuántas filas seguidas tiene, 4 o 5). desde es el primer lunes del primer mes y hasta, el viernes de
+ * la última fila del último: todo lo demás de la agenda cae entre esas dos fechas, de lunes a viernes.
  */
 export const mesesDeLaAgenda = (hoy) => {
-  const este = hoy.slice(0, 7);
-  const meses = [grillaDelMes(este), grillaDelMes(mesSiguiente(este))];
-  const ultimo = meses[1];
+  const meses = [];
+  for (let mes = hoy.slice(0, 7); meses.length < MESES_DE_LA_AGENDA; mes = mesSiguiente(mes)) meses.push(grillaDelMes(mes));
+  const ultimo = meses.at(-1);
   return { desde: meses[0].primer_lunes, hasta: sumarDias(ultimo.primer_lunes, ultimo.semanas * 7 - 3), meses };
 };
 
