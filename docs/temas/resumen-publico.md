@@ -6,6 +6,7 @@ La lee un aparato de escritorio con una pantalla de 480 × 320; la ruta no lo no
 Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-12-06-resumen-publico-design.md`
 - `docs/superpowers/specs/2026-12-08-resumen-publico-agenda-design.md` (la agenda)
+- `docs/superpowers/specs/2026-12-08-resumen-publico-agenda-tres-meses-design.md` (los tres meses)
 
 ## Archivos
 
@@ -52,7 +53,7 @@ Sumar un campo no lo rompe; cambiar el nombre, el tipo o el sentido de uno oblig
   Sin títulos.
 - `novedades`: las cinco últimas entre altas y cargas de los datasets activos: `clave`, `tipo`, `texto`, `titulo`, `fecha` y `registrada_el`.
 - `novedades_hoy`: cuántas de las de la lista se registraron hoy, de 0 a 5.
-- `agenda`: dos meses de lunes a viernes, con sus feriados, sus eventos Laboral y las fechas del dato de la quincena (ver «La agenda»).
+- `agenda`: tres meses de lunes a viernes, con sus feriados, sus eventos Laboral y las fechas del dato de la quincena (ver «La agenda»).
 
 ## Los feriados
 
@@ -91,9 +92,9 @@ Si no, es `carga`.
 `agenda` es `{ desde, hasta, meses, feriados, eventos, eventos_completos, dato_quincena }`: lo que muestra el mes de la agenda de Mi espacio, sin lo personal.
 Todo cae entre `desde` y `hasta`, de lunes a viernes.
 
-- `meses` (`mesesDeLaAgenda`): dos, siempre, el de hoy y el siguiente, para que quien lee pase de mes sin pedir nada.
+- `meses` (`mesesDeLaAgenda`): tres, siempre (`MESES_DE_LA_AGENDA`), el de hoy y los dos siguientes, para que quien lee pase de mes sin pedir nada.
   Cada uno: `mes`, `titulo` («Marzo 2031»), `primer_lunes` (el lunes de la primera fila, que puede ser del mes anterior) y `semanas` (4 o 5 filas seguidas).
-  `desde` es el `primer_lunes` del primer mes y `hasta`, el viernes de la última fila del segundo.
+  `desde` es el `primer_lunes` del primer mes y `hasta`, el viernes de la última fila del tercero.
 - Las filas son las del mes de Mi espacio sin «Sábado y domingo»: no va una semana cuyos lunes a viernes son todos de otro mes.
   Esa regla vive en la página (`semanasDelMes` de `public/js/mi-espacio.js`); la del servidor está atada a ella, mes por mes, por un test de paridad.
 - `feriados`: `fecha` y `nombre`, los de `itemsDeFeriados`, con las filas que el pedido ya leyó.
@@ -105,10 +106,13 @@ Todo cae entre `desde` y `hasta`, de lunes a viernes.
   Uno cuyo creador ya no está sale igual: la consulta no se une con `usuarios`.
 - Hasta 60 (`TOPE_DE_EVENTOS`), los primeros en ese orden; `eventos_completos` es `false` si había más.
   Un título se cuenta en caracteres, no en bytes: con el tope lleno de títulos de 150 la respuesta ronda los 26 KB con acentos y puede llegar a unos 45 KB con emojis.
-  Sin eventos queda por debajo de 4 KB.
+  Sin eventos ronda los 3 KB.
 - `dato_quincena`: las fechas de `datoQuincenaEnMiEspacio` que caen en el rango: `fecha`, `hora`, `texto` («Sale el dato de la quincena» o «Salió…») y `detalle`.
   `hora` es cualquier 'HH:MM': «08:05» o «14:00» en una que va a salir, y el minuto real del envío en una que ya salió.
   Una lista vacía es «ninguna» (el envío apagado, o ninguna en el rango); `null` es «no se sabe».
+  Son las de la agenda de Mi espacio, hasta cinco (`CUANTAS_EN_MI_ESPACIO`), que cubren unas diez semanas: en el tercer mes pueden no estar todas las salidas.
+  Es a propósito (decisión del usuario, 08/12/2026): la agenda del resumen muestra lo mismo que Mi espacio y la función no se toca para darle más.
+  Después de la última fecha de la lista no se sabe: que un día no figure no quiere decir que ese día no salga.
 - **Sin la tabla de feriados no se llama a `datoQuincenaEnMiEspacio`**, y `dato_quincena` es `null`.
   Acá la tabla caída llega como filas en `null`, y `calendarioCon(null)` arma un calendario con los 9 fijos y sin error: la función no cortaría y saldrían fechas estimadas con los 9 fijos.
   En Mi espacio no pasa, porque ahí la lectura de los feriados tira antes.

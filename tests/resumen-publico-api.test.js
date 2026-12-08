@@ -8,6 +8,7 @@ import { diasEntre, hoyArgentina, sumarDias } from '../services/notasDigitalesCa
 import { sumarMeses, vencimientoDelMes } from '../services/fechasDatasetReglas.js';
 import { NOMBRES_DE_LOS_FIJOS } from '../services/feriadosReglas.js';
 import { loQueFalta, marcaDe, mesesDeLaAgenda, TOPE_DE_EVENTOS } from '../services/resumenPublicoReglas.js';
+import { CUANTAS_EN_MI_ESPACIO } from '../services/datoQuincenaCorreoReglas.js';
 
 const HOY = hoyArgentina();
 const AHORA = Math.floor(Date.now() / 1000);
@@ -116,11 +117,13 @@ const EVENTOS = [
     ...laboral, para_todos: 1, activo: 0 },
   { clave: 'sabado', titulo: 'Laboral de sábado del resumen', fecha: sumarDias(DESDE, 5), desde: '10:00', hasta: null,
     ...laboral, para_todos: 1 },
+  { clave: 'ultimoDia', titulo: 'Laboral del último día de la grilla del resumen', fecha: DIAS_DE_LA_GRILLA.at(-1), desde: '16:00',
+    hasta: null, ...laboral, para_todos: 1 },
   { clave: 'fuera', titulo: 'Laboral fuera del rango del resumen', fecha: sumarDias(HASTA, 3), desde: '10:00', hasta: null,
     ...laboral, para_todos: 1 }
 ];
 // Los que salen, en el orden en que tienen que salir: por fecha, por hora de inicio y por id
-const LOS_QUE_SALEN = ['sinCreador', 'elegida', 'todos', 'largo'];
+const LOS_QUE_SALEN = ['sinCreador', 'elegida', 'todos', 'largo', 'ultimoDia'];
 const idsEvento = {};
 const prenderElDato = (activo) => query(
   'INSERT INTO dato_quincena_correo_config (id, envio_activo) VALUES (1, ?) ON DUPLICATE KEY UPDATE envio_activo = VALUES(envio_activo)',
@@ -373,12 +376,14 @@ describe('GET /api/resumen-publico: lo que no sale', () => {
 });
 
 describe('GET /api/resumen-publico: la agenda', () => {
-  it('trae los dos meses y el rango de mesesDeLaAgenda, al final de la respuesta', async () => {
+  it('trae los tres meses y el rango de mesesDeLaAgenda, al final de la respuesta', async () => {
     const { data } = (await resumen()).body;
     assert.equal(Object.keys(data).at(-1), 'agenda');
     assert.deepEqual(Object.keys(data.agenda), ['desde', 'hasta', 'meses', 'feriados', 'eventos', 'eventos_completos', 'dato_quincena']);
     const { desde, hasta, meses } = data.agenda;
     assert.deepEqual({ desde, hasta, meses }, mesesDeLaAgenda(HOY));
+    assert.equal(meses.length, 3);
+    assert.equal(meses[0].mes, HOY.slice(0, 7));
     assert.equal(data.version, 1);
   });
 
@@ -398,8 +403,9 @@ describe('GET /api/resumen-publico: la agenda', () => {
 
   it('un título con comillas, un emoji y 150 caracteres sale idéntico', async () => {
     const { eventos } = (await resumen()).body.data.agenda;
-    assert.equal(eventos.at(-1).titulo, TITULO_LARGO);
-    assert.equal(Array.from(eventos.at(-1).titulo).length, 150);
+    const largo = eventos.find((e) => e.clave === `evento-${idsEvento.largo}`);
+    assert.equal(largo.titulo, TITULO_LARGO);
+    assert.equal(Array.from(largo.titulo).length, 150);
   });
 
   it('no salen un Privado, un Público, un Laboral de baja, uno de sábado ni uno fuera del rango, ni nada de las personas', async () => {
@@ -455,6 +461,8 @@ describe('GET /api/resumen-publico: la agenda', () => {
         assert.match(item.detalle, /^Edición del /);
       }
       assert.deepEqual(fechas.map((f) => f.fecha), fechas.map((f) => f.fecha).sort());
+      // Son las de la agenda de Mi espacio, ni una más: cinco a lo sumo, aunque la grilla cubra tres meses
+      assert.ok(fechas.length <= CUANTAS_EN_MI_ESPACIO, String(fechas.length));
     } finally {
       await prenderElDato(0);
     }
@@ -503,7 +511,7 @@ describe('GET /api/resumen-publico: cuando algo no se puede leer', () => {
       assert.equal(agenda.feriados, null);
       assert.equal(agenda.dato_quincena, null);
       assert.equal(agenda.eventos.length, LOS_QUE_SALEN.length);
-      assert.equal(agenda.meses.length, 2);
+      assert.equal(agenda.meses.length, 3);
     } finally {
       await query('RENAME TABLE feriados_caida TO feriados');
     }
