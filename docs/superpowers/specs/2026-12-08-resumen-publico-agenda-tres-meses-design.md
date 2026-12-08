@@ -16,7 +16,8 @@ Con dos meses se termina en el siguiente; el usuario quiere uno más.
 - `agenda.hasta` es el viernes de la última fila del tercer mes.
   `feriados`, `eventos` y `dato_quincena` cubren ese rango, de lunes a viernes.
 - **El dato de la quincena sigue con las fechas de Mi espacio, ni una más.**
-  `datoQuincenaEnMiEspacio` devuelve hasta 5 (`CUANTAS_EN_MI_ESPACIO`), que son unas diez semanas: en el tercer mes pueden faltar una o dos salidas.
+  `datoQuincenaEnMiEspacio` devuelve hasta 5 (`CUANTAS_EN_MI_ESPACIO`), que son unas diez semanas: en el tercer mes pueden faltar una o dos salidas, y alguna más si una edición quedó esperando su corrida.
+  Después de la última fecha de la lista no se sabe: que un día no figure no quiere decir que ese día no salga.
   Se llegó a implementar un parámetro para pedir ocho; el usuario lo descartó antes del merge: «Circunscribete a lo que ya se muestra en Mi Agenda».
   La función no se toca.
 

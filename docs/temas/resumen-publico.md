@@ -112,6 +112,7 @@ Todo cae entre `desde` y `hasta`, de lunes a viernes.
   Una lista vacía es «ninguna» (el envío apagado, o ninguna en el rango); `null` es «no se sabe».
   Son las de la agenda de Mi espacio, hasta cinco (`CUANTAS_EN_MI_ESPACIO`), que cubren unas diez semanas: en el tercer mes pueden no estar todas las salidas.
   Es a propósito (decisión del usuario, 08/12/2026): la agenda del resumen muestra lo mismo que Mi espacio y la función no se toca para darle más.
+  Después de la última fecha de la lista no se sabe: que un día no figure no quiere decir que ese día no salga.
 - **Sin la tabla de feriados no se llama a `datoQuincenaEnMiEspacio`**, y `dato_quincena` es `null`.
   Acá la tabla caída llega como filas en `null`, y `calendarioCon(null)` arma un calendario con los 9 fijos y sin error: la función no cortaría y saldrían fechas estimadas con los 9 fijos.
   En Mi espacio no pasa, porque ahí la lectura de los feriados tira antes.
