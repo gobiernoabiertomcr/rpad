@@ -37,6 +37,8 @@ y miEspacioEventosCorrida (la corrida de los recordatorios, con su propio candad
   El primer error, en el orden título, fecha, desde, hasta, detalle, tipo, texto público (solo en un Público), personas y recordatorio; las personas tienen dos mensajes, los dos en `personas` (sin ninguna, «Elegí con quién lo compartís, o «Todos».», en los dos tipos; un id que no sirve o que no está en la lista, «Solo podés compartirlo con las personas de la lista.»), y con «Todos» las personas que lleguen se descartan.
   Las horas son hora argentina, DATE + TIME sin pasar a UTC, y se leen con `TIME_FORMAT(…, '%H:%i')` (un TIME crudo, '10:00:00', deja el aviso en null sin error).
 - Quién ve y quién cambia (sección 2; es lo del Laboral; un Público, en `docs/temas/mi-espacio-evento-publico.md`): lo ve quien lo creó, las personas elegidas y, si es para todos, todos los usuarios activos.
+  El título, el día y la hora de un Laboral salen también por `GET /api/resumen-publico`, que no pide sesión, aunque tenga una sola persona elegida (decisión del usuario, 08/12/2026: para la oficina un Laboral es público).
+  Su detalle, quién lo creó y con quién es no salen (`docs/temas/resumen-publico.md`).
   **Lo cambia y lo borra solo quien lo creó** (baja lógica con `activo`; decisión del usuario): a cualquier otra persona, el mismo 404 «Evento no encontrado» que a un id que no existe (no se revela que existe).
   Una invitada solo apaga o prende su recordatorio («Mi recordatorio»; el evento no cambia).
   Un Laboral lo crea cualquier rol y se puede elegir a cualquier usuario activo (decisión del usuario, spec 2026-11-04-agenda-aviso-y-dependencia, 2.4): el rol no entra en quién lo ve ni en quién lo recibe.

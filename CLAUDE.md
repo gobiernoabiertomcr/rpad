@@ -103,7 +103,7 @@ Si tocás esto, leé este documento de `docs/temas/`:
 | Mi espacio: evento Personal (Público) | `mi-espacio-evento-publico.md` |
 | Mi espacio: nota de licencia en Word | `mi-espacio-nota-word.md` |
 | Datito en Datasets: el panel público con IA, sus límites, los archivos que lee y la pestaña Configuración → Datito | `datito.md` |
-| El resumen público: `GET /api/resumen-publico`, la ruta sin sesión para una pantalla chica, su contrato y «se puso al día» | `resumen-publico.md` |
+| El resumen público: `GET /api/resumen-publico`, la ruta sin sesión para una pantalla chica, su contrato, «se puso al día» y la agenda (feriados, eventos Laboral y el dato de la quincena) | `resumen-publico.md` |
 
 `miEspacioReglas.js`, `miEspacioResumen.js` y `mi-espacio.js` tienen todos los subtemas adentro: elegí por lo que vas a cambiar, no por el archivo.
 
@@ -193,6 +193,7 @@ Si tocás esto, leé este documento de `docs/temas/`:
   A un jefe, en el aviso diario, solo el nombre corto y el texto corto: de uno ajeno, `mailDeLaPersona` no lee el título ni el detalle, y quien solo fue elegida para verlo no recibe ningún mail.
 - Sin `to`, `sendEmail` va a las casillas por defecto de la DGMIT: siempre se le pasa. Con una lista vacía, no sale nada.
 - Mi espacio trabaja siempre sobre `req.user.userId`.
+- Un evento Laboral es público: su título, su día y su hora salen sin sesión por el resumen público, aunque tenga una sola persona elegida; su detalle, quién lo creó y con quién es, no.
 - El texto de nodemailer, que puede traer la dirección, no va a un resultado que se muestre.
 - Repositorio público: ningún nombre real, tampoco en ejemplos ni citas, y ningún dato de producción (Ruling 3). Las cargas de personas van en `database/privado/`, que no se versiona.
 
