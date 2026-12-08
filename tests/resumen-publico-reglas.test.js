@@ -2,9 +2,12 @@
 // van por parámetro. Las fechas son de diciembre de 2026 (el 06/12/2026 es domingo) y los datos, inventados.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import {
   VERSION_DEL_RESUMEN, TOPE_DE_NOVEDADES, TEXTOS_DE_NOVEDAD,
-  estadoDelResumen, loQueFalta, feriadosDelResumen, tipoDeNovedad, novedadesDelResumen, marcaDe, resumenPublico
+  estadoDelResumen, loQueFalta, feriadosDelResumen, tipoDeNovedad, novedadesDelResumen, marcaDe, resumenPublico,
+  mesesDeLaAgenda
 } from '../services/resumenPublicoReglas.js';
 import { estadoDelDataset, tasaDeActualizacion } from '../services/fechasDatasetReglas.js';
 import { NOMBRES_DE_LOS_FIJOS, proximoFeriadoEnSemana } from '../services/feriadosReglas.js';
@@ -360,6 +363,77 @@ describe('marcaDe y resumenPublico (spec, 4 y 4.1)', () => {
     const texto = JSON.stringify(resumenPublico({ hoy: HOY, ...LO }));
     for (const clave of ['area', 'email', 'telefono', 'contacto', 'usuario', 'hora']) {
       assert.equal(texto.includes(`"${clave}`), false, clave);
+    }
+  });
+});
+
+// La página de Mi espacio en un vm, como tests/mi-espacio-frontend.test.js: al cargarse solo declara
+const paginaDeMiEspacio = () => {
+  const leer = (ruta) => fs.readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
+  const contexto = vm.createContext({
+    CONFIG: { API_URL: '/api' },
+    console,
+    document: { addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    Auth: { isAuthenticated: () => true },
+    window: { location: { search: '', hash: '', href: '/mi-espacio.html' } }
+  });
+  vm.runInContext(leer('js/api.js'), contexto);
+  vm.runInContext(leer('js/mi-espacio.js'), contexto);
+  return (expresion) => vm.runInContext(expresion, contexto);
+};
+
+describe('mesesDeLaAgenda: los dos meses, de lunes a viernes (spec de la agenda, 5.1)', () => {
+  it('marzo de 2031 empieza un sábado: su primera fila es la del lunes 3', () => {
+    assert.deepEqual(mesesDeLaAgenda('2031-03-09'), {
+      desde: '2031-03-03',
+      hasta: '2031-05-02',
+      meses: [
+        { mes: '2031-03', titulo: 'Marzo 2031', primer_lunes: '2031-03-03', semanas: 5 },
+        { mes: '2031-04', titulo: 'Abril 2031', primer_lunes: '2031-03-31', semanas: 5 }
+      ]
+    });
+  });
+
+  it('diciembre de 2026 empieza un martes: la primera fila trae el lunes 30/11', () => {
+    const { desde, hasta, meses } = mesesDeLaAgenda(HOY);
+    assert.equal(desde, '2026-11-30');
+    assert.equal(hasta, '2027-01-29');
+    assert.deepEqual(meses[1], { mes: '2027-01', titulo: 'Enero 2027', primer_lunes: '2026-12-28', semanas: 5 });
+  });
+
+  it('el 31/12 da diciembre y enero', () => {
+    assert.deepEqual(mesesDeLaAgenda('2026-12-31').meses.map((m) => m.mes), ['2026-12', '2027-01']);
+  });
+
+  it('febrero de 2027, que empieza un lunes y tiene 28 días, tiene cuatro filas', () => {
+    assert.deepEqual(mesesDeLaAgenda('2027-02-10').meses[0],
+      { mes: '2027-02', titulo: 'Febrero 2027', primer_lunes: '2027-02-01', semanas: 4 });
+  });
+
+  it('un mes que empieza un domingo no dibuja la semana anterior', () => {
+    assert.equal(mesesDeLaAgenda('2026-11-15').meses[0].primer_lunes, '2026-11-02');
+  });
+
+  it('desde es el primer lunes del primer mes y hasta, el viernes de la última fila del segundo', () => {
+    for (const hoy of ['2026-12-06', '2027-02-10', '2028-02-29', '2031-03-09']) {
+      const { desde, hasta, meses } = mesesDeLaAgenda(hoy);
+      assert.equal(desde, meses[0].primer_lunes, hoy);
+      assert.equal(hasta, sumarDias(meses[1].primer_lunes, meses[1].semanas * 7 - 3), hoy);
+    }
+  });
+
+  it('las filas son las de semanasDelMes de la página, sin «Sábado y domingo», mes por mes de 2026 a 2028', () => {
+    const enLaPagina = paginaDeMiEspacio();
+    for (let anio = 2026; anio <= 2028; anio++) {
+      for (let numero = 1; numero <= 12; numero++) {
+        const mes = `${anio}-${String(numero).padStart(2, '0')}`;
+        const semanas = enLaPagina(`semanasDelMes('${mes}', { finde: false })`);
+        const [primero] = mesesDeLaAgenda(`${mes}-15`).meses;
+        assert.equal(primero.mes, mes);
+        assert.equal(primero.primer_lunes, semanas[0][0].fecha, mes);
+        assert.equal(primero.semanas, semanas.length, mes);
+        assert.ok(semanas.every((semana) => semana.length === 5), mes);
+      }
     }
   });
 });

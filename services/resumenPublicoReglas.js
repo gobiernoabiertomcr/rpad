@@ -3,9 +3,10 @@
 // y no copia ninguna regla: el estado es estadoDelDataset, la tasa es tasaDeActualizacion y el día hábil es calendarioCon.
 // No sale nada de áreas ni de personas: las filas que recibe ya no lo traen.
 import { createHash } from 'crypto';
-import { diasEntre, esFechaIso } from './notasDigitalesCalendario.js';
+import { diasEntre, esFechaIso, sumarDias } from './notasDigitalesCalendario.js';
 import { estadoDelDataset, tasaDeActualizacion } from './fechasDatasetReglas.js';
 import { calendarioCon, diaDeLaSemana, feriadosDelAnio, proximoFeriadoEnSemana } from './feriadosReglas.js';
+import { nombreDelMes } from './miEspacioReglas.js';
 
 // El número del contrato: sube si cambia la forma de la respuesta
 export const VERSION_DEL_RESUMEN = 1;
@@ -165,6 +166,49 @@ export const novedadesDelResumen = ({ altas, cargas, hoy } = {}) => {
   });
   const novedades = [...deAltas, ...deCargas].sort(porRegistro).slice(0, TOPE_DE_NOVEDADES).map((n) => n.novedad);
   return { novedades, novedades_hoy: novedades.filter((n) => n.registrada_el === hoy).length };
+};
+
+// El lugar de cada día en una semana que empieza el lunes: del 0 (lunes) al 6 (domingo)
+const LUGAR_EN_LA_SEMANA = Object.freeze({ lunes: 0, martes: 1, 'miércoles': 2, jueves: 3, viernes: 4, 'sábado': 5, domingo: 6 });
+const lugarEnLaSemana = (fecha) => LUGAR_EN_LA_SEMANA[diaDeLaSemana(fecha)];
+const lunesDe = (fecha) => sumarDias(fecha, -lugarEnLaSemana(fecha));
+
+// El mes siguiente a un 'AAAA-MM'
+const mesSiguiente = (mes) => {
+  const anio = Number(mes.slice(0, 4));
+  const numero = Number(mes.slice(5, 7));
+  return numero === 12 ? `${anio + 1}-01` : `${anio}-${String(numero + 1).padStart(2, '0')}`;
+};
+
+// La grilla de un mes ('AAAA-MM'), de lunes a viernes: { mes, titulo, primer_lunes, semanas }. Es la regla de semanasDelMes de la
+// página de Mi espacio sin «Sábado y domingo» (public/js/mi-espacio.js; un test las ata mes por mes): no va una semana cuyos
+// lunes a viernes son todos de otro mes
+const grillaDelMes = (mes) => {
+  const primero = `${mes}-01`;
+  const ultimo = sumarDias(`${mesSiguiente(mes)}-01`, -1);
+  // Si el 1 cae sábado o domingo, su semana no tiene días hábiles del mes: la primera fila es la del lunes siguiente. La última
+  // fila es siempre la del lunes de la semana del último día, que es del mes
+  const primerLunes = lugarEnLaSemana(primero) >= 5 ? sumarDias(lunesDe(primero), 7) : lunesDe(primero);
+  const nombre = nombreDelMes(mes);
+  return {
+    mes,
+    titulo: `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} ${mes.slice(0, 4)}`,
+    primer_lunes: primerLunes,
+    semanas: diasEntre(primerLunes, lunesDe(ultimo)) / 7 + 1
+  };
+};
+
+/**
+ * Los dos meses de la agenda (spec 2026-12-08-resumen-publico-agenda, 5.1): el de hoy y el siguiente, cada uno
+ * { mes, titulo, primer_lunes, semanas } («Marzo 2031», el lunes de su primera fila, que puede ser del mes anterior, y cuántas
+ * filas seguidas tiene, 4 o 5). desde es el primer lunes del primer mes y hasta, el viernes de la última fila del segundo: todo
+ * lo demás de la agenda cae entre esas dos fechas, de lunes a viernes.
+ */
+export const mesesDeLaAgenda = (hoy) => {
+  const este = hoy.slice(0, 7);
+  const meses = [grillaDelMes(este), grillaDelMes(mesSiguiente(este))];
+  const ultimo = meses[1];
+  return { desde: meses[0].primer_lunes, hasta: sumarDias(ultimo.primer_lunes, ultimo.semanas * 7 - 3), meses };
 };
 
 /**
