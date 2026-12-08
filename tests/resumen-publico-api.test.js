@@ -182,6 +182,8 @@ before(async () => {
       await query('INSERT INTO mi_espacio_evento_personas (evento_id, usuario_id) VALUES (?, ?)', [resultado.insertId, invitada.insertId]);
     }
   }
+  // Quien creó los eventos se desactiva: sus Laboral siguen saliendo, como siguen en Mi espacio para sus invitados
+  await query('UPDATE usuarios SET activo = 0 WHERE id = ?', [creadora.insertId]);
   await prenderElDato(0);
 });
 
@@ -380,7 +382,7 @@ describe('GET /api/resumen-publico: la agenda', () => {
     assert.equal(data.version, 1);
   });
 
-  it('salen los Laboral activos de lunes a viernes, también el de una sola persona y el que quedó sin creador, en su orden', async () => {
+  it('salen los Laboral activos de lunes a viernes, también el de una sola persona, los de una creadora desactivada y el que quedó sin creador, en su orden', async () => {
     const { eventos, eventos_completos: completos } = (await resumen()).body.data.agenda;
     assert.deepEqual(eventos.map((e) => e.clave), LOS_QUE_SALEN.map((clave) => `evento-${idsEvento[clave]}`));
     assert.equal(completos, true);

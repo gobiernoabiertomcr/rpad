@@ -40,6 +40,7 @@ Sumar un campo no lo rompe; cambiar el nombre, el tipo o el sentido de uno oblig
 
 - `marca`: los primeros 12 caracteres del SHA-256 del resto de `data`.
   Cambia con cualquier dato, también al cambiar el día, y no entre dos pedidos iguales.
+  Con una edición del dato de la quincena esperando su corrida cambia también a las 8:05 y a las 14:00: la hora que anuncia `agenda.dato_quincena` pasa a la de la corrida siguiente.
 - `version`: `1`.
 - `hoy`: `fecha` (`hoyArgentina`), `dia_semana`, `es_dia_habil` y `feriado` (el nombre del feriado de hoy, caiga el día que caiga, o `null`).
 - `feriados`: `disponible` y `proximo`, el primer feriado que rige después de hoy y cae de lunes a viernes, del año de hoy o del siguiente: `fecha`, `dia_semana`, `nombre`, `tipo`, `dias`, `texto` («Falta 1 día», «Faltan N días»), `antes` y `despues`.
@@ -103,7 +104,8 @@ Todo cae entre `desde` y `hasta`, de lunes a viernes.
   Uno de sábado o de domingo no sale: la grilla no tiene esas columnas.
   Uno cuyo creador ya no está sale igual: la consulta no se une con `usuarios`.
 - Hasta 60 (`TOPE_DE_EVENTOS`), los primeros en ese orden; `eventos_completos` es `false` si había más.
-  Con el tope lleno de títulos de 150 caracteres la respuesta ronda los 25 KB; sin eventos sigue por debajo de 4 KB.
+  Un título se cuenta en caracteres, no en bytes: con el tope lleno de títulos de 150 la respuesta ronda los 26 KB con acentos y puede llegar a unos 45 KB con emojis.
+  Sin eventos queda por debajo de 4 KB.
 - `dato_quincena`: las fechas de `datoQuincenaEnMiEspacio` que caen en el rango: `fecha`, `hora`, `texto` («Sale el dato de la quincena» o «Salió…») y `detalle`.
   `hora` es cualquier 'HH:MM': «08:05» o «14:00» en una que va a salir, y el minuto real del envío en una que ya salió.
   Una lista vacía es «ninguna» (el envío apagado, o ninguna en el rango); `null` es «no se sabe».
@@ -111,7 +113,7 @@ Todo cae entre `desde` y `hasta`, de lunes a viernes.
   Acá la tabla caída llega como filas en `null`, y `calendarioCon(null)` arma un calendario con los 9 fijos y sin error: la función no cortaría y saldrían fechas estimadas con los 9 fijos.
   En Mi espacio no pasa, porque ahí la lectura de los feriados tira antes.
 - La marca cubre también la agenda: cargar, cambiar o borrar un Laboral la cambia.
-- La hora del pedido sigue sin ir en el cuerpo: las horas de la agenda son la de un evento y la del mail.
+- La hora del pedido no va en el cuerpo: las horas de la agenda son la de un evento y la del mail.
 
 ## Errores y límite
 

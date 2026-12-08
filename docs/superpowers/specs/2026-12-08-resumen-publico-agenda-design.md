@@ -134,7 +134,10 @@ Los valores del ejemplo son inventados.
 ### 5.5 La marca y el tamaño
 
 - La marca no cambia de forma: cubre también `agenda`. Cargar, cambiar o borrar un Laboral la cambia; dos pedidos iguales, no.
-- Con una decena de eventos el bloque suma alrededor de 1,5 KB. Con 60 títulos de 150 caracteres la respuesta entera puede llegar a unos 25 KB: es el tope, y el aparato tiene memoria de sobra para eso.
+  Con una edición del dato de la quincena esperando su corrida cambia también a las 8:05 y a las 14:00, cuando la hora anunciada pasa a la de la corrida siguiente (lo encontró la revisión de la rama).
+- Con una decena de eventos el bloque suma alrededor de 1,5 KB.
+  Un título se cuenta en caracteres, no en bytes: con 60 títulos de 150 la respuesta entera ronda los 26 KB con acentos y puede llegar a unos 45 KB con emojis (corregido por la revisión de la rama: se había escrito «unos 25 KB»).
+  El aparato acepta hasta 64 KB.
 - `tests/resumen-publico-api.test.js` hoy exige menos de 4096 bytes. Pasa a medir dos cosas: sin ningún evento la respuesta sigue por debajo de 4096, y con el tope lleno de títulos largos, por debajo de 32768.
 
 ### 5.6 Errores

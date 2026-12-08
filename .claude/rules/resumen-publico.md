@@ -14,4 +14,4 @@ Antes de cambiarlo, leé `docs/temas/resumen-publico.md`.
 - Sin la tabla de feriados no se llama a `datoQuincenaEnMiEspacio`: estimaría con los 9 fijos.
 - No copia reglas: llama a `estadoDelDataset`, `tasaDeActualizacion` y `calendarioCon`.
 - Sin la tabla de feriados, `es_dia_habil` va en `null`, nunca en `true`, y los 9 fijos no se entregan como si fueran el calendario.
-- El cuerpo no lleva la hora: la marca tiene que ser la misma entre dos pedidos iguales.
+- El cuerpo no lleva la hora del pedido: la marca tiene que ser la misma entre dos pedidos iguales. Las horas de la agenda son la de un evento y la del mail.
