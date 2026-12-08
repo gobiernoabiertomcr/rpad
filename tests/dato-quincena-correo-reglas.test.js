@@ -962,22 +962,6 @@ describe('datoQuincenaEnMiEspacio: las fechas de la agenda de Mi espacio (spec 2
     assert.equal(CUANTAS_EN_MI_ESPACIO, 5);
   });
 
-  it('cuantas: quien necesita más fechas las pide; sin pedirlas, o con un pedido que no sirve, las cinco de siempre', () => {
-    const cinco = enMiEspacio();
-    assert.equal(cinco.length, 5);
-    const ocho = enMiEspacio({ cuantas: 8 });
-    assert.equal(ocho.length, 8);
-    assert.deepEqual(ocho.slice(0, 5), cinco);
-    assert.deepEqual(fechas(ocho), [...fechas(ocho)].sort());
-    assert.equal(new Set(fechas(ocho)).size, 8);
-    assert.deepEqual(enMiEspacio({ cuantas: 2 }), cinco.slice(0, 2));
-    for (const cuantas of [undefined, null, 0, -3, 2.5, '8', NaN, Infinity]) {
-      assert.deepEqual(enMiEspacio({ cuantas }), cinco, String(cuantas));
-    }
-    // Con la última ya programada, que ocupa un lugar, siguen siendo ocho en total
-    assert.equal(enMiEspacio({ cuantas: 8, ahora: '2026-11-24 07:00:00', ultima: ultimaDel('2026-11-23', null) }).length, 8);
-  });
-
   it('desdeLaSalida: el martes 24/11 la serie sigue con la del lunes 23/11, que sale ese día; sin la opción, como la pestaña Correo', () => {
     const delMartes = (cambios) => proximasEdiciones({
       ultimaRegular: '2026-11-09', hoy: '2026-11-24', calendario: CALENDARIO, filasDeFeriados: FILAS_PRECARGA, cantidad: 1, ...cambios

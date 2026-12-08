@@ -706,12 +706,9 @@ const itemDeLaAgenda = ({ serie, fecha, hora, salio }) => {
  * día de su primer envío, con esa hora y «Salió…».
  * Las demás (no enviada, fallida, sin envío del RPAD) no van. Después, las de la serie (`proximasEdiciones` con `desdeLaSalida`),
  * a las 8:05 del día en que salen. Es una estimación, como la pestaña Correo.
- * `cuantas`: cuántas fechas a lo sumo, para quien cubre más tiempo que la agenda de Mi espacio (el resumen público, con sus
- * tres meses); un entero positivo, y si no lo es, `CUANTAS_EN_MI_ESPACIO`. Mi espacio no lo pasa.
  */
-export const datoQuincenaEnMiEspacio = ({ envioActivo, ultima, ahora, calendario, filasDeFeriados, cuantas }) => {
+export const datoQuincenaEnMiEspacio = ({ envioActivo, ultima, ahora, calendario, filasDeFeriados }) => {
   if (envioActivo !== true || calendario.error !== null) return [];
-  const tope = Number.isInteger(cuantas) && cuantas > 0 ? cuantas : CUANTAS_EN_MI_ESPACIO;
   const hoy = ahora.slice(0, 10);
   // Una fecha que no se puede leer cuenta como sin ninguna regular, como en proximasEdiciones
   const edicion = esFechaIso(ultima?.fecha_edicion) ? ultima.fecha_edicion : null;
@@ -735,13 +732,13 @@ export const datoQuincenaEnMiEspacio = ({ envioActivo, ultima, ahora, calendario
     }
   }
   const proximas = proximasEdiciones({
-    ultimaRegular: edicion, hoy, calendario, filasDeFeriados, cantidad: tope - items.length, desdeLaSalida: true
+    ultimaRegular: edicion, hoy, calendario, filasDeFeriados, cantidad: CUANTAS_EN_MI_ESPACIO - items.length, desdeLaSalida: true
   });
   for (const proxima of proximas) {
     items.push(itemDeLaAgenda({ serie: proxima, fecha: proxima.sale, hora: HORA_DE_LA_MANANA, salio: false }));
   }
   return items.sort((uno, otro) => (uno.fecha < otro.fecha ? -1 : Number(uno.fecha > otro.fecha)))
-    .slice(0, tope);
+    .slice(0, CUANTAS_EN_MI_ESPACIO);
 };
 
 // La corrida y Correos → Estado (secciones 8 y 13)

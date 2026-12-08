@@ -110,7 +110,8 @@ Todo cae entre `desde` y `hasta`, de lunes a viernes.
 - `dato_quincena`: las fechas de `datoQuincenaEnMiEspacio` que caen en el rango: `fecha`, `hora`, `texto` («Sale el dato de la quincena» o «Salió…») y `detalle`.
   `hora` es cualquier 'HH:MM': «08:05» o «14:00» en una que va a salir, y el minuto real del envío en una que ya salió.
   Una lista vacía es «ninguna» (el envío apagado, o ninguna en el rango); `null` es «no se sabe».
-  A la función se le piden ocho fechas (`FECHAS_DEL_DATO_EN_LA_AGENDA`) y no las cinco de Mi espacio: con cinco, que son unas diez semanas, en el tercer mes faltarían salidas y la pantalla mostraría que no sale un día en que sí sale.
+  Son las de la agenda de Mi espacio, hasta cinco (`CUANTAS_EN_MI_ESPACIO`), que cubren unas diez semanas: en el tercer mes pueden no estar todas las salidas.
+  Es a propósito (decisión del usuario, 08/12/2026): la agenda del resumen muestra lo mismo que Mi espacio y la función no se toca para darle más.
 - **Sin la tabla de feriados no se llama a `datoQuincenaEnMiEspacio`**, y `dato_quincena` es `null`.
   Acá la tabla caída llega como filas en `null`, y `calendarioCon(null)` arma un calendario con los 9 fijos y sin error: la función no cortaría y saldrían fechas estimadas con los 9 fijos.
   En Mi espacio no pasa, porque ahí la lectura de los feriados tira antes.

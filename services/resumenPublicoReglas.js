@@ -18,9 +18,6 @@ export const TOPE_DE_NOVEDADES = 5;
 export const TOPE_DE_EVENTOS = 60;
 // Cuántos meses trae la agenda: el de hoy y los dos siguientes (spec 2026-12-08-resumen-publico-agenda-tres-meses)
 export const MESES_DE_LA_AGENDA = 3;
-// Cuántas fechas del dato de la quincena se le piden a datoQuincenaEnMiEspacio: tres meses de grilla son a lo sumo quince semanas
-// desde hoy, con una edición cada dos. Con las cinco de Mi espacio el tercer mes quedaría incompleto
-export const FECHAS_DEL_DATO_EN_LA_AGENDA = 8;
 // «En 7 días»: los que vencen de hoy a 7 días y los que vencieron en los últimos 7
 const DIAS_CERCA = 7;
 
@@ -244,7 +241,8 @@ const eventoDeLaAgenda = ({ id, fecha, desde, hasta, titulo }) => {
  *   tiene). Salen por fecha, hora de inicio e id, hasta TOPE_DE_EVENTOS; eventos_completos es false si había más. Un Laboral es
  *   público por decisión del usuario (spec, 3): sale su título entero, y nunca su detalle, quién lo creó ni con quién.
  * - datoQuincena: la lista de datoQuincenaEnMiEspacio, o lo que no es una lista si no se puede saber. Salen las del rango,
- *   [{ fecha, hora, texto, detalle }] (texto: «Sale…» o «Salió el dato de la quincena»); si no se puede saber, null.
+ *   [{ fecha, hora, texto, detalle }] (texto: «Sale…» o «Salió el dato de la quincena»); si no se puede saber, null. Son las
+ *   de la agenda de Mi espacio, ni una más (decisión del usuario): cubren unas diez semanas, menos que los tres meses.
  */
 export const agendaDelResumen = ({ hoy, feriados, eventos, datoQuincena } = {}) => {
   const rango = mesesDeLaAgenda(hoy);

@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import {
   VERSION_DEL_RESUMEN, TOPE_DE_NOVEDADES, TEXTOS_DE_NOVEDAD,
   estadoDelResumen, loQueFalta, feriadosDelResumen, tipoDeNovedad, novedadesDelResumen, marcaDe, resumenPublico,
-  mesesDeLaAgenda, agendaDelResumen, TOPE_DE_EVENTOS, MESES_DE_LA_AGENDA, FECHAS_DEL_DATO_EN_LA_AGENDA
+  mesesDeLaAgenda, agendaDelResumen, TOPE_DE_EVENTOS, MESES_DE_LA_AGENDA
 } from '../services/resumenPublicoReglas.js';
 import { itemsDeFeriados } from '../services/miEspacioEventosReglas.js';
 import { estadoDelDataset, tasaDeActualizacion } from '../services/fechasDatasetReglas.js';
@@ -415,9 +415,8 @@ const paginaDeMiEspacio = () => {
 };
 
 describe('mesesDeLaAgenda: los tres meses, de lunes a viernes (spec de la agenda, 5.1, y la de los tres meses)', () => {
-  it('son tres meses, y las fechas del dato de la quincena que se piden, ocho', () => {
+  it('son tres meses', () => {
     assert.equal(MESES_DE_LA_AGENDA, 3);
-    assert.equal(FECHAS_DEL_DATO_EN_LA_AGENDA, 8);
     assert.equal(mesesDeLaAgenda(HOY).meses.length, 3);
   });
 

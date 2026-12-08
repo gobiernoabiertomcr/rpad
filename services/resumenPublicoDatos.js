@@ -11,7 +11,7 @@ import { filasDeFeriados } from './feriadosDatos.js';
 import { calendarioCon } from './feriadosReglas.js';
 import { datoQuincenaEnMiEspacio } from './datoQuincenaCorreoReglas.js';
 import { leerConfig, ultimaRegularConSuCorreo } from './datoQuincenaCorreoDatos.js';
-import { TOPE_DE_NOVEDADES, TOPE_DE_EVENTOS, FECHAS_DEL_DATO_EN_LA_AGENDA, mesesDeLaAgenda } from './resumenPublicoReglas.js';
+import { TOPE_DE_NOVEDADES, TOPE_DE_EVENTOS, mesesDeLaAgenda } from './resumenPublicoReglas.js';
 
 // Los datasets activos, con lo que pide estadoDelDataset
 const SELECT_DATASETS = `
@@ -82,10 +82,8 @@ const datoQuincenaONada = async ({ ahora, feriados }, conexion) => {
   if (!Array.isArray(feriados)) return null;
   try {
     const [{ envioActivo }, ultima] = await Promise.all([leerConfig(conexion), ultimaRegularConSuCorreo(conexion)]);
-    // Más fechas que las cinco de Mi espacio: la agenda del resumen cubre tres meses
     return datoQuincenaEnMiEspacio({
-      envioActivo, ultima, ahora, calendario: calendarioCon(feriados), filasDeFeriados: feriados,
-      cuantas: FECHAS_DEL_DATO_EN_LA_AGENDA
+      envioActivo, ultima, ahora, calendario: calendarioCon(feriados), filasDeFeriados: feriados
     });
   } catch (error) {
     console.error('Resumen público: no se pudo leer el dato de la quincena; la agenda sale sin sus fechas.', error);

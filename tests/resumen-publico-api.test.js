@@ -8,6 +8,7 @@ import { diasEntre, hoyArgentina, sumarDias } from '../services/notasDigitalesCa
 import { sumarMeses, vencimientoDelMes } from '../services/fechasDatasetReglas.js';
 import { NOMBRES_DE_LOS_FIJOS } from '../services/feriadosReglas.js';
 import { loQueFalta, marcaDe, mesesDeLaAgenda, TOPE_DE_EVENTOS } from '../services/resumenPublicoReglas.js';
+import { CUANTAS_EN_MI_ESPACIO } from '../services/datoQuincenaCorreoReglas.js';
 
 const HOY = hoyArgentina();
 const AHORA = Math.floor(Date.now() / 1000);
@@ -460,9 +461,8 @@ describe('GET /api/resumen-publico: la agenda', () => {
         assert.match(item.detalle, /^Edición del /);
       }
       assert.deepEqual(fechas.map((f) => f.fecha), fechas.map((f) => f.fecha).sort());
-      // Llegan hasta el final del tercer mes: sale cada dos semanas, así que la última queda a menos de tres de «hasta»
-      assert.ok(diasEntre(fechas.at(-1).fecha, HASTA) < 21, `${fechas.at(-1).fecha} contra ${HASTA}`);
-      assert.ok(fechas.length >= 5, String(fechas.length));
+      // Son las de la agenda de Mi espacio, ni una más: cinco a lo sumo, aunque la grilla cubra tres meses
+      assert.ok(fechas.length <= CUANTAS_EN_MI_ESPACIO, String(fechas.length));
     } finally {
       await prenderElDato(0);
     }

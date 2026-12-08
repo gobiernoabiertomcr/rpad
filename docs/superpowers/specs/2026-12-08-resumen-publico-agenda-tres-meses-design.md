@@ -15,10 +15,10 @@ Con dos meses se termina en el siguiente; el usuario quiere uno más.
 - `agenda.meses` son **tres**, siempre: el de hoy y los dos siguientes, con la misma forma (`mes`, `titulo`, `primer_lunes`, `semanas`).
 - `agenda.hasta` es el viernes de la última fila del tercer mes.
   `feriados`, `eventos` y `dato_quincena` cubren ese rango, de lunes a viernes.
-- **El dato de la quincena pide ocho fechas en vez de cinco.**
-  `datoQuincenaEnMiEspacio` devuelve hasta 5 (`CUANTAS_EN_MI_ESPACIO`), que son unas diez semanas: en el tercer mes faltarían una o dos salidas, y la pantalla mostraría que no sale un día en que sí sale.
-  La función suma un parámetro opcional, `cuantas`, que por defecto es `CUANTAS_EN_MI_ESPACIO`: Mi espacio no cambia.
-  El resumen la llama con 8 (`FECHAS_DEL_DATO_EN_LA_AGENDA`): tres meses de grilla son a lo sumo quince semanas desde hoy, con una edición cada dos.
+- **El dato de la quincena sigue con las fechas de Mi espacio, ni una más.**
+  `datoQuincenaEnMiEspacio` devuelve hasta 5 (`CUANTAS_EN_MI_ESPACIO`), que son unas diez semanas: en el tercer mes pueden faltar una o dos salidas.
+  Se llegó a implementar un parámetro para pedir ocho; el usuario lo descartó antes del merge: «Circunscribete a lo que ya se muestra en Mi Agenda».
+  La función no se toca.
 
 ## Qué no cambia
 
@@ -26,33 +26,31 @@ Con dos meses se termina en el siguiente; el usuario quiere uno más.
   El firmware en uso toma los dos primeros meses si llegan tres (lo dice su sesión, por el código y sin test): se puede desplegar primero el RPAD.
 - El tope de 60 eventos y `eventos_completos`.
 - Lo demás de la respuesta, campo por campo.
-- La agenda de Mi espacio: las mismas cinco fechas.
+- La agenda de Mi espacio y su función, `datoQuincenaEnMiEspacio`.
 - Sin SQL.
 
 ## Caminos considerados
 
-1. **Tres meses y ocho fechas del dato de la quincena** (elegido por el usuario).
-2. Tres meses con las cinco fechas de hoy. Más simple, pero el tercer mes quedaría incompleto sin avisar.
+1. **Tres meses con las cinco fechas del dato de la quincena de Mi espacio** (elegido por el usuario). El tercer mes puede no mostrar todas las salidas; queda escrito en el documento del tema.
+2. Tres meses y ocho fechas del dato de la quincena, con un parámetro nuevo en la función de Mi espacio. Elegido primero y descartado después por el usuario: la agenda del resumen muestra lo mismo que Mi espacio.
 3. Un parámetro en la ruta para pedir cuántos meses. La respuesta dejaría de ser una sola para todos y la marca dependería del pedido.
 
 ## Dónde se toca
 
-- `services/resumenPublicoReglas.js`: `MESES_DE_LA_AGENDA = 3`, `FECHAS_DEL_DATO_EN_LA_AGENDA = 8` y `mesesDeLaAgenda`.
-- `services/resumenPublicoDatos.js`: pasa `cuantas` a `datoQuincenaEnMiEspacio`.
-- `services/datoQuincenaCorreoReglas.js`: el parámetro `cuantas`.
-- Sus tests, `docs/temas/resumen-publico.md` y un renglón en `docs/temas/dato-quincena-correo.md`.
+- `services/resumenPublicoReglas.js`: `MESES_DE_LA_AGENDA = 3` y `mesesDeLaAgenda`.
+- `controllers/resumenPublicoController.js`: su comentario de cabecera.
+- Sus tests y `docs/temas/resumen-publico.md`.
 
-El kit lleva los tres archivos de código, contra `df0dd7d`.
+El kit lleva esos dos archivos de código, contra `df0dd7d`.
 
 ## Lo que tienen que probar los tests
 
 - `mesesDeLaAgenda`: tres meses, con `hasta` en el último viernes del tercero; el paso de año (con hoy en noviembre y en diciembre).
 - Un evento, un feriado y una fecha del dato de la quincena del tercer mes salen; los de después de `hasta`, no.
-- `datoQuincenaEnMiEspacio`: sin `cuantas`, las cinco de siempre; con 8, ocho, y las cinco primeras son las mismas.
-- En la ruta, con el envío prendido, la última fecha del dato de la quincena queda a menos de tres semanas de `hasta`.
+- En la ruta, con el envío prendido, las fechas del dato de la quincena son cinco a lo sumo.
 - Lo anterior de la respuesta no cambia.
 
 ## Tamaño
 
-Sin eventos, la respuesta ronda los 3 KB: un mes más de feriados y hasta tres fechas más del dato de la quincena.
+Sin eventos, la respuesta ronda los 3 KB: un mes más de feriados y, a veces, una fecha más del dato de la quincena.
 Con el tope de eventos lleno, lo mismo que antes más ese kilobyte.
