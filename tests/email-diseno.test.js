@@ -432,7 +432,7 @@ describe('Diseño de los emails: asuntos y contenido sin cambios', () => {
     'aviso al superadmin': `${RPAD} Cambio en los usuarios del RPAD Persona Admin (padmin) hizo este cambio: Persona Lectora (plectora): Lector → Administrador Fecha: 16 de octubre de 2026 a las 10:30 h Ver el panel de usuarios Este aviso te llega porque sos superadmin y el cambio lo hizo otro administrador. ${PIE}`,
     'resumen de avisos retenidos': `${RPAD} Cambios en los usuarios durante tu licencia Mientras estabas de licencia hubo 2 cambios que te habrían llegado como aviso: 10 de noviembre de 2026 a las 10:00 h – Persona Admin (padmin): Persona Lectora (plectora): Desactivado 10 de noviembre de 2026 a las 12:30 h – Persona Admin (padmin): Persona Lectora (plectora): Lector → Administrador Ver el panel de usuarios Este resumen te llega porque sos superadmin y estos avisos no se enviaron durante tu licencia. ${PIE}`,
     // Nuevo con Mi espacio (spec 2026-10-26-mi-espacio-licencias-y-horas, 9): sin el tipo de ninguna licencia médica
-    'vencimiento de Mi espacio': `${RPAD} Lo que vence pronto Hola, Persona de Prueba. Tenés 1 franco compensatorio para usar en octubre: el último día hábil es el viernes 30/10. Tenés 3 días de la licencia 2024: vence el 31/12/2026. Ver en Mi espacio Este aviso te llega una sola vez por cada cosa. Lo que cargás en Mi espacio lo ves solo vos. ${PIE}`,
+    'vencimiento de Mi espacio': `${RPAD} Lo que vence pronto Hola, Persona de Prueba. Tenés 1 franco compensatorio de agosto sin cargar: cargalo hasta el sábado 31/10. Se usa hasta el 30/11/2026. Tenés 3 días de la licencia 2024: vence el 31/12/2026. Ver en Mi espacio Este aviso te llega una sola vez por cada cosa. Lo que cargás en Mi espacio lo ves solo vos. ${PIE}`,
     // Nuevo con los días restituidos de Mi espacio (spec 2026-10-31-mi-espacio-dias-restituidos, 10): el email de la maqueta
     'aviso diario de la agenda': `${RPAD} Tu agenda hasta el lunes 09/11 Graciela, esto es lo que tenés hasta el próximo día hábil. Lunes 09/11 11:00 · Reunión de portal de datos Revisar la lista. Laboral, de Federico De quienes dependen de vos Lunes 09/11 08:00 · Micaela: Fuera de la oficina Hasta las 10:00 Ver en Mi espacio De quienes dependen de vos, te llega solo el texto corto de lo que publican. Lo tuyo lo podés apagar desde la Agenda de Mi espacio; lo demás te llega siempre. ${PIE}`,
     'días para restituir': `${RPAD} Días para restituir Hola, Julieta Ferreyra. Los asuetos del 24 y el 31/12/2026 cayeron en tus vacaciones del 11/12/2026 al 08/01/2027: tenés 2 días restituidos de la licencia 2024. Como esa licencia ya venció, tomalos todos juntos, empezando a más tardar el viernes 30/04/2027, con la nota al Director General. Si no, se pierden. En Mi espacio podés cargarlos y bajar la nota en Word. Ver en Mi espacio Te va a llegar otro aviso 5 días hábiles antes del plazo. Lo que cargás en Mi espacio lo ves solo vos. ${PIE}`,
@@ -497,7 +497,7 @@ describe('El aviso de vencimiento de Mi espacio', () => {
     assert.equal(text, [
       'Hola, Persona de Prueba.',
       '',
-      'Tenés 1 franco compensatorio para usar en octubre: el último día hábil es el viernes 30/10.',
+      'Tenés 1 franco compensatorio de agosto sin cargar: cargalo hasta el sábado 31/10. Se usa hasta el 30/11/2026.',
       'Tenés 3 días de la licencia 2024: vence el 31/12/2026.',
       '',
       `Ver en Mi espacio: ${plantillas.RPAD_URL}/mi-espacio.html#resumen`,
@@ -525,7 +525,8 @@ describe('Los días para restituir en el aviso de Mi espacio', () => {
     ...AVISO_DE_RESTITUCION, clave: 'restitucion-1-2024-0-2', restitucion: { ...AVISO_DE_RESTITUCION.restitucion, primero: false }
   };
   const FRANCO = {
-    clave: 'franco-2027-04', texto: 'Tenés 1 franco compensatorio para usar en abril: el último día hábil es el viernes 30/04.'
+    clave: 'franco-2027-04',
+    texto: 'Tenés 1 franco compensatorio de febrero sin cargar: cargalo hasta el viernes 30/04. Se usa hasta el 31/05/2027.'
   };
   const OTRO_AVISO = 'Te va a llegar otro aviso 5 días hábiles antes del plazo.';
   const NOTA_DE_SIEMPRE = 'Este aviso te llega una sola vez por cada cosa. Lo que cargás en Mi espacio lo ves solo vos.';

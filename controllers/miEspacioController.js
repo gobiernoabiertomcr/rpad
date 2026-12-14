@@ -314,6 +314,10 @@ const mostrarDe = (persona, datos) => (esAdmin(persona?.rol) ? datos.mostrar : 0
 // La parte acumulada de unas horas a favor de contrato (spec 2026-11-03-mi-espacio-horas-acumuladas, 7), la de
 // `validarLicencia` (null con 0 o en otro tipo). Unos días restituidos (`validarRestituidos`) no la traen: quedan con NULL
 const parteAcumuladaDe = (datos) => datos.horas_acumuladas ?? null;
+// El mes de las horas de un franco (spec 2026-12-14-mi-espacio-franco-plazo, 5), el de `validarLicencia`: lo decide el
+// servidor (en una carga, el mes de hoy menos dos; en una corrección, el que tenía) y un `mes_horas` del cuerpo no se lee. Los
+// demás tipos no lo traen: quedan con NULL
+const mesHorasDeLaCarga = (datos) => datos.mes_horas ?? null;
 
 // Un id que no es un entero positivo, de otra persona, que no existe o dado de baja: el mismo 404
 const noEncontrada = () => [404, { success: false, error: MENSAJES_MI_ESPACIO.noEncontrada }];
@@ -401,11 +405,11 @@ export const cargarLicenciaMia = (req, res) => responder(res, 'Error al cargar l
       { persona, fila: datos, hoy, autorizadoId: autorizado ?? null, calendario: calendarioCon(filasFeriados) });
     if (paso.error) return rechazoDeLaCarga(paso.error);
     const [resultado] = await conexion.query(
-      `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, horas_acumuladas, mostrar, nota,
+      `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas, mostrar, nota,
          licencia_oficial_id, oficial, sin_pasar)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [usuarioId, datos.tipo, datos.desde, datos.hasta, datos.horas, parteAcumuladaDe(datos), mostrarDe(persona, datos),
-        datos.nota, ...valoresDelPaso(paso)]
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [usuarioId, datos.tipo, datos.desde, datos.hasta, datos.horas, parteAcumuladaDe(datos), mesHorasDeLaCarga(datos),
+        mostrarDe(persona, datos), datos.nota, ...valoresDelPaso(paso)]
     );
     if (datos.tipo === 'restituidos') {
       await pedirLosRestituidos(conexion,
@@ -439,11 +443,11 @@ export const corregirLicenciaMia = (req, res) => responder(res, 'Error al correg
     });
     if (paso.error) return rechazoDeLaCarga(paso.error);
     await conexion.query(
-      `UPDATE mi_espacio_licencias SET tipo = ?, desde = ?, hasta = ?, horas = ?, horas_acumuladas = ?, mostrar = ?, nota = ?,
-         ${DEL_PASO}
+      `UPDATE mi_espacio_licencias SET tipo = ?, desde = ?, hasta = ?, horas = ?, horas_acumuladas = ?, mes_horas = ?,
+         mostrar = ?, nota = ?, ${DEL_PASO}
        WHERE id = ? AND usuario_id = ? AND activo = 1`,
-      [datos.tipo, datos.desde, datos.hasta, datos.horas, parteAcumuladaDe(datos), mostrarDe(persona, datos), datos.nota,
-        ...valoresDelPaso(paso), id, usuarioId]
+      [datos.tipo, datos.desde, datos.hasta, datos.horas, parteAcumuladaDe(datos), mesHorasDeLaCarga(datos),
+        mostrarDe(persona, datos), datos.nota, ...valoresDelPaso(paso), id, usuarioId]
     );
     return [200, { success: true, data: { id }, message: 'Licencia corregida.', avisos: paso.avisos }];
   });

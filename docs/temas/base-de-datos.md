@@ -119,7 +119,7 @@ Historia y motivos, en las specs:
   PK `(usuario_id, anio)`), `mi_espacio_arranque` (`usuario_id` PK y `fecha` DATE, el día en que cargó su saldo inicial; no cambia al corregirlo), `mi_espacio_saldos` (el saldo inicial:
   `usuario_id`, `concepto` enum('vacaciones','franquicias','estudios','medica','familiar','horas_no_utilizadas'), `anio` —en vacaciones, el de la licencia; en el resto, el del arranque— y `cantidad` DECIMAL(5,1);
   PK `(usuario_id, concepto, anio)`), `mi_espacio_licencias` (`id`, `usuario_id`, `tipo` enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado') —también 'restituidos', al final:
-  ver abajo—, `desde` y `hasta` DATE —iguales en lo de un día—, `horas` DECIMAL(3,1) NULL —solo la franquicia, las horas a favor y el uso autorizado—, `horas_acumuladas` DECIMAL(3,1) NULL —ver abajo—, `mostrar` tinyint DEFAULT 1, `nota` varchar(200), `licencia_oficial_id` FK a `usuarios_licencias` ON DELETE SET NULL —nunca se dispara:
+  ver abajo—, `desde` y `hasta` DATE —iguales en lo de un día—, `horas` DECIMAL(3,1) NULL —solo la franquicia, las horas a favor y el uso autorizado—, `horas_acumuladas` DECIMAL(3,1) NULL —ver abajo—, `mes_horas` char(7) NULL —ver abajo—, `mostrar` tinyint DEFAULT 1, `nota` varchar(200), `licencia_oficial_id` FK a `usuarios_licencias` ON DELETE SET NULL —nunca se dispara:
   las de Configuración se anulan—, `oficial` enum('creada','unida') NULL, `sin_pasar` varchar(200) NULL —el motivo por el que no pasó—, `activo` —baja lógica—, `created_at` y `updated_at`; índice `(usuario_id, desde, hasta)`), `mi_espacio_horas_extras` (`id`, `usuario_id`, `fecha`, `desde` y `hasta` TIME, `nota`, `activo` y las fechas; índice `(usuario_id, fecha)`; solo las lee planta: ver abajo) y `mi_espacio_avisos` (los emails de vencimiento enviados:
   `usuario_id`, `clave` varchar(40) —'franco-2026-10', 'horas-2026-10' o 'licencia-2024'— y `enviado_at` DATETIME, en hora argentina;
   PK `(usuario_id, clave)`).
@@ -255,6 +255,21 @@ Historia y motivos, en las specs:
   `estadosDe` la lee, así que sin ella da «Unknown column» y todo lo de Mi espacio que lee el estado de una persona (el Resumen, las licencias, las horas extras, la planilla, la nota de licencia) da 500 para todos, y el paso de Mi espacio de la corrida de la mañana anota el error.
   El código anterior anda con la columna (no la lee; una carga nueva queda en NULL; si corrige una carga que ya tenía horas acumuladas, su UPDATE no toca la columna y queda el valor viejo, que el código nuevo nunca toma por más que `horas` —`horasAcumuladasDe`— y el rollback borra).
   `rollback-mi-espacio-horas-acumuladas.sql` va después de volver a los archivos anteriores y borra la columna (`DROP COLUMN IF EXISTS`; las licencias quedan, con sus horas, pero se pierde qué parte de cada día era acumulada: esas cargas cuentan enteras contra su mes y pueden quedar con el faltante ámbar de las horas a favor, que no frena nada); si también se deshacen los días restituidos, va **antes** que `rollback-mi-espacio-restituciones.sql` (el orden inverso: la base no lo exige).
+
+## El mes de las horas de un franco
+
+- El plazo del franco compensatorio de planta (spec 2026-12-14-mi-espacio-franco-plazo, 5 y 11):
+  `mi_espacio_licencias` trae, después de `horas_acumuladas`, `mes_horas` char(7) NULL: el mes 'AAAA-MM' de las horas extras de un franco (un franco se carga dentro de M+2 y su día va del 1 de M+2 al último día de M+3).
+  Solo en `franco`; en cualquier otro tipo, NULL.
+  La escribe solo el servidor, con el `datos.mes_horas` de `validarLicencia`, en el INSERT de `cargarLicenciaMia` y el UPDATE de `corregirLicenciaMia` (`mesHorasDeLaCarga`, `datos.mes_horas ?? null`): al cargar un franco, el mes de hoy menos dos; al corregirlo, el que tenía.
+  Un `mes_horas` que llega en el cuerpo no se lee.
+  `estadosDe` la lee tal cual (`COLUMNAS_LICENCIA_MIA` y `aLicencia`).
+  Un franco con NULL (cargado antes de la columna, o por el código anterior) se lee con el mes de su día menos dos (`mesHorasDe`), que es la regla anterior; corregirlo deja escrito ese mes, el de la fecha guardada (también un guardado sin otros cambios, que entonces mueve `updated_at` y la fecha de su nota).
+  `migracion-mi-espacio-franco-plazo.sql` (aditiva y repetible: un `ADD COLUMN IF NOT EXISTS … AFTER horas_acumuladas`, con la verificación comentada al final, `SHOW COLUMNS FROM mi_espacio_licencias LIKE 'mes_horas';`, 1 fila) va después de `migracion-mi-espacio-horas-acumuladas.sql` y **antes** del código, obligatoria:
+  `estadosDe` la lee, así que sin ella todo lo de Mi espacio que lee el estado de una persona da 500 para todos, y el paso de Mi espacio de la corrida de la mañana anota el error.
+  No carga datos, a propósito: un UPDATE movería `updated_at`, que es la fecha de las notas de licencia.
+  El código anterior anda con la columna (no la lee; un franco que cargue queda en NULL; si corrige uno que la tenía, su UPDATE no la toca y queda el mes de antes).
+  `rollback-mi-espacio-franco-plazo.sql` va después de volver a los archivos anteriores y borra la columna (`DROP COLUMN IF EXISTS`): las licencias quedan, pero se pierde de qué mes son las horas de cada franco, y los que tienen el día en M+3 pasan a contarse contra las horas de M+1 y pueden dejar el faltante ámbar de los francos, que no frena nada (su cabecera trae la consulta para listarlos antes); si también se deshacen las horas acumuladas, va **antes** que `rollback-mi-espacio-horas-acumuladas.sql`.
 
 ## La firma digital
 

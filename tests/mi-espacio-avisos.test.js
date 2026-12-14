@@ -12,7 +12,8 @@ import { limpiarBase } from './notas-fixtures.js';
 import { textoVisible } from './emails-fixtures.js';
 
 const ASUNTO = 'RPAD: lo que vence pronto en Mi espacio';
-const FRANCO_DE_OCTUBRE = 'Tenés 1 franco compensatorio para usar en octubre: el último día hábil es el viernes 30/10.';
+// El franco de las horas de agosto, que se carga en octubre y se usa hasta el 30/11 (spec 2026-12-14-mi-espacio-franco-plazo, 8)
+const FRANCO_DE_OCTUBRE = 'Tenés 1 franco compensatorio de agosto sin cargar: cargalo hasta el sábado 31/10. Se usa hasta el 30/11/2026.';
 // Las casillas por defecto de sendEmail (services/emailService.js): las de la DGMIT
 const CASILLAS_POR_DEFECTO = ['datospublicos@comodoro.gov.ar', 'mit@comodoro.gov.ar', 'investigacionterritorial@comodoro.gov.ar'];
 
@@ -67,14 +68,14 @@ const persona = async ({ vinculo = 'planta_permanente', activo = 1, email = null
   return { id, email: casilla };
 };
 
-// 7 horas extras en agosto de 2026: en planta, un franco para usar en octubre
+// 7 horas extras en agosto de 2026: en planta, un franco que se carga en octubre y se usa en octubre o en noviembre
 const horasExtrasDeAgosto = (usuarioId) => query(
   `INSERT INTO mi_espacio_horas_extras (usuario_id, fecha, desde, hasta)
    VALUES (?, '2026-08-04', '18:00', '22:00'), (?, '2026-08-11', '18:00', '21:00')`,
   [usuarioId, usuarioId]
 );
 
-// Una persona con el saldo inicial cargado y el franco de octubre sin usar. En octubre el último día hábil es el viernes 30/10
+// Una persona con el saldo inicial cargado y el franco de agosto sin cargar. En octubre el último día hábil es el viernes 30/10
 // y el tramo del aviso arranca el viernes 23/10
 const conFrancoDeOctubre = async (opciones) => {
   const quien = await persona(opciones);
@@ -249,25 +250,32 @@ describe('enviarAvisosDeVencimiento', () => {
     assert.equal((await mailpit.esperar(paraCasilla(laura.email))).length, 1);
   });
 
-  it('el franco sin ningún día libre en su mes no se nombra (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.7)',
-    async () => {
-      // Las dos con todo octubre de vacaciones salvo el viernes 23/10. Ese día, una tiene una franquicia de 2 horas: no es de
-      // día entero (no está de licencia), pero ocupa el día, y su franco ya no tiene ninguno libre. A la otra, el 23/10 le
-      // queda libre
+  it('el franco sin ningún día libre en toda su ventana no se nombra (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.7, '
+    + 'y 2026-12-14-mi-espacio-franco-plazo, 6.4)', async () => {
+      // El franco de agosto se usa en octubre o en noviembre. Las tres con todo octubre de vacaciones salvo el viernes 23/10.
+      // Ese día, dos tienen una franquicia de 2 horas: no es de día entero (no están de licencia), pero ocupa el día. Una de
+      // ellas tiene además todo noviembre de vacaciones, y su franco ya no tiene ningún día libre; a la otra le queda noviembre.
+      // A la tercera, con noviembre de vacaciones, le queda libre el 23/10
       const conFranquicia = await conFrancoDeOctubre();
+      const soloOctubre = await conFrancoDeOctubre();
       const libre = await conFrancoDeOctubre();
-      for (const quien of [conFranquicia, libre]) {
+      for (const quien of [conFranquicia, soloOctubre, libre]) {
         await licenciaDeMiEspacio(quien.id, 'vacaciones', '2026-10-01', '2026-10-22');
         await licenciaDeMiEspacio(quien.id, 'vacaciones', '2026-10-26', '2026-10-30');
       }
-      await licenciaDeMiEspacio(conFranquicia.id, 'franquicia', '2026-10-23', '2026-10-23', { horas: 2 });
+      for (const quien of [conFranquicia, libre]) await licenciaDeMiEspacio(quien.id, 'vacaciones', '2026-11-02', '2026-11-30');
+      for (const quien of [conFranquicia, soloOctubre]) {
+        await licenciaDeMiEspacio(quien.id, 'franquicia', '2026-10-23', '2026-10-23', { horas: 2 });
+      }
 
-      assert.deepEqual(await pasoDel('2026-10-23'), { dia_habil: true, enviados: 1, errores: [] });
+      assert.deepEqual(await pasoDel('2026-10-23'), { dia_habil: true, enviados: 2, errores: [] });
       assert.deepEqual(await anotados(conFranquicia.id), []);
       assert.deepEqual(await recibidos(conFranquicia.email), []);
-      assert.deepEqual((await anotados(libre.id)).map((fila) => fila.clave), ['franco-2026-10']);
-      const [mensaje] = await mailpit.esperar(paraCasilla(libre.email));
-      assert.ok(textoVisible(await mailpit.html(mensaje.ID)).includes(FRANCO_DE_OCTUBRE));
+      for (const quien of [soloOctubre, libre]) {
+        assert.deepEqual((await anotados(quien.id)).map((fila) => fila.clave), ['franco-2026-10']);
+        const [mensaje] = await mailpit.esperar(paraCasilla(quien.email));
+        assert.ok(textoVisible(await mailpit.html(mensaje.ID)).includes(FRANCO_DE_OCTUBRE));
+      }
     });
 
   it('las horas de franquicia: el primer día hábil de diciembre, una vez, sin las que se pierden (spec '
@@ -426,7 +434,7 @@ describe('los días para restituir', () => {
     + '30/04/2027, con la nota al Director General. Si no, se pierden. En Mi espacio podés cargarlos y bajar la nota en Word.';
   const OTRO_AVISO = 'Te va a llegar otro aviso 5 días hábiles antes del plazo.';
   const NOTA_DE_SIEMPRE = 'Este aviso te llega una sola vez por cada cosa. Lo que cargás en Mi espacio lo ves solo vos.';
-  const FRANCO_DE_ABRIL = 'Tenés 1 franco compensatorio para usar en abril: el último día hábil es el viernes 30/04.';
+  const FRANCO_DE_ABRIL = 'Tenés 1 franco compensatorio de febrero sin cargar: cargalo hasta el viernes 30/04. Se usa hasta el 31/05/2027.';
 
   // Julieta: planta permanente, 20 días por año, arranque el 02/11/2026, saldo de 19 días de la 2024, 15 de la 2025 y 10 de la
   // 2026, y vacaciones del 11/12/2026 al 08/01/2027 (19 días hábiles, todos de la 2024, que vence el 31/12/2026)
@@ -555,7 +563,7 @@ describe('los días para restituir', () => {
 
   it('con un franco el mismo día: el asunto de siempre, el renglón del franco y los párrafos de la restitución', async () => {
     const julieta = await julietaConLosAsuetos();
-    // 7 horas extras en febrero de 2027: un franco para usar en abril, que se avisa desde el viernes 23/04
+    // 7 horas extras en febrero de 2027: un franco que se carga en abril y se usa hasta el 31/05, que se avisa desde el viernes 23/04
     await query(
       `INSERT INTO mi_espacio_horas_extras (usuario_id, fecha, desde, hasta)
        VALUES (?, '2027-02-03', '18:00', '22:00'), (?, '2027-02-10', '18:00', '21:00')`,

@@ -118,8 +118,9 @@ const VERSION_PROYECTOS = '20261206';
 // «Pedir la restitución», con su nota—, spec 2026-10-31-mi-espacio-dias-restituidos, 9; las horas acumuladas de contrato, spec
 // 2026-11-03-mi-espacio-horas-acumuladas, 5 y 10; y lo que dice de la reiteración una licencia sin persona autorizada, spec
 // 2026-11-03-reiteracion-bimestral, 5; y el dato de la quincena en la agenda —su chip, su color y su muestra en la leyenda—, spec
-// 2026-11-14-dato-quincena-en-mi-espacio, 5). Su versión es propia
-const VERSION_MI_ESPACIO = '20261235';
+// 2026-11-14-dato-quincena-en-mi-espacio, 5; y el plazo nuevo del franco —«para cargar en», la nota de debajo de la tabla y el aviso
+// de la confirmación del borrado—, spec 2026-12-14-mi-espacio-franco-plazo, 8). Su versión es propia
+const VERSION_MI_ESPACIO = '20261236';
 // dato-quincena.js (la página de El dato de la quincena, el archivo de las ediciones de Datito, spec 2026-11-07-dato-quincena, 10 y
 // 11; las tarjetas, la pestaña Correo y la caja del correo del detalle, spec 2026-11-12-dato-quincena-correo, 13; la etiqueta Repite
 // y la caja de la repetición, spec 2026-11-14-dato-quincena-v1-3, 4; la agenda en sus grupos, spec

@@ -143,13 +143,14 @@ describe('el Resumen de PLANTA', () => {
     assert.deepEqual(resumen.faltantes, []);
   });
 
-  it('Vence pronto: el franco de octubre, las horas de franquicia y los días de la licencia 2024, por fecha, cada uno con su línea', () => {
+  it('Vence pronto: el franco de agosto (se carga en octubre), las horas de franquicia y los días de la licencia 2024, por fecha, cada uno con su línea', () => {
     const resumen = resumenDel(PLANTA);
     assert.equal(resumen.marca, true);
     assert.deepEqual(resumen.vence_pronto, [
       {
-        fecha: '2026-10-30', dia: '30', mes: 'oct', titulo: '1 franco compensatorio de octubre',
-        texto: 'Vence el viernes 30/10, en 4 días.', accion: { texto: 'Cargarlo', tipo: 'franco' }
+        fecha: '2026-10-31', dia: '31', mes: 'oct', titulo: '1 franco compensatorio de agosto',
+        texto: 'Cargalo hasta el sábado 31/10, en 5 días. Se usa hasta el 30/11/2026.',
+        accion: { texto: 'Cargarlo', tipo: 'franco' }
       },
       {
         fecha: '2026-12-31', dia: '31', mes: 'dic', titulo: '25 horas de franquicia',
@@ -169,8 +170,8 @@ describe('el Resumen de PLANTA', () => {
     // Sin el franco del 23/10, los dos de agosto quedan sin usar
     const estado = { ...PLANTA.estado, licencias: PLANTA.estado.licencias.filter((fila) => fila.tipo !== 'franco') };
     const [franco] = resumenDel(PLANTA, { estado }).vence_pronto;
-    assert.equal(franco.titulo, '2 francos compensatorios de octubre');
-    assert.equal(franco.texto, 'Vencen el viernes 30/10, en 4 días.');
+    assert.equal(franco.titulo, '2 francos compensatorios de agosto');
+    assert.equal(franco.texto, 'Cargalos hasta el sábado 31/10, en 5 días. Se usan hasta el 30/11/2026.');
     assert.deepEqual(franco.accion, { texto: 'Cargarlos', tipo: 'franco' });
   });
 
@@ -178,23 +179,27 @@ describe('el Resumen de PLANTA', () => {
     const textos = (hoy, estado = PLANTA.estado) =>
       resumenDel(PLANTA, { estado, hoy }).vence_pronto.map(({ titulo, texto }) => [titulo, texto]);
     assert.deepEqual(textos('2026-10-29'), [
-      ['1 franco compensatorio de octubre', 'Vence mañana.'],
+      ['1 franco compensatorio de agosto', 'Cargalo hasta el sábado 31/10, en 2 días. Se usa hasta el 30/11/2026.'],
       ['25 horas de franquicia', 'Vencen el jueves 31/12, en 63 días.'],
       ['3 días de la licencia 2024', 'Vencen el jueves 31/12, en 63 días.']
     ]);
-    assert.deepEqual(textos('2026-10-30')[0], ['1 franco compensatorio de octubre', 'Vence hoy.']);
-    // El sábado 31/10 el franco ya venció el viernes, pero sigue en la lista hasta que termina el mes
-    assert.deepEqual(textos('2026-10-31')[0], ['1 franco compensatorio de octubre', 'Venció el viernes 30/10.']);
+    assert.deepEqual(textos('2026-10-30')[0], ['1 franco compensatorio de agosto', 'Cargalo hasta mañana. Se usa hasta el 30/11/2026.']);
+    // El sábado 31/10 es el último día del mes en que se carga: el franco nunca dice «Venció», el día siguiente ya no está
+    assert.deepEqual(textos('2026-10-31')[0], ['1 franco compensatorio de agosto', 'Cargalo hoy. Se usa hasta el 30/11/2026.']);
     const dosFrancos = { ...PLANTA.estado, licencias: PLANTA.estado.licencias.filter((fila) => fila.tipo !== 'franco') };
-    assert.deepEqual(textos('2026-10-31', dosFrancos)[0], ['2 francos compensatorios de octubre', 'Vencieron el viernes 30/10.']);
-    // El franco de diciembre, la franquicia y los días de la licencia 2024 vencen el mismo jueves 31/12. De las 25 horas de
+    assert.deepEqual(textos('2026-10-31', dosFrancos)[0],
+      ['2 francos compensatorios de agosto', 'Cargalos hoy. Se usan hasta el 30/11/2026.']);
+    // El 02/11 el de agosto ya terminó (sin cargar, pasa a no utilizado previamente) y se carga el de septiembre
+    assert.deepEqual(textos('2026-11-02')[0],
+      ['1 franco compensatorio de septiembre', 'Cargalo hasta el lunes 30/11, en 28 días. Se usa hasta el 31/12/2026.']);
+    // El franco de octubre, la franquicia y los días de la licencia 2024 vencen el mismo jueves 31/12. De las 25 horas de
     // franquicia, el 30/12 entran 14 (dos días libres) y el 31/12, 7
     assert.deepEqual(textos('2026-12-30'), [
-      ['1 franco compensatorio de diciembre', 'Vence mañana.'], ['14 horas de franquicia', 'Vencen mañana.'],
-      ['3 días de la licencia 2024', 'Vencen mañana.']
+      ['1 franco compensatorio de octubre', 'Cargalo hasta mañana. Se usa hasta el 31/01/2027.'],
+      ['14 horas de franquicia', 'Vencen mañana.'], ['3 días de la licencia 2024', 'Vencen mañana.']
     ]);
     assert.deepEqual(textos('2026-12-31'), [
-      ['1 franco compensatorio de diciembre', 'Vence hoy.'], ['7 horas de franquicia', 'Vencen hoy.'],
+      ['1 franco compensatorio de octubre', 'Cargalo hoy. Se usa hasta el 31/01/2027.'], ['7 horas de franquicia', 'Vencen hoy.'],
       ['3 días de la licencia 2024', 'Vencen hoy.']
     ]);
   });
@@ -284,28 +289,35 @@ describe('el Resumen de PLANTA', () => {
       { clase: 'cargadas', n: 45, nombre: 'Cargados', nota: 'Cargados para noviembre y para febrero y marzo de 2027' });
   });
 
-  it('las pastillas: los francos de este mes a dos más, y lo no utilizado', () => {
+  it('las pastillas: los francos que se cargan de este mes a dos más, con el mes de sus horas, y lo no utilizado', () => {
     assert.deepEqual(resumenDel(PLANTA).pastillas, {
       titulo: 'Francos compensatorios',
       meses: [
-        { numero: '1', mes: 'Octubre', nota: 'Hasta el viernes 30/10', estado: 'vence' },
-        { numero: '1', mes: 'Noviembre', nota: 'Por las horas de septiembre', estado: 'disponible' },
-        { numero: '1', mes: 'Diciembre', nota: 'Octubre sigue sumando', estado: 'pendiente' }
+        { numero: '1', mes: 'Agosto', nota: 'Cargalo hasta el 31/10', estado: 'vence' },
+        { numero: '1', mes: 'Septiembre', nota: 'Se carga en noviembre', estado: 'disponible' },
+        { numero: '1', mes: 'Octubre', nota: 'Sigue sumando', estado: 'pendiente' }
       ],
-      previo: { numero: '1', titulo: 'Agosto', nota: 'No utilizado previamente' }
+      previo: { numero: '1', titulo: 'Junio', nota: 'No utilizado previamente' }
     });
+  });
+
+  it('una pastilla con más de un franco que se carga este mes: «Cargalos hasta el …»', () => {
+    // Sin el franco del 23/10, los dos de agosto quedan por cargar
+    const estado = { ...PLANTA.estado, licencias: PLANTA.estado.licencias.filter((fila) => fila.tipo !== 'franco') };
+    assert.deepEqual(resumenDel(PLANTA, { estado }).pastillas.meses[0],
+      { numero: '2', mes: 'Agosto', nota: 'Cargalos hasta el 31/10', estado: 'vence' });
   });
 
   it('una pastilla del mes con todo usado, y un mes sin francos que no va', () => {
     const estado = conLicencias(PLANTA.estado, licencia(100, 'franco', '2026-10-27'));
     const [octubre] = resumenDel(PLANTA, { estado }).pastillas.meses;
-    assert.deepEqual(octubre, { numero: '0', mes: 'Octubre', nota: 'Todos usados', estado: 'disponible' });
-    // El 02/11: noviembre (por septiembre) y diciembre (por octubre). Enero de 2027 sería por noviembre, que todavía no
-    // tiene horas: sin francos, no va
+    assert.deepEqual(octubre, { numero: '0', mes: 'Agosto', nota: 'Todos usados', estado: 'disponible' });
+    // El 02/11: se cargan en noviembre los de septiembre y en diciembre los de octubre. Los de noviembre se cargarían en
+    // enero, que todavía no tiene horas: sin francos, no va
     const pastillas = resumenDel(PLANTA, { hoy: '2026-11-02' }).pastillas.meses;
     assert.deepEqual(pastillas.map(({ mes, estado }) => [mes, estado]),
-      [['Noviembre', 'vence'], ['Diciembre', 'disponible']]);
-    assert.equal(pastillas[1].nota, 'Por las horas de octubre');
+      [['Septiembre', 'vence'], ['Octubre', 'disponible']]);
+    assert.equal(pastillas[1].nota, 'Se carga en diciembre');
   });
 
   it('la médica extraordinaria, en una línea corta', () => {
@@ -326,7 +338,7 @@ describe('el Resumen de PLANTA', () => {
       { tipo: 'medica', nombre: 'Atención médica', queda_texto: 'Quedan 22 de 25' },
       { tipo: 'familiar', nombre: 'Grupo familiar', queda_texto: 'Quedan 23 de 25' },
       { tipo: 'medica_extraordinaria', nombre: 'Médica extraordinaria', queda_texto: 'Sin tope' },
-      { tipo: 'franco', nombre: 'Franco compensatorio', queda_texto: '1 para octubre' }
+      { tipo: 'franco', nombre: 'Franco compensatorio', queda_texto: '1 de agosto · se usa hasta el 30/11' }
     ]);
   });
 
@@ -337,19 +349,30 @@ describe('el Resumen de PLANTA', () => {
     assert.ok(!resumen.tipos.some((opcion) => opcion.tipo === 'estudios'));
   });
 
-  it('el franco de la opción: el primer mes con francos para usar', () => {
+  it('el franco de la opción: solo lo que se carga este mes', () => {
+    const quedaDe = (estado, hoy) => resumenDel(PLANTA, { estado, hoy }).tipos.find((opcion) => opcion.tipo === 'franco').queda_texto;
+    assert.equal(quedaDe(PLANTA.estado), '1 de agosto · se usa hasta el 30/11');
+    // Sin el franco del 23/10, los dos de agosto: en plural
+    const sinFranco = { ...PLANTA.estado, licencias: PLANTA.estado.licencias.filter((fila) => fila.tipo !== 'franco') };
+    assert.equal(quedaDe(sinFranco), '2 de agosto · se usan hasta el 30/11');
+    // Con los de agosto usados, el de septiembre se carga en noviembre: este mes, ninguno
     const estado = conLicencias(PLANTA.estado, licencia(100, 'franco', '2026-10-27'));
-    const franco = resumenDel(PLANTA, { estado }).tipos.find((opcion) => opcion.tipo === 'franco');
-    assert.equal(franco.queda_texto, '1 para noviembre');
+    assert.equal(quedaDe(estado), 'Ninguno para cargar este mes');
     const sinHoras = { ...PLANTA.estado, horasExtras: [] };
-    assert.equal(resumenDel(PLANTA, { estado: sinHoras }).tipos.find((opcion) => opcion.tipo === 'franco').queda_texto,
-      'Ninguno para usar');
+    assert.equal(quedaDe(sinHoras), 'Ninguno para cargar este mes');
+    // En noviembre se cargan los de septiembre, y se usan hasta el 31/12
+    assert.equal(quedaDe(PLANTA.estado, '2026-11-02'), '1 de septiembre · se usa hasta el 31/12');
   });
 
   it('los faltantes, con su texto neutro', () => {
+    // Sin `mes_horas`, el mes de las horas sale de su día: dos meses antes
     const estado = conLicencias(PLANTA.estado, licencia(100, 'franco', '2027-02-01'));
     assert.deepEqual(resumenDel(PLANTA, { estado }).faltantes,
-      ['Revisá tus francos de febrero de 2027: cargaste 1 y no corresponde ninguno.']);
+      ['Revisá tus francos de diciembre de 2026: cargaste 1 y no corresponde ninguno.']);
+    // Con `mes_horas`, el suyo: el día puede ser de M+2 o de M+3
+    const deNoviembre = conLicencias(PLANTA.estado, { ...licencia(100, 'franco', '2027-02-01'), mes_horas: '2026-11' });
+    assert.deepEqual(resumenDel(PLANTA, { estado: deNoviembre }).faltantes,
+      ['Revisá tus francos de noviembre de 2026: cargaste 1 y no corresponde ninguno.']);
   });
 
   it('«Hoy y mañana» es el que llega', () => {
@@ -646,7 +669,7 @@ describe('Vence pronto, desde el 1/10', () => {
     assert.deepEqual(titulos('2026-09-30'), []);
     // Con el arranque el 01/09, las franquicias del 14/09 (7 horas) y del 15/10 (2) descuentan: de las 42 quedan 16
     assert.deepEqual(titulos('2026-10-01'),
-      ['1 franco compensatorio de octubre', '16 horas de franquicia', '3 días de la licencia 2024']);
+      ['1 franco compensatorio de agosto', '16 horas de franquicia', '3 días de la licencia 2024']);
   });
 
   it('PLANTA tal cual, el 30/09, tampoco', () => {
@@ -749,21 +772,22 @@ describe('la franquicia que vence (spec 2026-10-28, 3.6)', () => {
 });
 
 describe('Vence pronto sin días libres en el mes (spec 2026-10-28, 3.7)', () => {
-  // El franco de diciembre de PLANTA sale de las 10,5 horas extras de octubre. Diciembre de 2026 empieza el martes 01/12
+  // El franco de PLANTA que se carga en diciembre sale de las 10,5 horas extras de octubre. Su día va del martes 01/12 al
+  // domingo 31/01/2027: sin ningún día libre en toda la ventana, no hay botón
   const FRANCO_SIN_DIAS = Object.freeze({
-    fecha: '2026-12-31', dia: '31', mes: 'dic', titulo: '1 franco compensatorio de diciembre',
-    texto: 'Vence el jueves 31/12, en 30 días.', accion: null,
-    sin_dias_libres: 'No te quedan días libres este mes para usarlo.'
+    fecha: '2026-12-31', dia: '31', mes: 'dic', titulo: '1 franco compensatorio de octubre',
+    texto: 'Cargalo hasta el jueves 31/12, en 30 días. Se usa hasta el 31/01/2027.', accion: null,
+    sin_dias_libres: 'No te quedan días libres hasta el 31/01/2027 para usarlo.'
   });
   const delMes = (resumen, titulo) => resumen.vence_pronto.find((cosa) => cosa.titulo === titulo);
-  const francoDe = (resumen) => delMes(resumen, '1 franco compensatorio de diciembre');
+  const francoDe = (resumen) => delMes(resumen, '1 franco compensatorio de octubre');
   // Con feriados de la tabla: el cálculo y el Resumen con los mismos
   const resumenConFeriados = (estado, hoy, feriados) => resumenDe({
     persona: PLANTA.persona, estado, calculo: calcular(estado, { hoy, feriados }), hoy, feriados, hoyYManana: HOY_Y_MANANA
   });
 
-  it('con vacaciones que tapan todo diciembre, el franco sigue, sin el botón y con por qué', () => {
-    const estado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-01', '2026-12-31'));
+  it('con vacaciones que tapan todo diciembre y enero, el franco sigue, sin el botón y con por qué', () => {
+    const estado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-01', '2027-01-31'));
     const resumen = resumenDel(PLANTA, { estado, hoy: '2026-12-01' });
     // La franquicia y los días de la licencia 2024 ya no se pueden usar: solo queda el franco, y prende la marca
     assert.deepEqual(resumen.vence_pronto, [FRANCO_SIN_DIAS]);
@@ -773,19 +797,30 @@ describe('Vence pronto sin días libres en el mes (spec 2026-10-28, 3.7)', () =>
     sinHuecos(resumen);
   });
 
-  it('un día libre del mes, aunque ya pasó, alcanza para que siga el botón', () => {
-    // El martes 01/12 quedó libre, y hoy es el 15/12
-    const estado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-02', '2026-12-31'));
-    const franco = francoDe(resumenDel(PLANTA, { estado, hoy: '2026-12-15' }));
+  it('con solo diciembre tapado, enero tiene días libres: el botón sigue', () => {
+    const estado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-01', '2026-12-31'));
+    const franco = francoDe(resumenDel(PLANTA, { estado, hoy: '2026-12-01' }));
     assert.deepEqual(franco.accion, { texto: 'Cargarlo', tipo: 'franco' });
     assert.deepEqual(Object.keys(franco), ['fecha', 'dia', 'mes', 'titulo', 'texto', 'accion']);
   });
 
+  it('un día libre de la ventana, aunque ya pasó, alcanza para que siga el botón', () => {
+    // El martes 01/12 quedó libre, y hoy es el 15/12
+    const estado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-02', '2027-01-31'));
+    const franco = francoDe(resumenDel(PLANTA, { estado, hoy: '2026-12-15' }));
+    assert.deepEqual(franco.accion, { texto: 'Cargarlo', tipo: 'franco' });
+    assert.deepEqual(Object.keys(franco), ['fecha', 'dia', 'mes', 'titulo', 'texto', 'accion']);
+    assert.equal(franco.texto, 'Cargalo hasta el jueves 31/12, en 16 días. Se usa hasta el 31/01/2027.');
+  });
+
   it('ese día no cuenta si es feriado o lo ocupa otra licencia, de cualquier tipo y de cualquier modalidad', () => {
-    const tapado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-02', '2026-12-31'));
+    const tapado = conLicencias(PLANTA.estado, licencia(100, 'vacaciones', '2026-12-02', '2027-01-31'));
     const hoy = '2026-12-15';
     const conFeriado = francoDe(resumenConFeriados(tapado, hoy, new Set(['2026-12-01'])));
     assert.deepEqual([conFeriado.accion, conFeriado.sin_dias_libres], [null, FRANCO_SIN_DIAS.sin_dias_libres]);
+    // Un feriado de enero no tapa el día libre de diciembre
+    assert.deepEqual(francoDe(resumenConFeriados(tapado, hoy, new Set(['2027-01-04']))).accion,
+      { texto: 'Cargarlo', tipo: 'franco' });
     // Una franquicia de 2 horas, y unas horas a favor que en planta no cuentan pero ocupan su día
     for (const otra of [licencia(101, 'franquicia', '2026-12-01', '2026-12-01', 2),
       licencia(101, 'horas_a_favor', '2026-12-01', '2026-12-01', 2)]) {
@@ -795,16 +830,18 @@ describe('Vence pronto sin días libres en el mes (spec 2026-10-28, 3.7)', () =>
   });
 
   it('con dos francos, «usarlos»', () => {
-    // 14 horas extras en octubre: dos francos para diciembre
+    // 14 horas extras en octubre: dos francos para cargar en diciembre
     const estado = conLicencias({
       ...PLANTA.estado,
       horasExtras: [...PLANTA.estado.horasExtras.filter((fila) => fila.fecha < '2026-10-01'),
         { id: 20, fecha: '2026-10-06', desde: '14:00', hasta: '21:00' },
         { id: 21, fecha: '2026-10-13', desde: '14:00', hasta: '21:00' }]
-    }, licencia(100, 'vacaciones', '2026-12-01', '2026-12-31'));
-    const franco = delMes(resumenDel(PLANTA, { estado, hoy: '2026-12-01' }), '2 francos compensatorios de diciembre');
-    assert.deepEqual([franco.texto, franco.accion, franco.sin_dias_libres],
-      ['Vencen el jueves 31/12, en 30 días.', null, 'No te quedan días libres este mes para usarlos.']);
+    }, licencia(100, 'vacaciones', '2026-12-01', '2027-01-31'));
+    const franco = delMes(resumenDel(PLANTA, { estado, hoy: '2026-12-01' }), '2 francos compensatorios de octubre');
+    assert.deepEqual([franco.texto, franco.accion, franco.sin_dias_libres], [
+      'Cargalos hasta el jueves 31/12, en 30 días. Se usan hasta el 31/01/2027.', null,
+      'No te quedan días libres hasta el 31/01/2027 para usarlos.'
+    ]);
   });
 
   it('las horas a favor de contrato: «usarlas», y «usarla» con 1 hora, como el botón', () => {
@@ -962,6 +999,40 @@ describe('la lista de licencias', () => {
       configuracion: null, puede_borrar: true, solo_hasta: false, fechas_fijas: false, en_configuracion: null,
       restituciones: []
     });
+  });
+
+  it('un franco de la modalidad dice de qué mes son sus horas, y si borrarlo ya no se puede deshacer', () => {
+    // El franco del 23/10 no tiene `mes_horas`: sale del mes de su día menos dos. Hoy es 26/10: octubre todavía no terminó
+    const delFranco = (estado, hoy, anio) => filasDel(PLANTA, { estado, hoy, anio }).licencias.find((fila) => fila.id === 100);
+    const sinMes = filasDel(PLANTA).licencias.find((fila) => fila.id === 5);
+    assert.deepEqual([sinMes.de_licencias_texto, sinMes.borrar_aviso], ['Por las horas extras de agosto de 2026.', '']);
+    // Un franco de enero cargado en diciembre, de las horas de octubre. Hoy 15/12: se carga hasta el 31/12, sin aviso
+    const estado = conLicencias(PLANTA.estado, { ...licencia(100, 'franco', '2027-01-20'), mes_horas: '2026-10' });
+    const enDiciembre = delFranco(estado, '2026-12-15', 2027);
+    assert.deepEqual([enDiciembre.de_licencias_texto, enDiciembre.borrar_aviso],
+      ['Por las horas extras de octubre de 2026.', '']);
+    // Hoy 05/01/2027: el plazo para cargarlo terminó el 31/12/2026
+    const enEnero = delFranco(estado, '2027-01-05', 2027);
+    assert.equal(enEnero.de_licencias_texto, 'Por las horas extras de octubre de 2026.');
+    assert.equal(enEnero.borrar_aviso, 'Si lo borrás, no se puede volver a cargar: el plazo para cargarlo fue hasta el '
+      + '31/12/2026. Para cambiar el día, corregilo.');
+    // El último día del plazo todavía se puede volver a cargar
+    assert.equal(delFranco(estado, '2026-12-31', 2027).borrar_aviso, '');
+    // El mes lo dice `mes_horas`, no el día: un franco del 29/01 cargado en diciembre, de las horas de octubre, mirado el 01/02
+    const deOctubre = conLicencias(PLANTA.estado, { ...licencia(100, 'franco', '2027-01-29'), mes_horas: '2026-10' });
+    assert.equal(delFranco(deOctubre, '2027-02-01', 2027).borrar_aviso.endsWith('31/12/2026. Para cambiar el día, corregilo.'), true);
+  });
+
+  it('las filas de otros tipos no traen borrar_aviso, y un franco fuera de la modalidad, ningún texto de franco', () => {
+    for (const fila of filasDel(PLANTA).licencias.filter((otra) => otra.tipo !== 'franco')) {
+      assert.equal(Object.hasOwn(fila, 'borrar_aviso'), false, fila.tipo);
+      assert.ok(!fila.de_licencias_texto.startsWith('Por las horas extras'), fila.tipo);
+    }
+    // Un franco de una persona de contrato (pasada a otra modalidad) no cuenta: sin texto
+    const estado = conLicencias(CONTRATO.estado, licencia(100, 'franco', '2026-10-23'));
+    const franco = filasDel(CONTRATO, { estado }).licencias.find((fila) => fila.id === 100);
+    assert.equal(franco.fuera_de_la_modalidad, true);
+    assert.deepEqual([franco.de_licencias_texto, franco.borrar_aviso], ['', '']);
   });
 
   it('las fechas y las cantidades de cada fila', () => {
@@ -1123,7 +1194,7 @@ describe('la lista de licencias', () => {
     assert.equal(resumen.tanques.otros[0].clave, 'franquicia');
     assert.equal(resumen.pastillas.titulo, 'Francos compensatorios');
     assert.deepEqual(resumen.pastillas.meses,
-      [{ numero: '1', mes: 'Noviembre', nota: 'Por las horas de septiembre', estado: 'disponible' }]);
+      [{ numero: '1', mes: 'Septiembre', nota: 'Se carga en noviembre', estado: 'disponible' }]);
     assert.ok(!resumen.vence_pronto.some((cosa) => cosa.accion.tipo === 'horas_a_favor'));
     assert.deepEqual(resumen.modalidad, { clave: 'planta', texto: 'Planta' });
   });
@@ -1555,15 +1626,16 @@ describe('la tabla de horas extras de planta', () => {
     assert.deepEqual(tabla.meses, [
       {
         mes: '2026-10', mes_texto: 'Octubre 2026', horas_texto: '10,5 h', dias_texto: '3 días', francos: 1,
-        uso_texto: 'Diciembre 2026', estado: 'sumando', situacion: 'El mes sigue sumando'
+        uso_texto: 'Diciembre 2026 y enero 2027', estado: 'sumando', situacion: 'El mes sigue sumando'
       },
       {
         mes: '2026-09', mes_texto: 'Septiembre 2026', horas_texto: '7,5 h', dias_texto: '2 días', francos: 1,
-        uso_texto: 'Noviembre 2026', estado: 'proximo', situacion: 'Disponible desde el 02/11'
+        uso_texto: 'Noviembre 2026 y diciembre 2026', estado: 'proximo', situacion: 'Se carga en noviembre'
       },
       {
         mes: '2026-08', mes_texto: 'Agosto 2026', horas_texto: '14 h', dias_texto: '4 días', francos: 2,
-        uso_texto: 'Octubre 2026', estado: 'en_uso', situacion: '1 usado el 23/10 · 1 para usar hasta el 30/10'
+        uso_texto: 'Octubre 2026 y noviembre 2026', estado: 'en_uso',
+        situacion: '1 usado el 23/10 · 1 para cargar hasta el 31/10'
       },
       {
         mes: '2026-07', mes_texto: 'Julio 2026', horas_texto: '5 h', dias_texto: '2 días', francos: 0, uso_texto: '—',
@@ -1571,7 +1643,7 @@ describe('la tabla de horas extras de planta', () => {
       },
       {
         mes: '2026-06', mes_texto: 'Junio 2026', horas_texto: '7 h', dias_texto: '2 días', francos: 1,
-        uso_texto: 'Agosto 2026', estado: 'no_utilizado', situacion: 'No utilizado previamente'
+        uso_texto: 'Agosto 2026 y septiembre 2026', estado: 'no_utilizado', situacion: 'No utilizado previamente'
       }
     ]);
     assert.deepEqual(tabla.uso_autorizado, {

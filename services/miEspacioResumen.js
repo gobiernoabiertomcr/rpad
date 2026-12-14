@@ -22,7 +22,7 @@
  * 27/10/2026: spec 2026-10-27-mi-espacio-dias-de-vacaciones, 2.6) y el de las horas de franquicia debajo de «Franquicias»
  * (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.6).
  */
-import { diaDeLaSemana, feriadosDelAnio, proximoDiaHabilCon, esDiaHabilCon, proximoFeriadoEnSemana } from './feriadosReglas.js';
+import { diaDeLaSemana, feriadosDelAnio, esDiaHabilCon, proximoFeriadoEnSemana } from './feriadosReglas.js';
 import { diasEntre, esFechaIso, formatoCorto, sumarDias } from './notasDigitalesCalendario.js';
 import { esAdmin, esAuditor } from './usuariosReglas.js';
 import {
@@ -34,7 +34,7 @@ import {
   repartoDelMes, textoDeLoQueSeMueve, diasDeLaCarga, fechasDeLosAsuetos, textoDelAvisoDeRestitucion,
   textoDelBotonDeRestitucion, textoDeLaFilaDeRestitucion, bajadaDeRestituciones, tituloDeRestitucionQueVence,
   DIAS_DEL_AVISO_DE_RESTITUCION, textoDeLaAyudaDeRestituidos, textoDelHastaDeRestituidos, TIPOS_CON_RESTITUIBLES,
-  horasAcumuladasDe, horasDelMesDe, nombreCorto
+  horasAcumuladasDe, horasDelMesDe, nombreCorto, mesHorasDe, ventanaDelFranco, diasLibresDelFranco
 } from './miEspacioReglas.js';
 
 // Los dos formatos que ya estaban en las reglas: el panel los usa sin copiarlos
@@ -140,8 +140,8 @@ const accionDeRestitucion = (grupo) => ({
 const AVISO_DE_LA_LICENCIA = '10-01';
 
 // La línea de lo que vence, según los días corridos de hoy a su fecha: «Vence el viernes 30/10, en 4 días.», «Vence mañana.»,
-// «Vence hoy.» o, si ya pasó (el franco o las horas a favor del mes después de su último día hábil, que siguen en la lista
-// hasta que termina el mes), «Venció el viernes 30/10.». En singular solo con una cantidad de 1 (1 franco, 1 hora o 1 día);
+// «Vence hoy.» o, si ya pasó (las horas a favor del mes después de su último día hábil, que siguen en la lista hasta que
+// termina el mes), «Venció el viernes 30/10.». En singular solo con una cantidad de 1 (1 hora o 1 día; el franco tiene la suya);
 // si no, «Vencen» y «Vencieron». «Venció» es neutro, como «vence»: nunca «perdiste»
 const textoDeLoQueVence = (fecha, cantidad, hoy) => {
   const una = cantidad === 1;
@@ -153,31 +153,48 @@ const textoDeLoQueVence = (fecha, cantidad, hoy) => {
   return `${vence} el ${diaLargo(fecha)}, en ${faltan} días.`;
 };
 
+// La línea de un franco por cargar, según los días corridos de hoy a su último día de carga (`cargar_hasta`, el último día del
+// mes: hasta ahí el servidor lo deja cargar; spec 2026-12-14-mi-espacio-franco-plazo, 8): «Cargalo hasta el jueves 31/12, en 16
+// días. Se usa hasta el 31/01/2027.», «Cargalo hasta mañana. …» o «Cargalo hoy. …»; con más de uno, «Cargalos … Se usan
+// hasta el …». Nunca «Venció»: el día siguiente la fila ya terminó y sale de la lista
+const textoDelFrancoPorCargar = (cargarHasta, usarHasta, cantidad, hoy) => {
+  const una = cantidad === 1;
+  const faltan = diasEntre(hoy, cargarHasta);
+  const cargalo = una ? 'Cargalo' : 'Cargalos';
+  const cuando = faltan <= 0 ? 'hoy' : faltan === 1 ? 'hasta mañana' : `hasta el ${diaLargo(cargarHasta)}, en ${faltan} días`;
+  return `${cargalo} ${cuando}. ${una ? 'Se usa' : 'Se usan'} hasta el ${fechaCorta(usarHasta)}.`;
+};
+
 // Una cosa de «Vence pronto»: `{ fecha, dia, mes, titulo, texto, accion }` (el día y el mes, del talón; `accion`, el botón que
-// la resuelve: `{ texto, tipo }` y, la de un grupo de días restituidos, también `grupo` y `restitucion`)
-const cosaQueVence = ({ fecha, cantidad, titulo, accion }, hoy) => ({
+// la resuelve: `{ texto, tipo }` y, la de un grupo de días restituidos, también `grupo` y `restitucion`). El franco trae su
+// propia línea en `texto`; las demás, la de `textoDeLoQueVence`
+const cosaQueVence = ({ fecha, cantidad, titulo, accion, texto }, hoy) => ({
   fecha, dia: String(Number(fecha.slice(8, 10))), mes: MESES_CORTOS[Number(fecha.slice(5, 7)) - 1], titulo,
-  texto: textoDeLoQueVence(fecha, cantidad, hoy), accion
+  texto: texto ?? textoDeLoQueVence(fecha, cantidad, hoy), accion
 });
 
-// Por qué un franco o unas horas a favor del mes no tienen botón: ningún día libre en todo su mes (spec
-// 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.7). El pronombre concuerda como el botón: «usarlo» (1 franco), «usarlos»,
-// «usarla» (1 hora) y «usarlas»
-const textoSinDiasLibres = (planta, cantidad) => {
+// Por qué un franco o unas horas a favor no tienen botón: ningún día libre en todo su mes (las horas a favor) o en toda su
+// ventana (el franco, hasta `usarHasta`; spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.7, y 2026-12-14-mi-espacio-
+// franco-plazo, 8). El pronombre concuerda como el botón: «usarlo» (1 franco), «usarlos», «usarla» (1 hora) y «usarlas»
+const textoSinDiasLibres = (planta, cantidad, usarHasta) => {
   const pronombre = planta ? (cantidad === 1 ? 'lo' : 'los') : (cantidad === 1 ? 'la' : 'las');
-  return `No te quedan días libres este mes para usar${pronombre}.`;
+  const cuando = planta ? `hasta el ${fechaCorta(usarHasta)}` : 'este mes';
+  return `No te quedan días libres ${cuando} para usar${pronombre}.`;
 };
 
 /**
  * Lo que vence pronto, por fecha: el franco (en planta) o las horas a favor (en contrato) del mes en curso que siguen sin
- * usar, en su último día hábil (hasta que termina el mes: una licencia ya pasada se puede cargar igual), y, desde el 1/10,
+ * usar. El franco, con el mes de sus horas («1 franco compensatorio de octubre») y su último día de carga, el último día del
+ * mes (`cargar_hasta`), con hasta cuándo se usa (`textoDelFrancoPorCargar`); las horas a favor, en su último día hábil (hasta
+ * que termina el mes: una licencia ya pasada se puede cargar igual). Y, desde el 1/10,
  * en planta, las horas de franquicia del año que todavía entran en algún día libre («22 horas de franquicia», con
  * «Cargar franquicia»: los `disponibles` de `franquiciaQueVence`, sin las perdidas; spec
  * 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.6) y los días disponibles de la licencia ordinaria que vence el 31/12 de
- * este año, en ese orden. El franco o las horas a favor sin ningún día libre en todo su mes (`diasLibresDelMes`, también los
- * días que ya pasaron, con todas las licencias del estado, de cualquier tipo y de cualquier modalidad; spec
- * 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.7 y 7.2) siguen, sin el botón (`accion` null) y con por qué en
- * `sin_dias_libres`, la única cosa que suma esa clave: «No te quedan días libres este mes para usarlo.». Al final (spec
+ * este año, en ese orden. El franco sin ningún día libre en toda su ventana (`diasLibresDelFranco`) o las horas a favor sin
+ * ninguno en todo su mes (`diasLibresDelMes`, también los días que ya pasaron, con todas las licencias del estado, de cualquier
+ * tipo y de cualquier modalidad; spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.7 y 7.2, y 2026-12-14-mi-espacio-franco-
+ * plazo, 6.4) siguen, sin el botón (`accion` null) y con por qué en `sin_dias_libres`, la única cosa que suma esa clave: «No te
+ * quedan días libres hasta el 31/01/2027 para usarlo.» o, en contrato, «… este mes …». Al final (spec
  * 2026-10-31-mi-espacio-dias-restituidos, 5 y 9), cada grupo de días por restituir en los últimos 30 días corridos antes de
  * su plazo (`DIAS_DEL_AVISO_DE_RESTITUCION`, hasta el plazo inclusive), en su plazo: «2 días restituidos de la 2024» o «2
  * días para restituir a la 2025», «Vencen el viernes 30/04, en 29 días.», con el botón de su aviso (`accionDeRestitucion`).
@@ -188,19 +205,22 @@ const venceProntoDe = ({ modalidad, hoy, mes, cuenta, datos, feriados }, grupos)
   const planta = modalidad === 'planta';
   const delMes = delMesDeUso(planta ? cuenta.francos : cuenta.horasAFavor, mes);
   const quedan = cantidadDe(delMes?.disponibles);
-  if (quedan > 0 && esFechaIso(delMes.ultimo_dia_habil)) {
+  const fechaDelMes = planta ? delMes?.cargar_hasta : delMes?.ultimo_dia_habil;
+  if (quedan > 0 && esFechaIso(fechaDelMes)) {
     const titulo = planta
-      ? `${conUnidad(quedan, 'franco compensatorio', 'francos compensatorios')} de ${nombreDelMes(mes)}`
+      ? `${conUnidad(quedan, 'franco compensatorio', 'francos compensatorios')} de ${nombreDelMes(delMes.mes_trabajado)}`
       : `${conUnidad(quedan, 'hora', 'horas')} a favor de ${nombreDelMes(mes)}`;
-    const sinDiasLibres = diasLibresDelMes(mes, listaDe(datos.licencias), feriados) === 0;
+    const ocupadas = listaDe(datos.licencias);
+    const sinDiasLibres = (planta ? diasLibresDelFranco(delMes, ocupadas, feriados) : diasLibresDelMes(mes, ocupadas, feriados)) === 0;
     let accion = null;
     if (!sinDiasLibres) {
       accion = planta
         ? { texto: quedan === 1 ? 'Cargarlo' : 'Cargarlos', tipo: 'franco' }
         : { texto: quedan === 1 ? 'Usarla' : 'Usarlas', tipo: 'horas_a_favor' };
     }
-    const cosa = cosaQueVence({ fecha: delMes.ultimo_dia_habil, cantidad: quedan, titulo, accion }, hoy);
-    lista.push(sinDiasLibres ? { ...cosa, sin_dias_libres: textoSinDiasLibres(planta, quedan) } : cosa);
+    const texto = planta ? textoDelFrancoPorCargar(fechaDelMes, delMes.usar_hasta, quedan, hoy) : undefined;
+    const cosa = cosaQueVence({ fecha: fechaDelMes, cantidad: quedan, titulo, accion, texto }, hoy);
+    lista.push(sinDiasLibres ? { ...cosa, sin_dias_libres: textoSinDiasLibres(planta, quedan, delMes.usar_hasta) } : cosa);
   }
 
   const anio = hoy.slice(0, 4);
@@ -488,22 +508,27 @@ const otrosTanques = (panel) => [
 ];
 
 // Una pastilla: el franco o las horas a favor de un mes de uso. `pendiente` si su mes trabajado todavía suma, `vence` si es
-// el del mes en curso y le queda algo, y si no, `disponible`
+// el del mes en curso y le queda algo, y si no, `disponible`. Un franco lleva el mes de sus horas (el mismo que dice la
+// nota; spec 2026-12-14-mi-espacio-franco-plazo, 8): «1 · Octubre · Cargalo hasta el 31/12», «1 · Noviembre · Se carga en
+// enero», «1 · Diciembre · Sigue sumando»; las horas a favor, el mes en que se usan
 const pastilla = (fila, planta, mes) => {
   const quedan = cantidadDe(fila.disponibles);
-  const base = { numero: numeroTexto(quedan), mes: mayuscula(nombreDelMes(fila.mes_de_uso)) };
   const trabajado = textoDe(fila.mes_trabajado);
-  if (trabajado >= mes) return { ...base, nota: `${mayuscula(nombreDelMes(trabajado))} sigue sumando`, estado: 'pendiente' };
-  if (fila.mes_de_uso !== mes) return { ...base, nota: `Por las horas de ${nombreDelMes(trabajado)}`, estado: 'disponible' };
+  const base = { numero: numeroTexto(quedan), mes: mayuscula(nombreDelMes(planta ? trabajado : fila.mes_de_uso)) };
+  if (trabajado >= mes) {
+    return { ...base, nota: planta ? 'Sigue sumando' : `${mayuscula(nombreDelMes(trabajado))} sigue sumando`, estado: 'pendiente' };
+  }
+  if (fila.mes_de_uso !== mes) {
+    const nota = planta ? `Se carga en ${nombreDelMes(fila.mes_de_uso)}` : `Por las horas de ${nombreDelMes(trabajado)}`;
+    return { ...base, nota, estado: 'disponible' };
+  }
   if (quedan === 0) return { ...base, nota: planta ? 'Todos usados' : 'Todas usadas', estado: 'disponible' };
-  const hasta = `hasta el ${diaLargo(fila.ultimo_dia_habil)}`;
-  return {
-    ...base, nota: planta ? mayuscula(hasta) : `De ${numeroTexto(cantidadDe(fila.a_favor))}, ${hasta}`, estado: 'vence'
-  };
+  if (planta) return { ...base, nota: `${quedan === 1 ? 'Cargalo' : 'Cargalos'} hasta el ${diaYMes(fila.cargar_hasta)}`, estado: 'vence' };
+  return { ...base, nota: `De ${numeroTexto(cantidadDe(fila.a_favor))}, hasta el ${diaLargo(fila.ultimo_dia_habil)}`, estado: 'vence' };
 };
 
-// En gris al final de las pastillas. En planta, lo no utilizado previamente de este año: el mes del que viene si es uno solo,
-// o el año. En contrato, las horas acumuladas, sin años (spec 2026-11-03-mi-espacio-horas-acumuladas, 10): «1,5 · Horas
+// En gris al final de las pastillas. En planta, lo no utilizado previamente de este año: el mes de las horas del que viene si
+// es uno solo, o el año. En contrato, las horas acumuladas, sin años (spec 2026-11-03-mi-espacio-horas-acumuladas, 10): «1,5 · Horas
 // acumuladas · De meses anteriores» («1 · Hora acumulada»)
 const previoDe = (planta, anio, cuenta) => {
   if (!planta) {
@@ -519,13 +544,13 @@ const previoDe = (planta, anio, cuenta) => {
   const meses = listaDe(delAnio.meses).filter((mes) => esObjeto(mes) && cantidadDe(mes.quedan) > 0);
   const delSaldo = esObjeto(delAnio.saldo) && cantidadDe(delAnio.saldo.quedan) > 0;
   const titulo = !delSaldo && meses.length === 1
-    ? mayuscula(nombreDelMes(meses[0].mes_de_uso)) : `Francos de ${anio}`;
+    ? mayuscula(nombreDelMes(meses[0].mes_trabajado)) : `Francos de ${anio}`;
   return { numero: numeroTexto(quedan), titulo, nota: quedan === 1 ? 'No utilizado previamente' : 'No utilizados previamente' };
 };
 
 /**
  * Las pastillas de debajo de los tanques: `{ titulo, meses: [{ numero, mes, nota, estado }], previo }`. En planta, los
- * francos de los meses de uso de este mes a dos más, los que tienen alguno; en contrato, las horas a favor de este mes y
+ * francos que se cargan de este mes a dos más, los que tienen alguno, cada uno con el mes de sus horas; en contrato, las horas a favor de este mes y
  * del siguiente, las que tienen alguna. `previo` es lo no utilizado previamente del año (en contrato, las horas acumuladas),
  * o null.
  */
@@ -561,8 +586,8 @@ const textoDeLoQueSeHabilita = ({ hoy, anio, cuenta }) => {
 };
 
 // Lo que queda de cada tipo, debajo de su opción: «33 disponibles» (con lo que se habilita después, «45 disponibles · 10
-// más el 1/1»), «Quedan 25 h de 42», «Quedan 9 de 15», «Sin tope», «1 para octubre» (el primer mes de uso, desde este, con
-// francos para usar) y «Quedan 1,5 h en octubre» (con horas acumuladas, «Quedan 1,5 h en octubre · 6,5 acumuladas»: spec
+// más el 1/1»), «Quedan 25 h de 42», «Quedan 9 de 15», «Sin tope», «1 de octubre · se usa hasta el 31/01» (los francos que se
+// cargan este mes, con el mes de sus horas y hasta cuándo se usan; sin ninguno, «Ninguno para cargar este mes») y «Quedan 1,5 h en octubre» (con horas acumuladas, «Quedan 1,5 h en octubre · 6,5 acumuladas»: spec
 // 2026-11-03-mi-espacio-horas-acumuladas, 5)
 const quedaDelTipo = (tipo, panel, tanques) => {
   if (tipo === 'vacaciones') {
@@ -572,10 +597,11 @@ const quedaDelTipo = (tipo, panel, tanques) => {
   }
   if (tipo === 'medica_extraordinaria') return 'Sin tope';
   if (tipo === 'franco') {
-    const conFrancos = listaDe(panel.cuenta.francos).find((fila) => esObjeto(fila)
-      && typeof fila.mes_de_uso === 'string' && fila.mes_de_uso >= panel.mes && cantidadDe(fila.disponibles) > 0);
-    if (conFrancos === undefined) return 'Ninguno para usar';
-    return `${numeroTexto(cantidadDe(conFrancos.disponibles))} para ${nombreDelMes(conFrancos.mes_de_uso)}`;
+    const conFrancos = delMesDeUso(panel.cuenta.francos, panel.mes);
+    const quedan = cantidadDe(conFrancos?.disponibles);
+    if (quedan <= 0) return 'Ninguno para cargar este mes';
+    return `${numeroTexto(quedan)} de ${nombreDelMes(conFrancos.mes_trabajado)} · `
+      + `${quedan === 1 ? 'se usa' : 'se usan'} hasta el ${diaYMes(conFrancos.usar_hasta)}`;
   }
   const tanque = tanques.otros.find((otro) => otro.clave === tipo);
   if (tanque === undefined) return '';
@@ -730,8 +756,9 @@ const bienvenidaDe = (hoy, persona, modalidad) => {
  *   «Mis vacaciones y saldos») y, con un hoy válido, llega además `sin_saldos`, la bienvenida del Resumen (`bienvenidaDe`, spec
  *   2026-11-04-mi-espacio-sin-saldos, 5): la clave solo va en este caso;
  * - si no, `marca` dice si hay algo en `vence_pronto` (cada cosa `{ fecha, dia, mes, titulo, texto, accion }`, con su línea en
- *   `texto`: «Vence el viernes 30/10, en 4 días.»; un franco o unas horas a favor sin ningún día libre en su mes, con
- *   `accion` null y además `sin_dias_libres`), `faltantes` son los textos de `faltantesDe` y, al final, los de
+ *   `texto`: «Vence el viernes 30/10, en 4 días.», y la del franco, «Cargalo hasta el jueves 31/12, en 16 días. Se usa hasta
+ *   el 31/01/2027.»; un franco sin ningún día libre en su ventana o unas horas a favor sin ninguno en su mes, con `accion`
+ *   null y además `sin_dias_libres`), `faltantes` son los textos de `faltantesDe` y, al final, los de
  *   `avisosDeSalidas` (las salidas de la planilla de contrato que dejaron de cerrar), `para_revisar` lo que en Configuración
  *   quedó distinto (`paraRevisarDe`, con los vínculos; [] en los dos casos de arriba o sin vínculos: no es un faltante ni
  *   prende la marca), `titular` es la frase de la banda (`{ encabezado, antes, cifra, despues, bajada: [{ texto, vence }] }`,
@@ -907,6 +934,24 @@ const textoDeLasAcumuladasDeLaCarga = (fila) => {
   return `${numeroTexto(delMes)} de ${nombreDelMes(fila.desde.slice(0, 7))} y ${conUnidad(acumuladas, 'acumulada', 'acumuladas')}.`;
 };
 
+// De qué mes son las horas de un franco, en su fila y en el segundo paso (`mesHorasDe`: el mismo mes que dice la nota y descuenta
+// la cuenta; spec 2026-12-14-mi-espacio-franco-plazo, 8): «Por las horas extras de octubre de 2026.», con su punto, como los
+// demás textos de `de_licencias_texto`. Sin un mes, ''
+const textoDeLasHorasDelFranco = (fila) => {
+  const mes = mesHorasDe(fila);
+  return mes === null ? '' : `Por las horas extras de ${mesEnFrase(mes)}.`;
+};
+
+// Lo que se avisa al confirmar el borrado de un franco cuyo mes de carga ya terminó: el franco nuevo sería de otro mes, así que
+// borrarlo no deja volver a cargarlo (spec 2026-12-14-mi-espacio-franco-plazo, 8). Mientras se puede cargar, o sin hoy, ''
+const textoDeBorrarUnFranco = (fila, hoy) => {
+  const mes = mesHorasDe(fila);
+  const ventana = mes === null ? null : ventanaDelFranco(mes);
+  if (ventana === null || hoy === null || hoy <= ventana.cargar_hasta) return '';
+  return `Si lo borrás, no se puede volver a cargar: el plazo para cargarlo fue hasta el ${formatoCorto(ventana.cargar_hasta)}. `
+    + 'Para cambiar el día, corregilo.';
+};
+
 // Los días restituidos en la lista (spec 2026-10-31-mi-espacio-dias-restituidos, 9)
 
 /**
@@ -953,6 +998,9 @@ const textoDeLosRestituidos = (grupo) => {
  * Una de días restituidos, con su grupo cargado, dice de qué licencia son en `de_licencias_texto` (`textoDeLosRestituidos`) y
  * suma `restituidos`, `{ grupo, ayuda_desde, ayuda_hasta, dias }` (`grupo`, la clave de su grupo), lo que necesita el
  * formulario para corregirla (sin su grupo, null). Las demás filas no llevan esas claves.
+ * El franco (spec 2026-12-14-mi-espacio-franco-plazo, 8): una fila de franco de la modalidad dice de qué mes son sus horas en
+ * `de_licencias_texto` (`textoDeLasHorasDelFranco`) y suma `borrar_aviso`, lo que la página agrega a la confirmación del
+ * borrado cuando su mes de carga ya terminó (`textoDeBorrarUnFranco`; si no, ''); fuera de la modalidad, '' en las dos.
  * Las horas a favor (spec 2026-11-03-mi-espacio-horas-acumuladas, 10): una carga de horas a favor suma `horas_acumuladas`, su
  * parte acumulada (0 sin ella: `horasAcumuladasDe`), para que el formulario la corrija con los dos campos, y, con una parte
  * acumulada, dice de dónde salen sus horas en `de_licencias_texto` (`textoDeLasAcumuladasDeLaCarga`). Solo esa clave de más.
@@ -976,6 +1024,7 @@ const filaDeLicencia = (fila, contexto) => {
   if (tipo === 'vacaciones') deLicencias = textoDeLasLicencias(cuenta.reparto, fila.id);
   else if (cargado !== undefined) deLicencias = textoDeLosRestituidos(cargado);
   else if (tipo === 'horas_a_favor') deLicencias = textoDeLasAcumuladasDeLaCarga(fila);
+  else if (tipo === 'franco' && !fuera) deLicencias = textoDeLasHorasDelFranco(fila);
   return {
     id: fila.id ?? null,
     tipo,
@@ -1008,6 +1057,7 @@ const filaDeLicencia = (fila, contexto) => {
       restituciones: grupos.filter((grupo) => grupo.licencia_id === id).map((grupo) => lineaDeRestitucion(grupo, contexto))
     } : {}),
     ...(tipo === 'horas_a_favor' ? { horas_acumuladas: horasAcumuladasDe(fila) } : {}),
+    ...(tipo === 'franco' ? { borrar_aviso: fuera ? '' : textoDeBorrarUnFranco(fila, hoy) } : {}),
     ...(tipo === 'restituidos' ? {
       restituidos: cargado === undefined ? null : {
         grupo: cargado.clave, ayuda_desde: textoDeLaAyudaDeRestituidos(cargado, feriados),
@@ -1231,14 +1281,15 @@ export const textoDeLaListaDe = (desde, hoy) => {
 
 // Las tablas de horas extras (spec, sección 8)
 
-// La situación de un mes trabajado, `[estado, texto]`: el estado es para el color. En planta, «Disponible desde el 02/11»
-// dice el primer día hábil del mes de uso, y un mes con francos usados y sin usar los dice los dos
-const situacionDeLosFrancos = (fila, francos, mesDeHoy, feriados) => {
+// La situación de un mes trabajado, `[estado, texto]`: el estado es para el color. En planta, «Se carga en noviembre» dice el
+// mes en que se cargan (el de uso), «1 para cargar hasta el 31/10» el último día de carga, y un mes con francos usados y sin
+// usar los dice los dos (spec 2026-12-14-mi-espacio-franco-plazo, 8)
+const situacionDeLosFrancos = (fila, francos, mesDeHoy) => {
   if (fila.mes_trabajado >= mesDeHoy) return ['sumando', 'El mes sigue sumando'];
   if (francos === 0) return ['sin_franco', 'No llega a 7 horas: no genera franco'];
   const mesDeUso = textoDe(fila.mes_de_uso);
   if (mesDeUso > mesDeHoy) {
-    return ['proximo', `Disponible desde el ${diaYMes(proximoDiaHabilCon(`${mesDeUso}-01`, feriados))}`];
+    return ['proximo', `Se carga en ${nombreDelMes(mesDeUso)}`];
   }
   const usos = listaDe(fila.usos).filter((uso) => esObjeto(uso) && esFechaIso(uso.fecha));
   const cuando = enLista(usos.map((uso) => `el ${diaYMes(uso.fecha)}`));
@@ -1246,13 +1297,19 @@ const situacionDeLosFrancos = (fila, francos, mesDeHoy, feriados) => {
   if (mesDeUso === mesDeHoy) {
     const quedan = cantidadDe(fila.disponibles);
     if (quedan === 0) return ['usados', 'Todos usados'];
-    const paraUsar = `${numeroTexto(quedan)} para usar hasta el ${diaYMes(fila.ultimo_dia_habil)}`;
-    return ['en_uso', usados === null ? paraUsar : `${usados} · ${paraUsar}`];
+    const paraCargar = `${numeroTexto(quedan)} para cargar hasta el ${diaYMes(fila.cargar_hasta)}`;
+    return ['en_uso', usados === null ? paraCargar : `${usados} · ${paraCargar}`];
   }
   const sinUsar = cantidadDe(fila.no_utilizados);
   if (sinUsar === 0) return ['usados', 'Todos usados'];
   const noUtilizados = sinUsar === 1 ? 'no utilizado previamente' : 'no utilizados previamente';
   return ['no_utilizado', usados === null ? mayuscula(noUtilizados) : `${usados} · ${numeroTexto(sinUsar)} ${noUtilizados}`];
+};
+
+// Los dos meses en que va el día de un franco, cada uno con su año: «Diciembre 2026 y enero 2027»
+const mesesDeUsoDelFranco = (mesDeUso) => {
+  const siguiente = mesMas(mesDeUso, 1);
+  return siguiente === null ? mesTitulo(mesDeUso) : `${mesTitulo(mesDeUso)} y ${minuscula(mesTitulo(siguiente))}`;
 };
 
 // En contrato, un mes trabajado que ya terminó sin horas ni usos (sus salidas no llegan a media hora o pasaron todas al mes
@@ -1473,8 +1530,9 @@ const mesesConSalidasSinHoras = (datos, cuenta, delAnio, trabajados) => {
  * al más viejo, cada uno con `estado` (para el color de su situación) y `situacion`; `dias_por_mes`, los días de cada mes, del
  * más nuevo al más viejo; `totales_por_mes`, las horas de cada mes ('10,5 horas'); y `mes_en_curso`, el de hoy si es de ese año
  * (si no, null).
- * - En planta, cada mes es `{ mes, mes_texto, horas_texto, dias_texto, francos, uso_texto, estado, situacion }`, más
- *   `uso_autorizado: { puede, texto }`; los días son sus horas extras (`{ id, fecha, fecha_texto, desde, hasta, horario,
+ * - En planta, cada mes es `{ mes, mes_texto, horas_texto, dias_texto, francos, uso_texto, estado, situacion }` (`uso_texto`,
+ *   los dos meses de la ventana de sus francos, «Diciembre 2026 y enero 2027»; `situacion`, «Se carga en diciembre» o «1 para
+ *   cargar hasta el 31/12»), más `uso_autorizado: { puede, texto }`; los días son sus horas extras (`{ id, fecha, fecha_texto, desde, hasta, horario,
  *   horas_texto, nota }`: desde y hasta, para corregirlas).
  * - En contrato, `{ mes, mes_texto, horas_texto, horas_detalle, a_favor_texto, a_favor_detalle, usadas_texto, usadas_detalle,
  *   estado, situacion }` (`a_favor_detalle`: las horas del mes en días de franco, «2 días de franco y 4 horas», `enDiasDeFranco`),
@@ -1527,12 +1585,12 @@ export const tablaDeHorasExtras = (estado, calculo, opciones) => {
   if (modalidad === 'planta') {
     tabla.meses = trabajados.map((fila) => {
       const francos = cantidadDe(fila.francos);
-      const [estadoDelMes, situacion] = situacionDeLosFrancos(fila, francos, mesDeHoy, feriados);
+      const [estadoDelMes, situacion] = situacionDeLosFrancos(fila, francos, mesDeHoy);
       return {
         mes: fila.mes_trabajado, mes_texto: mesTitulo(fila.mes_trabajado),
         horas_texto: `${numeroTexto(cantidadDe(fila.horas))} h`,
         dias_texto: conUnidad(diasDelMes(fila.mes_trabajado), 'día', 'días'), francos,
-        uso_texto: francos > 0 ? mesTitulo(fila.mes_de_uso) : '—', estado: estadoDelMes, situacion
+        uso_texto: francos > 0 ? mesesDeUsoDelFranco(fila.mes_de_uso) : '—', estado: estadoDelMes, situacion
       };
     });
     return { ...tabla, uso_autorizado: usoAutorizadoDe(elAnio, cuenta) };

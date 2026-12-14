@@ -29,6 +29,8 @@ const LICENCIAS = Object.freeze({
   medica_extraordinaria: { tipo: 'medica_extraordinaria', desde: '2026-11-23', hasta: '2026-12-04', horas: null },
   familiar: { tipo: 'familiar', desde: '2026-11-20', hasta: '2026-11-20', horas: null },
   franco: { tipo: 'franco', desde: '2026-12-14', hasta: '2026-12-14', horas: null },
+  // Cargado en diciembre para enero: el mes de sus horas sale de mes_horas (spec 2026-12-14-mi-espacio-franco-plazo, 8)
+  franco_de_enero: { tipo: 'franco', desde: '2027-01-20', hasta: '2027-01-20', horas: null, mes_horas: '2026-10' },
   horas_a_favor: { tipo: 'horas_a_favor', desde: '2026-10-15', hasta: '2026-10-15', horas: 2.5 }
 });
 
@@ -299,6 +301,10 @@ describe('renderNotaDocx: los mismos renglones que la vista (htmlDeLaNota)', () 
         const nota = notaDe(licencia, persona);
         const word = parrafosDelWord((await wordDe(nota)).documento).map(sinXml);
         assert.deepEqual(word, renglonesDeLaVista(htmlDeLaNota(nota)));
+        if (tipo === 'franco_de_enero') {
+          assert.ok(word.some((p) => p.texto.endsWith(
+            'horas extras realizadas en octubre de 2026, el día miércoles 20 de enero de 2027.')), JSON.stringify(word));
+        }
       });
     }
   }

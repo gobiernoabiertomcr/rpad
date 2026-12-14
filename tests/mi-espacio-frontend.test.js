@@ -38,7 +38,7 @@ import {
   TIPOS_DE_UN_DIA, TIPOS_POR_HORAS, esDiaEntero, TEXTO_NO_SE_COPIA, SALIDA_DE_LA_JORNADA, TOLERANCIA_DIA_HABIL,
   TOLERANCIA_DIA_INHABIL, MAXIMO_DIAS_POR_GUARDADO, tipoDeDia, horasDeLaSalida, enDiasDeFranco, textoDeLaSumaDelMes, validarSalida,
   repartoDelMes, textoDeLoQueSeMueve, TIPOS_LICENCIA, TIPOS_CON_PERSONA_A_CARGO, dejaPersonaACargo, recuadroDeLaRestitucion,
-  mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, topesDeHorasAFavor, validarLicencia
+  mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, topesDeHorasAFavor, validarLicencia, MESES_HASTA_EL_FRANCO
 } from '../services/miEspacioReglas.js';
 import { HOY, SIN_FERIADOS, PLANTA, CONTRATO, JULIETA, ASUETOS } from './fixtures/mi-espacio-casos.js';
 
@@ -311,13 +311,13 @@ describe('el Resumen «Titular»', () => {
     assert.ok(html.startsWith('<aside class="me-vence" aria-labelledby="me-vence-titulo"><h2 id="me-vence-titulo">Vence pronto</h2><ol class="me-entradas">'));
     assert.ok(html.endsWith('</ol></aside>'));
     assert.deepEqual(filasDe(html).map(({ clases, texto }) => [clases.join(' '), texto]), [
-      ['me-entrada', '30 oct 1 franco compensatorio de octubre Vence el viernes 30/10, en 4 días. Cargarlo'],
+      ['me-entrada', '31 oct 1 franco compensatorio de agosto Cargalo hasta el sábado 31/10, en 5 días. Se usa hasta el 30/11/2026. Cargarlo'],
       ['me-entrada', '31 dic 25 horas de franquicia Vencen el jueves 31/12, en 66 días. Cargar franquicia'],
       ['me-entrada', '31 dic 3 días de la licencia 2024 Vencen el jueves 31/12, en 66 días. Cargar vacaciones']
     ]);
     // El talón es decorativo: la línea ya dice la fecha
-    assert.ok(html.includes('<span class="me-talon" aria-hidden="true"><b>30</b>oct</span>'));
-    assert.ok(html.includes('<b id="me-vence-0">1 franco compensatorio de octubre</b><span class="me-entrada-texto">Vence el viernes 30/10, en 4 días.</span>'));
+    assert.ok(html.includes('<span class="me-talon" aria-hidden="true"><b>31</b>oct</span>'));
+    assert.ok(html.includes('<b id="me-vence-0">1 franco compensatorio de agosto</b><span class="me-entrada-texto">Cargalo hasta el sábado 31/10, en 5 días. Se usa hasta el 30/11/2026.</span>'));
     assert.deepEqual(botonesDe(html).map(({ atributos, texto }) => [texto, atributos['data-accion'], atributos['data-tipo'], atributos['aria-describedby']]), [
       ['Cargarlo', 'cargar-licencia', 'franco', 'me-vence-0'],
       ['Cargar franquicia', 'cargar-licencia', 'franquicia', 'me-vence-1'],
@@ -466,12 +466,12 @@ describe('el Resumen «Titular»', () => {
     assert.ok(html.startsWith('<p class="me-meses"><b>Francos compensatorios:</b><span class="me-mes vence">'));
     assert.ok(html.endsWith('</span></p>'));
     assert.deepEqual(mesesDe(html), [
-      ['vence', '1', 'Octubre', 'Hasta el viernes 30/10'],
-      ['', '1', 'Noviembre', 'Por las horas de septiembre'],
-      ['pendiente', '1', 'Diciembre', 'Octubre sigue sumando'],
-      ['previo', '1', 'Agosto', 'No utilizado previamente']
+      ['vence', '1', 'Agosto', 'Cargalo hasta el 31/10'],
+      ['', '1', 'Septiembre', 'Se carga en noviembre'],
+      ['pendiente', '1', 'Octubre', 'Sigue sumando'],
+      ['previo', '1', 'Junio', 'No utilizado previamente']
     ]);
-    assert.ok(html.includes('<span class="me-mes pendiente"><strong>1</strong> Diciembre <span>Octubre sigue sumando</span></span>'));
+    assert.ok(html.includes('<span class="me-mes pendiente"><strong>1</strong> Octubre <span>Sigue sumando</span></span>'));
     assert.deepEqual(mesesDe(M.htmlDeLosMeses(contrato.pastillas)), [
       ['vence', '1,5', 'Octubre', 'De 10,5, hasta el viernes 30/10'],
       ['pendiente', '4', 'Noviembre', 'Octubre sigue sumando'],
@@ -480,7 +480,7 @@ describe('el Resumen «Titular»', () => {
     // En el resto, después de los números
     assert.ok(M.htmlDelResto(planta).includes(`</ul>${html}`));
     // Solo lo no utilizado, sin meses: la línea con eso solo
-    assert.deepEqual(mesesDe(M.htmlDeLosMeses({ ...planta.pastillas, meses: [] })), [['previo', '1', 'Agosto', 'No utilizado previamente']]);
+    assert.deepEqual(mesesDe(M.htmlDeLosMeses({ ...planta.pastillas, meses: [] })), [['previo', '1', 'Junio', 'No utilizado previamente']]);
     // Sin ningún mes ni nada no utilizado, la línea no va
     const sinMeses = { titulo: 'Francos compensatorios', meses: [], previo: null };
     assert.equal(M.htmlDeLosMeses(sinMeses), '');
@@ -501,7 +501,7 @@ describe('el Resumen «Titular»', () => {
 
   it('los faltantes: un aviso ámbar arriba de todo, antes de la banda', () => {
     const resumen = resumenDel(PLANTA, { estado: conLicencias(PLANTA.estado, licencia(100, 'franco', '2027-02-01')) });
-    const texto = 'Revisá tus francos de febrero de 2027: cargaste 1 y no corresponde ninguno.';
+    const texto = 'Revisá tus francos de diciembre de 2026: cargaste 1 y no corresponde ninguno.';
     assert.deepEqual(resumen.faltantes, [texto]);
     const html = M.htmlDelResumen(resumen);
     assert.ok(html.startsWith(`<p class="me-aviso me-aviso-ambar">${texto}</p><section class="me-banda"`));
@@ -949,13 +949,16 @@ describe('las horas extras', () => {
     assert.match(tabla, /<h2>Horas extras al 100% de 2026<\/h2>/);
     assert.deepEqual([...tabla.matchAll(/<th>([^<]*)<\/th>/g)].map(([, th]) => th), ['Mes trabajado', 'Horas', 'Francos', 'Para usar en', 'Situación']);
     assert.deepEqual(filasDeTablaDe(tabla).map(({ celdas }) => celdas), [
-      ['Octubre 2026', '10,5 h 3 días', '1', 'Diciembre 2026', 'El mes sigue sumando'],
-      ['Septiembre 2026', '7,5 h 2 días', '1', 'Noviembre 2026', 'Disponible desde el 02/11'],
-      ['Agosto 2026', '14 h 4 días', '2', 'Octubre 2026', '1 usado el 23/10 · 1 para usar hasta el 30/10'],
+      ['Octubre 2026', '10,5 h 3 días', '1', 'Diciembre 2026 y enero 2027', 'El mes sigue sumando'],
+      ['Septiembre 2026', '7,5 h 2 días', '1', 'Noviembre 2026 y diciembre 2026', 'Se carga en noviembre'],
+      ['Agosto 2026', '14 h 4 días', '2', 'Octubre 2026 y noviembre 2026', '1 usado el 23/10 · 1 para cargar hasta el 31/10'],
       ['Julio 2026', '5 h 2 días', '0', '—', 'No llega a 7 horas: no genera franco'],
-      ['Junio 2026', '7 h 2 días', '1', 'Agosto 2026', 'No utilizado previamente']
+      ['Junio 2026', '7 h 2 días', '1', 'Agosto 2026 y septiembre 2026', 'No utilizado previamente']
     ]);
-    assert.ok(tabla.includes('Solo las horas extras al 100%.'));
+    // La nota de debajo: las dos fechas, hasta cuándo se carga y hasta cuándo se usa
+    assert.ok(tabla.includes('<p class="me-nota">Solo las horas extras al 100%. Cada 7 horas de un mes dan un franco compensatorio. '
+      + 'Se carga dos meses después, dentro de ese mes, y se usa en ese mes o en el siguiente: los de octubre se cargan en diciembre y '
+      + 'se usan hasta el 31 de enero.</p>'));
   });
 
   it('planta: la situación con el color de su estado; lo que ya no se usa, en gris y sin insignia', () => {
@@ -3251,6 +3254,7 @@ describe('los formularios: las paridades', () => {
     assert.deepEqual(plano(M.DIAS_ESTUDIOS), { ...DIAS_ESTUDIOS });
     assert.equal(M.DIAS_POR_EXAMEN, DIAS_POR_EXAMEN);
     assert.equal(M.JORNADA, JORNADA);
+    assert.equal(M.MESES_HASTA_EL_FRANCO, MESES_HASTA_EL_FRANCO);
     assert.equal(M.LARGO_NOTA, LARGO_NOTA);
     for (const maximo of [0, 7, 15, 25, 30, 42, 200]) assert.equal(M.textoSaldo(maximo), textoSaldo(maximo), String(maximo));
     // La ayuda del campo de la licencia del año del arranque (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8): la única
@@ -3557,10 +3561,10 @@ describe('los formularios: lo puro', () => {
     const planta = horasDe(PLANTA);
     const valores = { id: null, fecha: '2026-10-28', desde: '19:00', hasta: '22:30' };
     assert.equal(M.textoDeLaSuma(valores, planta, 'planta'),
-      '3,5 horas. En octubre llevás 14 horas: 2 francos compensatorios para usar en diciembre.');
+      '3,5 horas. En octubre llevás 14 horas: 2 francos compensatorios para cargar en diciembre.');
     // Al corregir, la que se corrige no cuenta dos veces
     assert.equal(M.textoDeLaSuma({ ...valores, id: 13 }, planta, 'planta'),
-      '3,5 horas. En octubre llevás 11 horas: 1 franco compensatorio para usar en diciembre.');
+      '3,5 horas. En octubre llevás 11 horas: 1 franco compensatorio para cargar en diciembre.');
     // Sin llegar a 7 horas, sin francos
     assert.equal(M.textoDeLaSuma({ id: null, fecha: '2026-07-20', desde: '18:00', hasta: '19:00' }, planta, 'planta'),
       '1 hora. En julio llevás 6 horas.');
@@ -3568,15 +3572,15 @@ describe('los formularios: lo puro', () => {
     // dice su propia suma (htmlDeLaBandaDeLaPlanilla), así que textoDeLaSuma ya no tiene la rama de contrato (Ruling 8)
     // La primera del mes (un mes sin fila en la tabla cuenta 0 horas antes de esta carga): también dice lo que lleva y lo que da
     assert.equal(M.textoDeLaSuma({ id: null, fecha: '2026-05-15', desde: '09:00', hasta: '17:00' }, planta, 'planta'),
-      '8 horas. En mayo llevás 8 horas: 1 franco compensatorio para usar en julio.');
+      '8 horas. En mayo llevás 8 horas: 1 franco compensatorio para cargar en julio.');
     assert.equal(M.textoDeLaSuma({ ...valores, fecha: '2026-11-03' }, planta, 'planta'), '3,5 horas. En noviembre llevás 3,5 horas.');
     // Un mes que ya tiene horas en la tabla: las 14 de agosto, más estas 8
     assert.equal(M.textoDeLaSuma({ id: null, fecha: '2026-08-15', desde: '09:00', hasta: '17:00' }, planta, 'planta'),
-      '8 horas. En agosto llevás 22 horas: 3 francos compensatorios para usar en octubre.');
+      '8 horas. En agosto llevás 22 horas: 3 francos compensatorios para cargar en octubre.');
     // Con la tabla vacía del año (ninguna cargada), igual
     const vacia = { ...planta, meses: [], dias_por_mes: {} };
     assert.equal(M.textoDeLaSuma({ id: null, fecha: '2026-08-15', desde: '09:00', hasta: '17:00' }, vacia, 'planta'),
-      '8 horas. En agosto llevás 8 horas: 1 franco compensatorio para usar en octubre.');
+      '8 horas. En agosto llevás 8 horas: 1 franco compensatorio para cargar en octubre.');
     // Una fecha de otro año que el de la tabla cargada, o sin tabla: solo las horas; un horario que no sirve, nada
     assert.equal(M.textoDeLaSuma({ ...valores, fecha: '2027-01-05' }, planta, 'planta'), '3,5 horas.');
     assert.equal(M.textoDeLaSuma(valores, { ...planta, anio: null }, 'planta'), '3,5 horas.');
@@ -3584,7 +3588,7 @@ describe('los formularios: lo puro', () => {
     assert.equal(M.textoDeLaSuma({ ...valores, hasta: '19:00' }, planta, 'planta'), '');
     // Pasa la medianoche: cuenta en el día en que empezó
     assert.equal(M.textoDeLaSuma({ ...valores, desde: '22:00', hasta: '01:30' }, planta, 'planta'),
-      '3,5 horas. En octubre llevás 14 horas: 2 francos compensatorios para usar en diciembre.');
+      '3,5 horas. En octubre llevás 14 horas: 2 francos compensatorios para cargar en diciembre.');
   });
 
   it('las horas extras: los valores de un día de la tabla, los errores y el cuerpo', () => {
@@ -3605,6 +3609,19 @@ describe('los formularios: lo puro', () => {
       `Vacaciones del 03/11 al 09/11/2026 («${MALICIOSO}»). También se anula en Configuración → Licencias.`);
     const [dia] = horasDe(PLANTA).dias_por_mes['2026-10'];
     assert.equal(M.textoDeConfirmacion({ ...dia, nota: 'Cierre' }), 'Horas extras del Jue 22/10, de 19:00 a 22:00 («Cierre»).');
+  });
+
+  it('la confirmación de un franco con su plazo vencido: el aviso del servidor, al final, después de lo de Configuración', () => {
+    const [fila] = licenciasDe(PLANTA).licencias;
+    const aviso = 'Si lo borrás, no se puede volver a cargar: el plazo para cargarlo fue hasta el 31/12/2026. Para cambiar el día, corregilo.';
+    const franco = { ...fila, tipo_nombre: 'Franco compensatorio', fechas_texto: '20/01/2027', borrar_aviso: aviso };
+    assert.equal(M.textoDeConfirmacion(franco), `Franco compensatorio del 20/01/2027. ${aviso}`);
+    assert.equal(M.textoDeConfirmacion({ ...franco, nota: 'Cierre', en_configuracion: { licencia_id: 40, autorizado_id: null } }),
+      `Franco compensatorio del 20/01/2027 («Cierre»). También se anula en Configuración → Licencias. ${aviso}`);
+    // Sin la clave o vacía, lo de siempre; un texto que no es texto, tampoco
+    assert.equal(M.textoDeConfirmacion({ ...franco, borrar_aviso: '' }), 'Franco compensatorio del 20/01/2027.');
+    assert.equal(M.textoDeConfirmacion({ ...franco, borrar_aviso: undefined }), 'Franco compensatorio del 20/01/2027.');
+    assert.equal(M.textoDeConfirmacion({ ...franco, borrar_aviso: null }), 'Franco compensatorio del 20/01/2027.');
   });
 });
 
@@ -5466,7 +5483,7 @@ describe('los formularios en la página (DOM falso)', () => {
     await pagina.escribir('mh-fecha', '2026-10-28');
     await pagina.escribir('mh-desde', '19:00');
     await pagina.escribir('mh-hasta', '22:30');
-    assert.equal(pagina.el('mh-suma').textContent, '3,5 horas. En octubre llevás 14 horas: 2 francos compensatorios para usar en diciembre.');
+    assert.equal(pagina.el('mh-suma').textContent, '3,5 horas. En octubre llevás 14 horas: 2 francos compensatorios para cargar en diciembre.');
     const horas = pagina.pedidosA('GET', '/api/mi-espacio/horas-extras').length;
     await pagina.tocar(pagina.el('mh-guardar'));
     assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/horas-extras')[0].cuerpo,
@@ -11516,36 +11533,39 @@ describe('mi-espacio.html: los estilos de la agenda', () => {
 // y 3.6), el error de días debajo de «Hasta» (3.3), «Vence pronto» sin el botón cuando no hay días libres (3.7), las horas de
 // franquicia que se pierden en «El resto» (3.6) y el número de un tramo de un solo día en la regla (3.9)
 
-// Octubre sin ningún día libre: las licencias que faltaban cubren todos sus días hábiles (el franco de octubre se queda sin día)
+// Octubre y noviembre sin ningún día libre: las licencias que faltaban cubren todos los días hábiles de la ventana del franco que
+// se carga en octubre, de las horas de agosto, del 01/10 al 30/11 (se queda sin día)
 const OCTUBRE_SIN_DIAS_LIBRES = conLicencias(PLANTA.estado, licencia(100, 'medica', '2026-10-05', '2026-10-14'),
   licencia(101, 'medica', '2026-10-16', '2026-10-22'),
-  licencia(102, 'familiar', '2026-10-26', '2026-10-30'), licencia(103, 'familiar', '2026-09-30'));
+  licencia(102, 'familiar', '2026-10-26', '2026-10-30'), licencia(103, 'familiar', '2026-09-30'),
+  licencia(104, 'familiar', '2026-11-02', '2026-11-30'));
 // De hoy al 31/12, ningún día libre: las 25 horas de franquicia que quedan no entran en ningún día
 const HASTA_FIN_DE_ANIO_OCUPADO = conLicencias(PLANTA.estado, licencia(110, 'medica', '2026-10-26', '2026-11-02'),
   licencia(111, 'familiar', '2026-11-10', '2026-12-11'), licencia(112, 'medica', '2026-12-14', '2026-12-31'));
 // Dos días de la licencia 2024 cargados en diciembre: queda 1, un tramo de un solo día entre 48
 const UNO_DE_LA_2024 = conLicencias(PLANTA.estado, licencia(101, 'vacaciones', '2026-12-14', '2026-12-15'));
-// Una médica que ocupa todos los días libres de diciembre: el franco de diciembre se queda sin días (un aviso que no frena)
-const MEDICA_DE_DICIEMBRE = Object.freeze({ tipo: 'medica', desde: '2026-12-01', hasta: '2026-12-31' });
-const FRANCO_SIN_DIAS = 'Tu franco de diciembre se queda sin días libres: vence el 31/12/2026.';
+// Una médica que ocupa todos los días libres de diciembre y de enero: el franco que se carga en diciembre, de las horas de octubre
+// (su día va del 01/12 al 31/01), se queda sin días (un aviso que no frena)
+const MEDICA_DE_DICIEMBRE_Y_ENERO = Object.freeze({ tipo: 'medica', desde: '2026-12-01', hasta: '2027-01-31' });
+const FRANCO_SIN_DIAS = 'Tu franco de octubre se queda sin días libres: se usa hasta el 31/01/2027.';
 // Unas vacaciones que van más allá de lo que alcanza: el error es del «Hasta»
 const VACACIONES_DE_MAS = Object.freeze({ tipo: 'vacaciones', desde: '2026-11-23', hasta: '2027-03-31' });
 const NO_ALCANZAN = 'No te alcanzan los días habilitados: esta licencia puede llegar hasta el 25/01/2027.';
 
 describe('las vacaciones al cargar: lo nuevo del servidor, en la página', () => {
   it('el cálculo: cada aviso del servidor en su párrafo, después del texto de hoy, escapado; sin avisos, como antes', () => {
-    const { error, vista } = respuestaDelCalculo(MEDICA_DE_DICIEMBRE);
+    const { error, vista } = respuestaDelCalculo(MEDICA_DE_DICIEMBRE_Y_ENERO);
     assert.equal(error, null);
     assert.deepEqual(vista.avisos, [FRANCO_SIN_DIAS]);
     assert.equal(M.htmlDelCalculo({ error, vista, paso: null }, 'medica'),
-      `<b>21 días hábiles de 31 corridos.</b> Te quedan 1 de 25.<p class="me-calculo-aviso">${FRANCO_SIN_DIAS}</p>`);
+      `<b>41 días hábiles de 62 corridos.</b> Te quedan 1 de 25.<p class="me-calculo-aviso">${FRANCO_SIN_DIAS}</p>`);
     // Varios, cada uno en el suyo y en su orden; lo que no es un texto con algo no va
     const varios = M.htmlDelCalculo({ vista: { ...vista, avisos: [FRANCO_SIN_DIAS, MALICIOSO, '', '  ', 7, null] } }, 'medica');
     assert.ok(varios.endsWith(`Te quedan 1 de 25.<p class="me-calculo-aviso">${FRANCO_SIN_DIAS}</p><p class="me-calculo-aviso">${ESCAPADO}</p>`));
     assert.ok(!varios.includes('<img'));
     // Sin avisos (la lista vacía, sin la clave o algo que no es una lista), lo de antes
     for (const avisos of [[], undefined, null, 'x', { 0: FRANCO_SIN_DIAS }]) {
-      assert.equal(M.htmlDelCalculo({ vista: { ...vista, avisos } }, 'medica'), '<b>21 días hábiles de 31 corridos.</b> Te quedan 1 de 25.',
+      assert.equal(M.htmlDelCalculo({ vista: { ...vista, avisos } }, 'medica'), '<b>41 días hábiles de 62 corridos.</b> Te quedan 1 de 25.',
         JSON.stringify(avisos));
     }
     // Las vacaciones con su reparto: los avisos van después de todo (el reparto, lo que queda y lo de antes del arranque)
@@ -11564,13 +11584,15 @@ describe('las vacaciones al cargar: lo nuevo del servidor, en la página', () =>
     const resumen = resumenDel(PLANTA, { estado: OCTUBRE_SIN_DIAS_LIBRES });
     const [franco] = resumen.vence_pronto;
     assert.equal(franco.accion, null);
-    assert.equal(franco.sin_dias_libres, 'No te quedan días libres este mes para usarlo.');
+    assert.equal(franco.sin_dias_libres, 'No te quedan días libres hasta el 30/11/2026 para usarlo.');
     const html = M.htmlDeVencePronto(resumen.vence_pronto);
     const [primera] = filasDe(html);
-    assert.equal(primera.html, '<span class="me-talon" aria-hidden="true"><b>30</b>oct</span><div class="me-entrada-cuerpo">'
-      + '<b id="me-vence-0">1 franco compensatorio de octubre</b><span class="me-entrada-texto">Vence el viernes 30/10, en 4 días.</span>'
-      + '<p class="me-entrada-sin-dias">No te quedan días libres este mes para usarlo.</p></div>');
-    assert.equal(primera.texto, '30 oct 1 franco compensatorio de octubre Vence el viernes 30/10, en 4 días. No te quedan días libres este mes para usarlo.');
+    assert.equal(primera.html, '<span class="me-talon" aria-hidden="true"><b>31</b>oct</span><div class="me-entrada-cuerpo">'
+      + '<b id="me-vence-0">1 franco compensatorio de agosto</b><span class="me-entrada-texto">Cargalo hasta el sábado 31/10, en 5 días. '
+      + 'Se usa hasta el 30/11/2026.</span>'
+      + '<p class="me-entrada-sin-dias">No te quedan días libres hasta el 30/11/2026 para usarlo.</p></div>');
+    assert.equal(primera.texto, '31 oct 1 franco compensatorio de agosto Cargalo hasta el sábado 31/10, en 5 días. Se usa hasta el 30/11/2026. '
+      + 'No te quedan días libres hasta el 30/11/2026 para usarlo.');
     // Ningún botón vacío: solo los de las otras dos, cada uno con su título
     assert.deepEqual(botonesDe(html).map(({ atributos, texto }) => [texto, atributos['data-tipo'], atributos['aria-describedby']]),
       [['Cargar franquicia', 'franquicia', 'me-vence-1'], ['Cargar vacaciones', 'vacaciones', 'me-vence-2']]);
@@ -11652,9 +11674,9 @@ describe('las vacaciones al cargar: «Cargar licencia» en la página (DOM falso
   it('con avisos y sin error, el cálculo los muestra y «Guardar» sigue habilitado: un aviso no frena el guardado', async () => {
     const pagina = montarPagina({ responder: conFormularios() });
     await pagina.iniciar();
-    await cargarLicencia(pagina, MEDICA_DE_DICIEMBRE);
+    await cargarLicencia(pagina, MEDICA_DE_DICIEMBRE_Y_ENERO);
     assert.equal(pagina.el('ml-calculo').innerHTML,
-      `<b>21 días hábiles de 31 corridos.</b> Te quedan 1 de 25.<p class="me-calculo-aviso">${FRANCO_SIN_DIAS}</p>`);
+      `<b>41 días hábiles de 62 corridos.</b> Te quedan 1 de 25.<p class="me-calculo-aviso">${FRANCO_SIN_DIAS}</p>`);
     assert.equal(pagina.el('ml-calculo').hidden, false);
     assert.equal(pagina.el('ml-guardar').disabled, false);
     assert.equal(pagina.el('ml-error').hidden, true);
@@ -11662,7 +11684,7 @@ describe('las vacaciones al cargar: «Cargar licencia» en la página (DOM falso
     await pagina.tocar(pagina.el('ml-guardar'));
     await pagina.esperar();
     assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/licencias').map(({ cuerpo }) => cuerpo),
-      [{ ...MEDICA_DE_DICIEMBRE, mostrar: true, nota: '' }]);
+      [{ ...MEDICA_DE_DICIEMBRE_Y_ENERO, mostrar: true, nota: '' }]);
     assert.equal(pagina.el('modal-licencia-titulo').textContent, 'Licencia cargada');
   });
 });

@@ -499,6 +499,8 @@ describe('database/schema.sql', () => {
       'mi_espacio_licencias.horas decimal(3,1) null=YES default=NULL key=',
       // La parte de horas que sale de las horas acumuladas de contrato (spec 2026-11-03-mi-espacio-horas-acumuladas, 6)
       'mi_espacio_licencias.horas_acumuladas decimal(3,1) null=YES default=NULL key=',
+      // El mes de las horas extras de un franco, 'AAAA-MM' (spec 2026-12-14-mi-espacio-franco-plazo, 5)
+      'mi_espacio_licencias.mes_horas char(7) null=YES default=NULL key=',
       // «Mostrar a mis compañeros»
       'mi_espacio_licencias.mostrar tinyint(1) null=NO default=1 key=',
       'mi_espacio_licencias.nota varchar(200) null=YES default=NULL key=',
@@ -2375,6 +2377,7 @@ describe('migracion-mi-espacio.sql', () => {
   const MIGRACION_RESTITUCIONES = 'migracion-mi-espacio-restituciones.sql';
   const ROLLBACK_RESTITUCIONES = 'rollback-mi-espacio-restituciones.sql';
   const MIGRACION_ACUMULADAS = 'migracion-mi-espacio-horas-acumuladas.sql';
+  const MIGRACION_FRANCO_PLAZO = 'migracion-mi-espacio-franco-plazo.sql';
   // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
   const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
   // Sin los comentarios: lo que de verdad se ejecuta
@@ -2451,9 +2454,11 @@ describe('migracion-mi-espacio.sql', () => {
     assert.ok(!anterior.some(esDeLasTablas), 'la base de partida ya tiene las tablas');
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION));
-    // Y lo que se le sumó después: el tipo 'restituidos', las tablas de los días restituidos y las horas acumuladas
+    // Y lo que se le sumó después: el tipo 'restituidos', las tablas de los días restituidos, las horas acumuladas y el mes de
+    // las horas de un franco
     await root.query(sql(MIGRACION_RESTITUCIONES));
     await root.query(sql(MIGRACION_ACUMULADAS));
+    await root.query(sql(MIGRACION_FRANCO_PLAZO));
     assert.deepEqual(await columnas(root, BASE_MI_ESPACIO), await columnas(root, BASE_TEMPORAL));
     // Y también las claves foráneas, los índices, el motor y la colación, que las columnas no muestran
     assert.deepEqual(await clavesAjenasDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
@@ -2479,10 +2484,11 @@ describe('migracion-mi-espacio.sql', () => {
       `SELECT id, usuario_id, DATE_FORMAT(desde, '%Y-%m-%d') AS desde, DATE_FORMAT(hasta, '%Y-%m-%d') AS hasta, anulada
        FROM \`${BASE_MI_ESPACIO}\`.usuarios_licencias`);
     assert.deepEqual(licencias.map(l => ({ ...l })), [{ id: oficial, usuario_id: usuario, desde: '2026-11-03', hasta: '2026-11-05', anulada: 0 }]);
-    // Las dos migraciones vuelven a dejar exactamente la estructura de schema.sql
+    // Las migraciones vuelven a dejar exactamente la estructura de schema.sql
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION_RESTITUCIONES));
     await root.query(sql(MIGRACION_ACUMULADAS));
+    await root.query(sql(MIGRACION_FRANCO_PLAZO));
     assert.deepEqual(await columnas(root, BASE_MI_ESPACIO), await columnas(root, BASE_TEMPORAL));
     assert.deepEqual(await clavesAjenasDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
     assert.deepEqual(await indicesDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await indicesDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
@@ -3284,6 +3290,165 @@ describe('migracion-mi-espacio-horas-acumuladas.sql', () => {
     await root.query(sql(MIGRACION));
     await comoSchema();
     assert.deepEqual((await licencias()).map(f => [f.desde, f.horas_acumuladas]), [['2027-02-02', null], ['2027-02-03', null]]);
+  });
+});
+
+// El plazo nuevo del franco compensatorio de planta (spec 2026-12-14-mi-espacio-franco-plazo, 5 y 11): la columna mes_horas de
+// mi_espacio_licencias, el mes de las horas de un franco. La migración y su vuelta atrás, sobre una base descartable creada con
+// schema.sql
+describe('migracion-mi-espacio-franco-plazo.sql', () => {
+  const BASE_FRANCO = 'rpad_schema_mi_espacio_franco_plazo_test';
+  const MIGRACION = 'migracion-mi-espacio-franco-plazo.sql';
+  const ROLLBACK = 'rollback-mi-espacio-franco-plazo.sql';
+  const COLUMNA = 'mi_espacio_licencias.mes_horas';
+  const TABLAS = ['mi_espacio_licencias'];
+  // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
+  const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
+  // Sin los comentarios: lo que de verdad se ejecuta
+  const codigo = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('--')).join('\n');
+  const cabecera = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.startsWith('--')).join('\n');
+  const sentencias = (archivo) => codigo(archivo).split(';').map(s => s.trim()).filter(Boolean);
+  const enLaBase = (tabla) => `\`${BASE_FRANCO}\`.\`${tabla}\``;
+  const esLoNuevo = (c) => c.startsWith(`${COLUMNA} `);
+  // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main): sin la columna
+  const crearBase = async ({ conLoNuevo }) => {
+    await root.query(`DROP DATABASE IF EXISTS \`${BASE_FRANCO}\``);
+    await root.query(`CREATE DATABASE \`${BASE_FRANCO}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await root.query(`USE \`${BASE_FRANCO}\``);
+    await root.query(fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8'));
+    if (!conLoNuevo) await root.query('ALTER TABLE mi_espacio_licencias DROP COLUMN mes_horas');
+  };
+  // Una persona de planta (inventada)
+  const cargarPersona = async () => {
+    const [{ insertId }] = await root.query(
+      `INSERT INTO ${enLaBase('usuarios')} (username, password_hash, nombre_completo, email, rol, vinculo) VALUES ('t_editor', 'x', 'Rocío Ibarra', 't_editor@rpad.test', 'editor', 'planta_permanente')`);
+    return insertId;
+  };
+  // Dos francos, como los escribe el código de antes (sin nombrar la columna)
+  const cargarFrancosDeAntes = (usuario) => root.query(
+    `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta) VALUES (?, 'franco', '2026-12-14', '2026-12-14'), (?, 'franco', '2026-12-15', '2026-12-15')`,
+    [usuario, usuario]);
+  const licencias = async () => (await root.query(
+    `SELECT DATE_FORMAT(desde, '%Y-%m-%d') AS desde, tipo, mes_horas, activo
+     FROM ${enLaBase('mi_espacio_licencias')} ORDER BY desde`))[0].map(f => ({ ...f }));
+  // La fecha de guardado de cada una (la de las notas), que se lee también sin la columna
+  const guardadas = async () => (await root.query(
+    `SELECT DATE_FORMAT(desde, '%Y-%m-%d') AS desde, DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS guardada
+     FROM ${enLaBase('mi_espacio_licencias')} ORDER BY desde`))[0].map(f => ({ ...f }));
+  // La misma estructura que schema.sql: las columnas, en su orden, y también las claves foráneas, los índices, el motor y la
+  // colación de la tabla, que las columnas no muestran
+  const comoSchema = async () => {
+    assert.deepEqual(await columnas(root, BASE_FRANCO), await columnas(root, BASE_TEMPORAL));
+    assert.deepEqual(await clavesAjenasDe(root, BASE_FRANCO, TABLAS), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await indicesDe(root, BASE_FRANCO, TABLAS), await indicesDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await motoresDe(root, BASE_FRANCO, TABLAS), await motoresDe(root, BASE_TEMPORAL, TABLAS));
+  };
+
+  after(async () => {
+    await root?.query(`DROP DATABASE IF EXISTS \`${BASE_FRANCO}\``);
+  });
+
+  it('se pega tal cual en phpMyAdmin: sin DELIMITER ni USE, y la migración solo agrega (nada de UPDATE, DROP, RENAME ni CHECK)', () => {
+    assert.doesNotMatch(codigo(MIGRACION), /\b(DELIMITER|USE|UPDATE|DROP|RENAME|CHECK)\b/i);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DELIMITER|USE)\b/i);
+    // Los acentos de los comentarios llegan bien desde phpMyAdmin
+    assert.match(codigo(MIGRACION), /^SET NAMES utf8mb4;/);
+    assert.match(codigo(ROLLBACK), /^SET NAMES utf8mb4;/);
+    // Lo único que se ejecuta, además de SET NAMES: la columna, si todavía no está, después de horas_acumuladas
+    const lista = sentencias(MIGRACION);
+    assert.equal(lista.length, 2, lista.join('\n---\n'));
+    assert.match(lista[1],
+      /^ALTER TABLE `mi_espacio_licencias` ADD COLUMN IF NOT EXISTS `mes_horas` char\(7\) DEFAULT NULL AFTER `horas_acumuladas`$/);
+  });
+
+  it('las cabeceras dicen la spec, el orden, que es obligatoria, que se puede repetir y cómo se deshace; el rollback, qué se pierde y cómo listarlo', () => {
+    assert.match(cabecera(MIGRACION), /docs\/superpowers\/specs\/2026-12-14-mi-espacio-franco-plazo-design\.md/);
+    assert.match(cabecera(MIGRACION), /Solo agrega/);
+    // El código anterior anda con la columna, y lo ya cargado queda en NULL y se lee con la regla anterior
+    assert.match(cabecera(MIGRACION), /el código anterior sigue funcionando/);
+    assert.match(cabecera(MIGRACION), /queda en NULL/);
+    assert.match(cabecera(MIGRACION), /mes de su día\s+(--\s+)?menos dos/);
+    // Sin UPDATE, para no mover la fecha de las notas
+    assert.match(cabecera(MIGRACION), /updated_at/);
+    assert.match(cabecera(MIGRACION), /ORDEN: correr ANTES de subir el código nuevo, después de migracion-mi-espacio-horas-acumuladas\.sql/);
+    assert.match(cabecera(MIGRACION), /Es obligatoria/);
+    assert.match(cabecera(MIGRACION), /estadosDe/);
+    assert.match(cabecera(MIGRACION), /Se puede volver a correr/);
+    assert.match(cabecera(MIGRACION), /Para deshacer: rollback-mi-espacio-franco-plazo\.sql/);
+    assert.match(cabecera(MIGRACION), /SHOW COLUMNS FROM mi_espacio_licencias LIKE 'mes_horas'/);
+    assert.match(cabecera(ROLLBACK), /migracion-mi-espacio-franco-plazo\.sql/);
+    assert.match(cabecera(ROLLBACK), /ORDEN: primero volver a subir los archivos anteriores y hacer Restart; después correr esto/);
+    // Lo que se pierde, dicho con su nombre, y la consulta para listar los francos que cambian de cuenta
+    assert.match(cabecera(ROLLBACK), /se pierde de qué mes son las horas de\s+(--\s+)?cada franco/);
+    assert.match(cabecera(ROLLBACK),
+      /SELECT id, usuario_id, desde, mes_horas FROM mi_espacio_licencias WHERE tipo = 'franco' AND activo = 1 AND mes_horas IS NOT NULL AND mes_horas <> DATE_FORMAT\(DATE_SUB\(desde, INTERVAL 2 MONTH\), '%Y-%m'\);/);
+    // Y si también se deshacen las horas acumuladas, esto va antes
+    assert.match(cabecera(ROLLBACK), /rollback-mi-espacio-horas-acumuladas\.sql/);
+    assert.match(cabecera(ROLLBACK), /Se puede volver a correr/);
+  });
+
+  it('el rollback solo saca la columna: no borra tablas ni toca las licencias, usuarios ni ninguna otra', () => {
+    const lista = sentencias(ROLLBACK);
+    assert.equal(lista.length, 2, lista.join('\n---\n'));
+    assert.match(lista[1], /^ALTER TABLE `mi_espacio_licencias` DROP COLUMN IF EXISTS `mes_horas`$/);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DROP TABLE|DELETE|UPDATE|TRUNCATE|INSERT|RENAME)\b/i);
+  });
+
+  it('la columna está en schema.sql y en la base del .env, justo después de horas_acumuladas, una sola vez', async () => {
+    const esperada = `${COLUMNA} char(7) null=YES default=NULL key=`;
+    for (const base of [BASE_TEMPORAL, process.env.DB_NAME]) {
+      const deLaTabla = (await columnas(root, base)).filter(c => c.startsWith('mi_espacio_licencias.'));
+      assert.deepEqual(deLaTabla.filter(esLoNuevo), [esperada], `${base}\n${deLaTabla.join('\n')}`);
+      const posicion = (columna) => deLaTabla.findIndex(c => c.startsWith(`mi_espacio_licencias.${columna} `));
+      assert.equal(posicion('mes_horas'), posicion('horas_acumuladas') + 1, `${base}\n${deLaTabla.join('\n')}`);
+    }
+  });
+
+  it('desde la estructura de main deja la de schema.sql, se puede repetir y lo ya cargado queda en NULL, con el mismo updated_at', async () => {
+    await crearBase({ conLoNuevo: false });
+    assert.ok(!(await columnas(root, BASE_FRANCO)).some(esLoNuevo), 'la base de partida ya tiene la columna');
+    const usuario = await cargarPersona();
+    await cargarFrancosDeAntes(usuario);
+    // Una fecha de guardado vieja y conocida, para ver que la migración no la mueve (es la fecha de las notas)
+    await root.query(`UPDATE ${enLaBase('mi_espacio_licencias')} SET updated_at = '2026-12-01 10:00:00'`);
+    const antes = await guardadas();
+    assert.deepEqual(antes.map(f => f.guardada), ['2026-12-01 10:00:00', '2026-12-01 10:00:00']);
+    await root.query(sql(MIGRACION));
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.equal((await columnas(root, BASE_FRANCO)).filter(esLoNuevo).length, 1);
+    // Lo que había, sin mes de las horas y con la misma fecha de guardado
+    assert.deepEqual(await guardadas(), antes);
+    assert.deepEqual((await licencias()).map(f => [f.desde, f.tipo, f.mes_horas, f.activo]),
+      [['2026-12-14', 'franco', null, 1], ['2026-12-15', 'franco', null, 1]]);
+    // Lo que escribe el código de antes con la columna puesta (sin nombrarla) también queda en NULL
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta) VALUES (?, 'franco', '2026-12-16', '2026-12-16')`,
+      [usuario]);
+    assert.equal((await licencias()).at(-1).mes_horas, null);
+    // La columna guarda un mes 'AAAA-MM'
+    await root.query(`UPDATE ${enLaBase('mi_espacio_licencias')} SET mes_horas = '2026-10' WHERE desde = '2026-12-14'`);
+    assert.equal((await licencias())[0].mes_horas, '2026-10');
+  });
+
+  it('el rollback se puede repetir, saca la columna sin borrar las licencias, y la migración la recupera con todo en NULL', async () => {
+    await crearBase({ conLoNuevo: true });
+    const usuario = await cargarPersona();
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta, mes_horas) VALUES (?, 'franco', '2027-01-20', '2027-01-20', '2026-10'), (?, 'franco', '2026-12-15', '2026-12-15', NULL)`,
+      [usuario, usuario]);
+    await root.query(sql(ROLLBACK));
+    await root.query(sql(ROLLBACK));
+    // La estructura de main: la de schema.sql sin la columna
+    const deMain = (await columnas(root, BASE_TEMPORAL)).filter(c => !esLoNuevo(c));
+    assert.deepEqual(await columnas(root, BASE_FRANCO), deMain);
+    const [quedan] = await root.query(
+      `SELECT DATE_FORMAT(desde, '%Y-%m-%d') AS desde, tipo FROM ${enLaBase('mi_espacio_licencias')} ORDER BY desde`);
+    assert.deepEqual(quedan.map(f => ({ ...f })), [{ desde: '2026-12-15', tipo: 'franco' }, { desde: '2027-01-20', tipo: 'franco' }]);
+    // La migración vuelve a dejar exactamente la estructura de schema.sql, con los dos sin mes de las horas
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.deepEqual((await licencias()).map(f => [f.desde, f.mes_horas]), [['2026-12-15', null], ['2027-01-20', null]]);
   });
 });
 

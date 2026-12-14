@@ -22,7 +22,7 @@ import {
   AVISO_SIN_PERSONA_A_CARGO, textoSuperpuestaConConfiguracion, textoNoPaso, textoYaNoCubierta, textoEnConfiguracion,
   textoUnida, textoSigueEnConfiguracion, TEXTO_TAMBIEN_EN_CONFIGURACION, TEXTO_NO_SE_COPIA,
   TEXTO_ANULADA_EN_CONFIGURACION, TEXTO_NO_DIA_ENTERO, textoRevisalaEnConfiguracion, textoDesdeDeLosRestituidos,
-  textoSinHorasAFavor, textoQuedanAcumuladas, nombreDelMes
+  textoSinHorasAFavor, textoQuedanAcumuladas, nombreDelMes, textoSinFranco, textoVentanaDelFranco
 } from '../services/miEspacioReglas.js';
 import { MENSAJES_NOTA } from '../services/miEspacioNota.js';
 import { diaDeLaSemana } from '../services/feriadosReglas.js';
@@ -2169,13 +2169,14 @@ describe('las horas extras', () => {
 
   it('borrar unas horas extras deja un faltante, sin frenar (corregirlas, tampoco)', async () => {
     await listoParaCargar('adminA');
-    // El franco del lunes q(0) sale de las 7 horas extras de dos meses antes
+    // El franco del lunes q(0), cargado sin el mes de sus horas, sale de las 7 horas extras de dos meses antes (el respaldo de
+    // mesHorasDe); el faltante dice el mes de las horas (spec 2026-12-14-mi-espacio-franco-plazo, 6.3)
     const mesDeUso = q(0).slice(0, 7);
     const trabajado = `${mesMas(mesDeUso, -2)}-10`;
     const id = await conHorasExtras('adminA', { fecha: trabajado, desde: '14:00:00', hasta: '21:00:00' });
     await conLicencia('adminA', { tipo: 'franco', desde: q(0) });
     assert.deepEqual(await faltantesDe('adminA'), []);
-    const faltante = `Revisá tus francos de ${mesEnFrase(mesDeUso)}: cargaste 1 y no corresponde ninguno.`;
+    const faltante = `Revisá tus francos de ${mesEnFrase(mesMas(mesDeUso, -2))}: cargaste 1 y no corresponde ninguno.`;
 
     const corregida = await api.put(`/mi-espacio/horas-extras/${id}`, { fecha: trabajado, desde: '14:00', hasta: '20:00' },
       como('adminA'));
@@ -2715,7 +2716,8 @@ describe('la lectura (services/miEspacioDatos.js)', () => {
 
     const estado = await datos.estadoDe(usuarios.adminA.id);
     const licencia = (id, tipo, desde, hasta, horas, nota = null, horas_acumuladas = null) => ({
-      id, tipo, desde, hasta, horas, horas_acumuladas, mostrar: 1, nota, licencia_oficial_id: null, oficial: null, sin_pasar: null
+      id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas: null, mostrar: 1, nota, licencia_oficial_id: null, oficial: null,
+      sin_pasar: null
     });
     assert.deepEqual(estado, {
       modalidad: 'planta',
@@ -4680,5 +4682,150 @@ describe('las horas a favor con horas acumuladas (spec 2026-11-03-mi-espacio-hor
     assert.equal(res.status, 404);
     assert.deepEqual(res.body, NO_ENCONTRADA);
     assert.deepEqual(await lasHorasDe('editor'), [[7, 0.5]]);
+  });
+});
+
+// El plazo nuevo del franco compensatorio de planta (spec 2026-12-14-mi-espacio-franco-plazo, 5, 7 y 13): un franco se carga
+// dentro de M+2 y su día va del 1 de M+2 al último día de M+3. El mes de sus horas, `mes_horas`, lo escribe el servidor al
+// cargarlo (el mes de hoy menos dos) y una corrección no lo cambia; uno que llega en el cuerpo no se lee. Lo de hoy va por HTTP,
+// con fechas relativas a hoy; lo de un día fijo, por el controlador (mock.timers: el servidor de prueba no tiene el reloj
+// falso). La persona es adminA (inventada), de planta permanente
+describe('el plazo del franco: el mes de sus horas', () => {
+  // El mes de las horas de cada licencia de adminA, como quedó en la base: [id, tipo, desde, mes_horas]
+  const mesesGuardados = async (clave = 'adminA') => (await query(
+    `SELECT id, tipo, DATE_FORMAT(desde, '%Y-%m-%d') AS desde, mes_horas
+     FROM mi_espacio_licencias WHERE usuario_id = ? AND activo = 1 ORDER BY id`,
+    [usuarios[clave].id])).map(f => [f.id, f.tipo, f.desde, f.mes_horas]);
+  // 7 horas extras al 100 % el día 10 de un mes 'AAAA-MM': un franco
+  const conUnFrancoDe = (mes, clave = 'adminA') =>
+    conHorasExtras(clave, { fecha: `${mes}-10`, desde: '14:00:00', hasta: '21:00:00' });
+
+  describe('con el reloj de verdad', () => {
+    const MES_DE_HOY = hoy.slice(0, 7);
+    // Las horas de un franco que hoy se carga: las del mes de hoy menos dos
+    const MES_HORAS = mesMas(MES_DE_HOY, -2);
+    // Los dos primeros días hábiles después de hoy (la tabla de feriados está vacía): caen siempre en el mes de hoy o en el
+    // siguiente, dentro de la ventana, que va del 1 del mes de hoy al último día del siguiente
+    const habilDespuesDe = (fecha) => {
+      let otro = sumarDias(fecha, 1);
+      while (!esDiaHabil(otro)) otro = sumarDias(otro, 1);
+      return otro;
+    };
+    const DIA = habilDespuesDe(hoy);
+    const OTRO_DIA = habilDespuesDe(DIA);
+
+    it('un POST guarda el mes de hoy menos dos, aunque el cuerpo mande otro; un PUT no lo cambia; otro tipo, NULL', async () => {
+      await listoParaCargar('adminA');
+      await conUnFrancoDe(MES_HORAS);
+      const res = await api.post('/mi-espacio/licencias', { tipo: 'franco', desde: DIA, hasta: DIA, mes_horas: '2020-01' },
+        como('adminA'));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const id = res.body.data.id;
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', DIA, MES_HORAS]]);
+      // Corregirlo a otro día de su ventana, también mandando otro mes: el mismo
+      const corregido = await api.put(`/mi-espacio/licencias/${id}`,
+        { tipo: 'franco', desde: OTRO_DIA, hasta: OTRO_DIA, mes_horas: '2020-01' }, como('adminA'));
+      assert.equal(corregido.status, 200, JSON.stringify(corregido.body));
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', OTRO_DIA, MES_HORAS]]);
+      // Pasarlo a otro tipo lo deja sin mes de las horas
+      const medica = await api.put(`/mi-espacio/licencias/${id}`, { tipo: 'medica', desde: OTRO_DIA, hasta: OTRO_DIA },
+        como('adminA'));
+      assert.equal(medica.status, 200, JSON.stringify(medica.body));
+      assert.deepEqual(await mesesGuardados(), [[id, 'medica', OTRO_DIA, null]]);
+      // Y una carga de otro tipo, aunque el cuerpo mande un mes, también
+      const otra = await api.post('/mi-espacio/licencias', { tipo: 'familiar', desde: q(2), hasta: q(2), mes_horas: MES_HORAS },
+        como('adminA'));
+      assert.equal(otra.status, 201, JSON.stringify(otra.body));
+      assert.deepEqual((await mesesGuardados()).at(-1), [otra.body.data.id, 'familiar', q(2), null]);
+    });
+
+    it('un franco con el día fuera de su ventana, o sin francos de ese mes para cargar, da 400 en desde y no se guarda', async () => {
+      await listoParaCargar('adminA');
+      await conUnFrancoDe(MES_HORAS);
+      // Dos meses después del de hoy ya no es de la ventana (va del 1 del mes de hoy al último día del siguiente)
+      let fuera = `${mesMas(MES_DE_HOY, 2)}-15`;
+      while (!esDiaHabil(fuera)) fuera = sumarDias(fuera, 1);
+      const res = await api.post('/mi-espacio/licencias', { tipo: 'franco', desde: fuera, hasta: fuera }, como('adminA'));
+      assert.equal(res.status, 400, JSON.stringify(res.body));
+      assert.deepEqual(res.body, rechazo(textoVentanaDelFranco(MES_HORAS), 'desde'));
+      // El de su ventana entra; un segundo ya no tiene franco de ese mes
+      assert.equal((await api.post('/mi-espacio/licencias', { tipo: 'franco', desde: DIA, hasta: DIA }, como('adminA'))).status, 201);
+      const segundo = await api.post('/mi-espacio/licencias', { tipo: 'franco', desde: OTRO_DIA, hasta: OTRO_DIA }, como('adminA'));
+      assert.equal(segundo.status, 400, JSON.stringify(segundo.body));
+      assert.deepEqual(segundo.body, rechazo(textoSinFranco(MES_HORAS), 'desde'));
+      assert.equal((await mesesGuardados()).length, 1);
+    });
+  });
+
+  describe('con el reloj en un día fijo: el franco de octubre de 2026, cargado el 15/12 para el 20/01/2027', () => {
+    // Una ruta de un controlador como la pide adminA: { status, body }
+    const llamar = async (accion, { body = {}, params = {} } = {}) => {
+      const respuesta = { status(codigo) { this.codigo = codigo; return this; }, json(cuerpo) { this.cuerpo = cuerpo; } };
+      await accion({ user: { userId: usuarios.adminA.id, rol: PERSONAS.adminA[0] }, body, params, query: {} }, respuesta);
+      return { status: respuesta.codigo ?? 200, body: respuesta.cuerpo };
+    };
+    // Lo que se hace en un día fijo, a las 12:00 de Argentina
+    const enElDia = async (fecha, trabajo) => {
+      mock.timers.enable({ apis: ['Date'], now: new Date(`${fecha}T15:00:00Z`) });
+      try {
+        return await trabajo();
+      } finally {
+        mock.timers.reset();
+      }
+    };
+    const cargarEl = (fecha, body) => enElDia(fecha, () => llamar(controlador.cargarLicenciaMia, { body }));
+    const corregirEl = (fecha, id, body) =>
+      enElDia(fecha, () => llamar(controlador.corregirLicenciaMia, { body, params: { id: String(id) } }));
+    const franco = (desde) => ({ tipo: 'franco', desde, hasta: desde });
+    // Planta permanente con arranque el 02/11/2026 y 7 horas extras el miércoles 07/10/2026
+    const conOctubre = async () => {
+      await listoParaCargar('adminA', '2026-11-02');
+      await conHorasExtras('adminA', { fecha: '2026-10-07', desde: '14:00:00', hasta: '21:00:00' });
+    };
+
+    it('el 15/12 se carga para el 20/01/2027 con las horas de octubre, y la nota dice octubre', async () => {
+      await conOctubre();
+      const res = await cargarEl('2026-12-15', franco('2027-01-20'));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const id = res.body.data.id;
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', '2027-01-20', '2026-10']]);
+      const nota = await api.get(`/mi-espacio/licencias/${id}/nota`, como('adminA'));
+      assert.equal(nota.status, 200, JSON.stringify(nota.body));
+      assert.match(nota.body.data.html,
+        /el usufructo del franco compensatorio correspondiente a las horas extras realizadas en octubre de 2026, el día miércoles 20 de enero de 2027\./);
+      // El 01/02/2027 ya no es de la ventana de octubre
+      const fuera = await cargarEl('2026-12-15', franco('2027-02-01'));
+      assert.equal(fuera.status, 400, JSON.stringify(fuera.body));
+      assert.deepEqual(fuera.body, rechazo(textoVentanaDelFranco('2026-10'), 'desde'));
+    });
+
+    it('el 05/01/2027 se corrige al 22/01 y sigue siendo de octubre; al 01/02, 400; otro franco nuevo ya es de noviembre', async () => {
+      await conOctubre();
+      const { body: { data: { id } } } = await cargarEl('2026-12-15', franco('2027-01-20'));
+      const corregido = await corregirEl('2027-01-05', id, franco('2027-01-22'));
+      assert.equal(corregido.status, 200, JSON.stringify(corregido.body));
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', '2027-01-22', '2026-10']]);
+      const nota = await api.get(`/mi-espacio/licencias/${id}/nota`, como('adminA'));
+      assert.match(nota.body.data.html, /realizadas en octubre de 2026, el día viernes 22 de enero de 2027\./);
+      const fuera = await corregirEl('2027-01-05', id, franco('2027-02-01'));
+      assert.equal(fuera.status, 400, JSON.stringify(fuera.body));
+      assert.deepEqual(fuera.body, rechazo(textoVentanaDelFranco('2026-10'), 'desde'));
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', '2027-01-22', '2026-10']]);
+      // En enero, un franco nuevo es de las horas de noviembre, que no tiene
+      const nuevo = await cargarEl('2027-01-05', franco('2027-01-25'));
+      assert.equal(nuevo.status, 400, JSON.stringify(nuevo.body));
+      assert.deepEqual(nuevo.body, rechazo(textoSinFranco('2026-11'), 'desde'));
+    });
+
+    it('un franco cargado sin el mes de sus horas, corregido a otro mes, guarda el de su fecha guardada (Review Focus 1)', async () => {
+      await conOctubre();
+      // Como lo escribe el código anterior: sin mes_horas. Del 16/12/2026: con el respaldo, de octubre
+      const id = await conLicencia('adminA', { tipo: 'franco', desde: '2026-12-16' });
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', '2026-12-16', null]]);
+      // Corregido en enero al 20/01: sigue siendo de octubre (el respaldo del 16/12), no de noviembre (el del 20/01)
+      const corregido = await corregirEl('2027-01-05', id, franco('2027-01-20'));
+      assert.equal(corregido.status, 200, JSON.stringify(corregido.body));
+      assert.deepEqual(await mesesGuardados(), [[id, 'franco', '2027-01-20', '2026-10']]);
+    });
   });
 });

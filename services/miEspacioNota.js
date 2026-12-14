@@ -28,8 +28,8 @@ import { diasHabilesDe, diaDeLaSemana } from './feriadosReglas.js';
 import { esFechaIso, formatoCorto, formatoLargo } from './notasDigitalesCalendario.js';
 import { RENGLON_FIRMA_CONTRATADO, cargoEnTexto, escapeHtml } from './notasDigitalesContenido.js';
 import {
-  TIPOS_LICENCIA, MESES_HASTA_EL_FRANCO, MESES_HASTA_LAS_HORAS, mesMas, mesEnFrase, nombreDelMes, horasDeLaSalida,
-  TIPOS_CON_RESTITUIBLES, horasAcumuladasDe
+  TIPOS_LICENCIA, MESES_HASTA_LAS_HORAS, mesMas, mesEnFrase, nombreDelMes, horasDeLaSalida, TIPOS_CON_RESTITUIBLES,
+  horasAcumuladasDe, mesHorasDe
 } from './miEspacioReglas.js';
 
 // Los tipos que tienen nota: todos menos el uso autorizado (decisión del usuario, «por ahora»), en el orden de TIPOS_LICENCIA
@@ -132,13 +132,9 @@ const conElDia = (fecha) => `${diaDeLaSemana(fecha)} ${formatoLargo(fecha)}`;
 const cuandoEmpieza = (dias) =>
   (dias.length === 1 ? `el día ${conElDia(dias[0])}` : `a partir del día ${conElDia(dias[0])}`);
 
-// El mes de las horas extras, `meses` antes del de la fecha, cruzando el año: «octubre de 2026»; null si no se puede armar.
-// Los meses son los de miEspacioReglas.js: el franco, MESES_HASTA_EL_FRANCO (dos: el de diciembre sale de las de octubre); las
-// horas a favor, MESES_HASTA_LAS_HORAS (uno), que su cuerpo cuenta aparte porque necesita también el mes 'AAAA-MM'
-const mesDeLasHorasExtras = (fecha, meses) => {
-  const mes = mesMas(fecha.slice(0, 7), -meses);
-  return mes === null ? null : mesEnFrase(mes);
-};
+// El mes de las horas extras de cada tipo: el de un franco es el de sus horas, `mesHorasDe` de miEspacioReglas.js (su
+// `mes_horas`; sin él, dos meses antes de su día: spec 2026-12-14-mi-espacio-franco-plazo, 5), la misma cuenta que descuenta;
+// el de unas horas a favor, el mes anterior al de su día (MESES_HASTA_LAS_HORAS), que su cuerpo cuenta aparte
 
 // Los días tildados «Sumar a {mes anterior}» de un mes 'AAAA-MM' que dan horas (spec 2026-10-30-mi-espacio-horas-mes-anterior,
 // 7): sus horas cuentan en el mes anterior, el de las horas extras de la nota. Las salidas son las de `estado.salidas`; la
@@ -214,11 +210,12 @@ const CUERPOS = Object.freeze({
   medica: ({ dias }) => porDias('licencia por atención médica', dias),
   familiar: ({ dias }) => porDias('licencia por atención del grupo familiar', dias),
   medica_extraordinaria: ({ dias }) => porDias('licencia médica extraordinaria', dias),
-  franco: ({ desde }) => {
-    const mes = mesDeLasHorasExtras(desde, MESES_HASTA_EL_FRANCO);
-    return mes ? 'el usufructo del franco compensatorio correspondiente a las horas extras realizadas en '
-      + `${mes}, el día ${conElDia(desde)}.` : null;
-  },
+  // El mes de sus horas, el de `mesHorasDe` (un franco cargado en diciembre para enero es de octubre): «… realizadas en octubre
+  // de 2026, el día miércoles 20 de enero de 2027.»
+  franco: ({ desde, mesHoras }) => (mesHoras
+    ? 'el usufructo del franco compensatorio correspondiente a las horas extras realizadas en '
+      + `${mesEnFrase(mesHoras)}, el día ${conElDia(desde)}.`
+    : null),
   // El día va primero, en todas (spec 2026-10-30-mi-espacio-horas-mes-anterior, 7, la variante C que eligió el usuario), y
   // los días tildados del mes siguiente al de las horas (el de la licencia), entre paréntesis antes del punto: «… realizadas
   // en enero de 2027 (incluidas las del martes 2 de febrero de 2027, sumadas a enero).»
@@ -365,7 +362,9 @@ export const notaDeLicencia = (licencia, opciones) => {
   if (TIPOS_DE_DIAS.includes(tipo) && dias.length === 0) return { error: 'sinDiasHabiles' };
   // La parte acumulada de unas horas a favor (en los demás tipos, 0): la de miEspacioReglas.js, nunca más que `horas`
   const acumuladas = horasAcumuladasDe(licencia);
-  const cuerpo = CUERPOS[tipo]({ desde, horas, acumuladas, dias, salidas: listaDe(salidas), feriados, restitucion });
+  // El mes de las horas de un franco (en los demás tipos, null): el mismo que descuenta la cuenta
+  const mesHoras = mesHorasDe(licencia);
+  const cuerpo = CUERPOS[tipo]({ desde, horas, acumuladas, mesHoras, dias, salidas: listaDe(salidas), feriados, restitucion });
   if (cuerpo === null) return { error: 'error' };
   const archivo = `Nota de licencia - ${NOMBRES_DEL_ARCHIVO[tipo]} - ${desde}.docx`;
   return notaCon({ fecha, persona, nombre, cuerpo, encargo: textoDelEncargo(encargo), archivo });

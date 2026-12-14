@@ -124,8 +124,9 @@ const NOMBRE_DEL_WORD_DE_RESTITUCION = 'Nota de restitución.docx';
 const MENSAJE_SIN_DESCARGA = 'No se pudo descargar la nota. Probá de nuevo en unos minutos.';
 
 const NOTA_DE_LAS_LICENCIAS = 'Los días se cuentan hábiles: sin sábados, domingos ni feriados.';
-const NOTA_DE_LOS_FRANCOS = 'Solo las horas extras al 100%. Cada 7 horas de un mes dan un franco compensatorio, que se usa dos meses '
-  + 'después, en ese mes.';
+const NOTA_DE_LOS_FRANCOS = 'Solo las horas extras al 100%. Cada 7 horas de un mes dan un franco compensatorio. Se carga dos meses '
+  + 'después, dentro de ese mes, y se usa en ese mes o en el siguiente: los de octubre se cargan en diciembre y se usan hasta el 31 de '
+  + 'enero.';
 const NOTA_DE_LAS_HORAS_A_FAVOR = 'Cada hora extra de un mes es una hora menos de trabajo el mes siguiente, de a media hora. 7 horas '
   + 'son el día entero.';
 // El título y la nota de la tarjeta de contrato de una respuesta de antes, sin los suyos (desde las horas acumuladas, los manda el
@@ -403,7 +404,7 @@ const llenoDe = (valor, total) => {
 
 /**
  * Los francos compensatorios o las horas a favor, mes por mes, en una línea (las `pastillas` del Resumen): el título y una etiqueta
- * por mes, «1 Diciembre Octubre sigue sumando», la del mes que vence en amarillo, la que todavía suma punteada y lo no utilizado
+ * por mes, «1 Octubre Cargalo hasta el 31/12», la del mes que vence en amarillo, la que todavía suma punteada y lo no utilizado
  * previamente en gris. Sin ningún mes ni nada no utilizado, ''
  */
 function htmlDeLosMeses(pastillas) {
@@ -1462,13 +1463,15 @@ function htmlDeAutorizables(personas) {
 }
 
 // La confirmación de un borrado, en texto plano (va con textContent): qué se borra y, de una licencia creada en Configuración, que
-// también se anula allá. Una fila de horas extras (la del día por día) tiene su horario
+// también se anula allá y, de un franco cuyo plazo para cargarlo ya terminó, lo que dice el servidor en `borrar_aviso` (al final;
+// sin la clave o vacía, nada). Una fila de horas extras (la del día por día) tiene su horario
 function textoDeConfirmacion(fila) {
   const datos = esObjeto(fila) ? fila : {};
   const nota = conTexto(datos.nota) ? ` («${datos.nota}»)` : '';
   if (typeof datos.horario === 'string') return `Horas extras del ${comoTexto(datos.fecha_texto)}, de ${datos.horario}${nota}.`;
   const enConfiguracion = esObjeto(datos.en_configuracion) ? ' También se anula en Configuración → Licencias.' : '';
-  return `${comoTexto(datos.tipo_nombre)} del ${comoTexto(datos.fechas_texto)}${nota}.${enConfiguracion}`;
+  const aviso = conTexto(datos.borrar_aviso) ? ` ${datos.borrar_aviso}` : '';
+  return `${comoTexto(datos.tipo_nombre)} del ${comoTexto(datos.fechas_texto)}${nota}.${enConfiguracion}${aviso}`;
 }
 
 // ---- El segundo paso de «Cargar licencia» (spec 2026-10-27-mi-espacio-licencia-word, 6; la versión C de la maqueta) ----
@@ -1597,6 +1600,9 @@ function htmlDelSegundoPasoDeRestitucion(datos) {
 const NOMBRES_DE_LOS_MESES = Object.freeze([
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
 ]);
+// Copia de MESES_HASTA_EL_FRANCO (services/miEspacioReglas.js): cuántos meses después de las horas se carga el franco
+// (atada por un test de paridad)
+const MESES_HASTA_EL_FRANCO = 2;
 // El nombre del mes de 'AAAA-MM', o del que viene `mas` meses después
 const nombreDelMes = (mes, mas = 0) => NOMBRES_DE_LOS_MESES[(Number(mes.slice(5, 7)) - 1 + mas) % 12];
 const textoDeHoras = (horas) => `${numeroConComa(horas)} ${horas === 1 ? 'hora' : 'horas'}`;
@@ -1604,8 +1610,8 @@ const textoDeHoras = (horas) => `${numeroConComa(horas)} ${horas === 1 ? 'hora' 
 /**
  * Lo que suman unas horas extras mientras se cargan en el modal de planta: «3,5 horas.» y, si la fecha es del año de la tabla
  * cargada (la de la pestaña), lo que lleva el mes con ellas (sin contar dos veces las que se corrigen, `valores.id`; un mes sin fila
- * en la tabla, la primera carga del mes, llevaba 0) y los francos compensatorios que da para usar dos meses después («… En octubre
- * llevás 14 horas: 2 francos compensatorios para usar en diciembre.»; sin llegar a 7 horas, solo lo que lleva). Contrato carga en
+ * en la tabla, la primera carga del mes, llevaba 0) y los francos compensatorios que da para cargar dos meses después («… En octubre
+ * llevás 14 horas: 2 francos compensatorios para cargar en diciembre.»; sin llegar a 7 horas, solo lo que lleva). Contrato carga en
  * la planilla, que dice su propia suma (htmlDeLaBandaDeLaPlanilla; spec 2026-10-27-mi-espacio-horas, sección 9): con otra
  * modalidad, solo las horas. Un horario que no sirve, ''.
  */
@@ -1623,8 +1629,8 @@ function textoDeLaSuma(valores, tabla, modalidad) {
   const lleva = `En ${nombreDelMes(mes)} llevás ${textoDeHoras(total)}`;
   const francos = Math.floor(total / JORNADA);
   if (francos === 0) return `${base} ${lleva}.`;
-  return `${base} ${lleva}: ${francos} ${francos === 1 ? 'franco compensatorio' : 'francos compensatorios'} para usar en `
-    + `${nombreDelMes(mes, 2)}.`;
+  return `${base} ${lleva}: ${francos} ${francos === 1 ? 'franco compensatorio' : 'francos compensatorios'} para cargar en `
+    + `${nombreDelMes(mes, MESES_HASTA_EL_FRANCO)}.`;
 }
 
 // Los valores de «Cargar horas extras»: los de un día del día por día que se corrige, o vacíos

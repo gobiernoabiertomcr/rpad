@@ -8,6 +8,7 @@ Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-10-31-mi-espacio-dias-restituidos-design.md`
 - `docs/superpowers/specs/2026-11-03-mi-espacio-horas-acumuladas-design.md`
 - `docs/superpowers/specs/2026-11-25-mi-espacio-nota-licencia-encargo-design.md`
+- `docs/superpowers/specs/2026-12-14-mi-espacio-franco-plazo-design.md`
 
 ## Mi espacio: la nota de licencia en Word (spec 2026-10-27-mi-espacio-licencia-word)
 
@@ -50,7 +51,8 @@ Historia y motivos, en las specs:
   Las horas (`textoDeHoras`):
   «una (1) hora», «tres (3) horas», «media hora (0,5)», «una hora y media (1,5)» y «dos horas y media (2,5)»;
   «correspondiente» concuerda con la palabra que dicen: singular con 0,5, 1 y 1,5 («hora») y plural desde 2.
-  El mes de las horas extras (`mesMas` y `mesEnFrase` de `miEspacioReglas.js`), cruzando el año: en un franco, dos meses antes del día del franco (el de diciembre sale de las de octubre; uno de enero de 2027, de noviembre de 2026);
+  El mes de las horas extras (`mesEnFrase` de `miEspacioReglas.js`), cruzando el año: en un franco, el de sus horas, `mesHorasDe` (su `mes_horas`, el que descuenta la cuenta: uno cargado en diciembre para el 20/01/2027 dice «… realizadas en octubre de 2026, el día miércoles 20 de enero de 2027.»; spec 2026-12-14-mi-espacio-franco-plazo);
+  un franco sin `mes_horas` (cargado antes de la columna) dice el de dos meses antes de su día;
   en las horas a favor, el mes anterior, y los días que se nombran entre paréntesis (`diasSumadosDe` y `textoDeLosDiasSumados`) son los tildados del mes siguiente a ese (el de la licencia), con el `true` literal y horas de `horasDeLaSalida` (uno de 0 h no se nombra), en orden de fecha y como están al armar la nota (`leerLaNota` le pasa `contexto.estado.salidas`); el franco y los demás tipos no las miran.
   Las fechas, con el día de la semana (`diaDeLaSemana` de `feriadosReglas.js` y `formatoLargo`):
   «martes 3 de noviembre de 2026».

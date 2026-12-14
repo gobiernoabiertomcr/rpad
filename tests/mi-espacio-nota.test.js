@@ -126,11 +126,25 @@ describe('notaDeLicencia: el cuerpo de cada tipo', () => {
       `${PIDO}licencia médica extraordinaria por diez (10) días hábiles, a partir del día lunes 1 de marzo de 2027.`);
   });
 
-  it('franco: las horas extras de dos meses antes, también cruzando el año', () => {
+  it('franco: el mes de sus horas (spec 2026-12-14-mi-espacio-franco-plazo, 8); sin él, dos meses antes de su día', () => {
+    // Sin el mes de sus horas (un franco cargado antes de la columna): dos meses antes de su día, también cruzando el año
     assert.equal(cuerpo({ tipo: 'franco', desde: '2026-12-14', hasta: '2026-12-14', horas: null }),
       `${PIDO}el usufructo del franco compensatorio correspondiente a las horas extras realizadas en octubre de 2026, el día lunes 14 de diciembre de 2026.`);
     assert.match(cuerpo({ tipo: 'franco', desde: '2027-01-15', hasta: '2027-01-15', horas: null }),
       /realizadas en noviembre de 2026, el día viernes 15 de enero de 2027\.$/);
+    // Con el mes de sus horas: ese, aunque su día sea del mes siguiente (cargado en diciembre para enero)
+    assert.equal(cuerpo({ tipo: 'franco', desde: '2027-01-20', hasta: '2027-01-20', horas: null, mes_horas: '2026-10' }),
+      `${PIDO}el usufructo del franco compensatorio correspondiente a las horas extras realizadas en octubre de 2026, el día miércoles 20 de enero de 2027.`);
+    assert.equal(cuerpo({ tipo: 'franco', desde: '2026-12-14', hasta: '2026-12-14', horas: null, mes_horas: '2026-10' }),
+      `${PIDO}el usufructo del franco compensatorio correspondiente a las horas extras realizadas en octubre de 2026, el día lunes 14 de diciembre de 2026.`);
+    // Un mes de las horas que no es un mes: el respaldo
+    for (const mes_horas of ['2026-13', '', 7, null, {}]) {
+      assert.match(cuerpo({ tipo: 'franco', desde: '2027-01-20', hasta: '2027-01-20', horas: null, mes_horas }),
+        /realizadas en noviembre de 2026, el día miércoles 20 de enero de 2027\.$/, JSON.stringify(mes_horas));
+    }
+    // En otro tipo, un mes_horas que llegue no cambia nada
+    assert.equal(cuerpo({ tipo: 'horas_a_favor', desde: '2026-10-15', hasta: '2026-10-15', horas: 2.5, mes_horas: '2026-01' }),
+      cuerpo({ tipo: 'horas_a_favor', desde: '2026-10-15', hasta: '2026-10-15', horas: 2.5 }));
   });
 
   it('horas a favor: el día primero, el mes anterior y la concordancia de las medias (spec '

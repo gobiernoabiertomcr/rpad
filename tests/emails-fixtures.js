@@ -188,7 +188,7 @@ export const casosDeEmail = (t) => {
       email: t.vencimientoMiEspacioTemplate({
         nombre_completo: 'Persona de Prueba',
         avisos: [
-          { clave: 'franco-2026-10', texto: 'Tenés 1 franco compensatorio para usar en octubre: el último día hábil es el viernes 30/10.' },
+          { clave: 'franco-2026-10', texto: 'Tenés 1 franco compensatorio de agosto sin cargar: cargalo hasta el sábado 31/10. Se usa hasta el 30/11/2026.' },
           { clave: 'licencia-2024', texto: 'Tenés 3 días de la licencia 2024: vence el 31/12/2026.' }
         ]
       }),
