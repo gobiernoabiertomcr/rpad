@@ -108,7 +108,6 @@ Se borran al cumplirse.
 - **Antes del miércoles 16/12/2026 a las 8:05:** los textos de la autorización y el primer párrafo de los avisos de la víspera en las Notas Digitales (`docs/temas/notas-digitales.md`), sin SQL: ese día sale la víspera de la licencia del firmante titular, con persona autorizada, y sus avisos quedan así para siempre.
   Si no, esa licencia mezcla las dos redacciones: la nota que la comunica queda con la anterior y la leyenda de las que siguen se arma cada día con la vigente.
   La solicitud y la reiteración internas nombran a la Dirección de Investigación Territorial desde el despliegue.
-- **Antes del jueves 17/12/2026:** el plazo nuevo del franco compensatorio de planta (spec 2026-12-14-mi-espacio-franco-plazo), con `migracion-mi-espacio-franco-plazo.sql` antes del código.
 - **Antes del 10/01/2027:** las notas DGMIT de 2026 cargadas a mano desde el Seguimiento (decisión del usuario, 25/10/2026: no hay SQL de importación) y `database/privado/metricas-recibido-datos-25-38-39.sql`.
 - **Antes del 10/01/2027:** «Editar notas DGMIT», la regla del ciclo y la nota anterior al primer ciclo (spec 2026-11-06-editar-notas-dgmit): si no, una nota vieja puede inflar «Respuesta del área» en la foto de 2026.
 - **Antes del 10/01/2027:** la frase en «Los casos» de Métricas (spec 2026-11-05-metricas-frase-en-los-casos, 7): si no, la foto de 2026 guarda el número solo.
