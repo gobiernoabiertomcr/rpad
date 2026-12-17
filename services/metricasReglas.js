@@ -400,8 +400,21 @@ const contextoDe = (opciones) => {
   };
 };
 
+// Desde dónde se cuenta la redacción y entrega de nota (spec 2026-12-17-nota-dgmit-fecha-corregida, 4; decisión del usuario del
+// 17/12/2026): el primer aviso del ciclo, si el ciclo tiene desde dónde contar (`inicioTramos`), la nota se entregó antes de ese día y
+// el primer aviso salió antes que la nota, o el mismo día (la DGMIT ya tenía un aviso cuando la entregó); si no, `inicioTramos`. Sin
+// esto, el piso de 0 deja esa nota en «En el día» con cualquier fecha. `inicio_tramos` no cambia: lo usan las reiteraciones y la
+// producción. Un avisado ya vencido no entra (su `inicioTramos` ya es el primer aviso), ni una nota anterior a todo aviso del ciclo.
+// Las tres fechas, ya leídas hasta `al` (null lo que todavía no pasó)
+const inicioDeLaNota = (inicioTramos, primerAviso, recibida) => (inicioTramos !== null && recibida !== null && recibida < inicioTramos
+  && primerAviso !== null && primerAviso <= recibida ? primerAviso : inicioTramos);
+
+// Si la redacción de un ciclo se cuenta desde su primer aviso, y no desde donde empiezan sus demás tramos
+const desdeElPrimerAviso = (h) => h.inicioNota !== h.inicioTramos;
+
 // Un caso de casosDe, leído para la vista: lo que no se puede leer no está, y lo que pasó después de `al` todavía no pasó (la foto
-// al 31/12 se puede calcular con los casos de enero). `abierto`: si el ciclo estaba abierto en `al` (sigue abierto, o se cerró
+// al 31/12 se puede calcular con los casos de enero). `inicioNota`: desde dónde se cuenta la redacción (inicioDeLaNota); los demás
+// tramos que empiezan en el aviso siguen en `inicioTramos`. `abierto`: si el ciclo estaba abierto en `al` (sigue abierto, o se cerró
 // después); `aplicaNota`: si le corresponden los tramos de la DGMIT y del área (un externo con «Requiere nota» Sí o sin dato, o uno
 // con nota DGMIT); `requiereNota`: si la nota se pide («Requiere nota» Sí o sin dato); `como` y `activo`, los del caso; `diaDelAviso`:
 // el día hábil en que sale el aviso de la regla (diaDelAvisoDe, con el calendario del contexto); `aprobado`: el día en que el ciclo
@@ -414,6 +427,8 @@ const hechosDe = (caso, ctx) => {
   const externa = caso.gestion !== 'interna';
   const nota = objeto(caso.nota_dgmit);
   const recibida = yaPaso(nota.recibida);
+  const primerAviso = yaPaso(caso.primer_aviso);
+  const inicioTramos = yaPaso(caso.inicio_tramos);
   const inicio = diaDe(caso.inicio);
   const cierre = diaDe(caso.cierre);
   const actualizacion = caso.como === 'actualizacion';
@@ -424,8 +439,9 @@ const hechosDe = (caso, ctx) => {
     diaDelAviso: diaDelAvisoDe(diaDe(caso.fecha_regla), ctx.calendario),
     aprobado: diaDe(caso.aprobado),
     avisoRegla: yaPaso(caso.aviso_regla),
-    primerAviso: yaPaso(caso.primer_aviso),
-    inicioTramos: yaPaso(caso.inicio_tramos),
+    primerAviso,
+    inicioTramos,
+    inicioNota: inicioDeLaNota(inicioTramos, primerAviso, recibida),
     heredado: caso.heredado === true,
     avisos: lista(caso.avisos_rpad).map(diaDe).filter((dia) => dia !== null && dia <= ctx.al),
     emails: lista(caso.emails_rpad).map(diaDe).filter((dia) => dia !== null && dia <= ctx.al),
@@ -464,10 +480,11 @@ const medir = (h, ctx) => {
     if (valor !== null) destino[clave] = valor;
   };
   if (h.avisoRegla !== null && h.venc !== null && h.venc >= ctx.inicio && h.venc <= ctx.fin) sumar(terminados, 'aviso', h.avisoRegla, h.venc);
-  // Externa: la redacción va del aviso (el de la regla o el primero, si se avisó ya vencido) a la nota DGMIT; la respuesta, de la
-  // primera nota del ciclo a la entrega, salvo que los datos salieran de una fuente pública (no fue el área)
+  // Externa: la redacción va de `inicioNota` (el aviso de la regla, o el primero si se avisó ya vencido o si la nota es anterior al de la
+  // regla) a la nota DGMIT; la respuesta, de la primera nota del ciclo a la entrega, salvo que los datos salieran de una fuente pública
+  // (no fue el área)
   if (h.aplicaNota && h.nota !== null) {
-    if (h.inicioTramos !== null && enElAnio(h.nota.recibida, ctx)) sumar(terminados, 'tramite', h.inicioTramos, h.nota.recibida);
+    if (h.inicioNota !== null && enElAnio(h.nota.recibida, ctx)) sumar(terminados, 'tramite', h.inicioNota, h.nota.recibida);
     if (h.origen !== 'fuente_publica') {
       if (h.recibido !== null) { if (enElAnio(h.recibido, ctx)) sumar(terminados, 'respuesta', h.nota.recibida, h.recibido); }
       else if (h.abierto) sumar(enCurso, 'respuesta', h.nota.recibida, ctx.al);
@@ -628,8 +645,9 @@ const ENTREGA_DEL_RELEVAMIENTO = 'Entrega del relevamiento';
 
 // Quién actúa en cada tramo (con el nombre entero: en el modal hay lugar), los rótulos de la tabla del modal (spec 2026-11-08, 3: las
 // dos puntas de la etapa y la columna de los días), de dónde sale cada fecha, en los hechos del ciclo (hechosDe): las mismas que cuenta
-// medir, y en qué punta va el número de la nota DGMIT (spec 2026-11-08, 4: junto a su fecha; sin `numero`, en ninguna). La carga es el
-// único tramo cuyas puntas cambian con la gestión: las de la interna van aparte (puntasDelModal)
+// medir (la redacción, desde `inicioNota`; la producción, desde `inicioTramos`), y en qué punta va el número de la nota DGMIT (spec
+// 2026-11-08, 4: junto a su fecha; sin `numero`, en ninguna). La carga es el único tramo cuyas puntas cambian con la gestión: las de la
+// interna van aparte (puntasDelModal)
 const DEL_MODAL = Object.freeze({
   aviso: Object.freeze({
     quien: 'RPAD', puntas: Object.freeze([PEDIDO_DDPC, 'Vencimiento del dato']), dias: 'Días de anticipación',
@@ -637,7 +655,7 @@ const DEL_MODAL = Object.freeze({
   }),
   tramite: Object.freeze({
     quien: 'DGMIT y Dirección Administrativa', puntas: Object.freeze([PEDIDO_DDPC, ENTREGA_DE_NOTA]), dias: 'Días de redacción y entrega',
-    desde: (h) => h.inicioTramos, hasta: (h) => h.nota?.recibida ?? null, numero: 'hasta'
+    desde: (h) => h.inicioNota, hasta: (h) => h.nota?.recibida ?? null, numero: 'hasta'
   }),
   respuesta: Object.freeze({
     quien: 'Área responsable', puntas: Object.freeze([ENTREGA_DE_NOTA, 'Datos recibidos']), dias: 'Días de circuito y producción',
@@ -676,6 +694,19 @@ const AVISADO_YA_VENCIDO = 'avisado ya vencido: desde ese primer aviso';
 const MARCAN_LOS_YA_VENCIDOS = Object.freeze(['tramite', 'produccion']);
 const avisadoYaVencido = (h) => h.heredado && h.inicioTramos !== null;
 
+// Lo que dice debajo de su aviso una fila de la redacción que se cuenta desde el primer aviso del ciclo (inicioDeLaNota): la fecha de
+// arriba es ese primer aviso, y el renglón dice cuál es el aviso de la regla (spec 2026-12-17-nota-dgmit-fecha-corregida, 5)
+const primerAvisoDeLaNota = (h) => `primer aviso: la nota es anterior al del ${formatoCorto(h.inicioTramos)}`;
+
+// El renglón de debajo de la primera fecha de una fila del modal (la clave `nota`): nada en una nota pendiente de carga, que no tiene
+// días; en la redacción, el del primer aviso; en la redacción y en la producción, el del avisado ya vencido. Nunca los dos: un avisado
+// ya vencido ya empieza en su primer aviso
+const notaDeLaFila = (clave, h, estado) => {
+  if (estado === 'pendiente') return '';
+  if (clave === 'tramite' && desdeElPrimerAviso(h)) return primerAvisoDeLaNota(h);
+  return MARCAN_LOS_YA_VENCIDOS.includes(clave) && avisadoYaVencido(h) ? AVISADO_YA_VENCIDO : '';
+};
+
 // La leyenda, en el orden de la lista: cuántos hay de cada estado, con su singular (la página dibuja la marca: lleno, aro con flecha o
 // punteado; nunca solo el color)
 const LEYENDA_DEL_MODAL = Object.freeze({
@@ -703,7 +734,7 @@ const filasDelModal = (clave, medidas) => {
     dataset_id: h.caso.dataset_id ?? null, titulo: h.caso.titulo ?? null, area: h.caso.area ?? null, estado,
     desde: desdeDia, desde_nota_dgmit: numeroEn('desde', h, estado), hasta: hastaDia, hasta_nota_dgmit: numeroEn('hasta', h, estado),
     hasta_texto: hastaTexto, dias_texto: diasTexto,
-    nota: estado !== 'pendiente' && MARCAN_LOS_YA_VENCIDOS.includes(clave) && avisadoYaVencido(h) ? AVISADO_YA_VENCIDO : ''
+    nota: notaDeLaFila(clave, h, estado)
   });
   // Lo que cuenta (`que`: 'terminados' o 'enCurso'), con sus días en las dos unidades, ya ordenado
   const conDias = (que) => medidas.filter((m) => Number.isFinite(m[que][clave]))
@@ -746,11 +777,12 @@ const LINEAS_DEL_MODAL = Object.freeze({
 // «Cómo se cuenta» del modal (spec 2026-11-07, 5): lo que no está en la cifra del tramo y cómo se cuentan algunos de los que sí, con las
 // cantidades del tramo (las de `medidas`, sin los destildados), en el orden de la spec; las líneas en 0 no van. Los que no requieren nota
 // y los resueltos con una fuente pública, con los filtros de aclaracionesDe (que no cambia: el Ciclo de vida usa sus cuentas; un test ata
-// las cantidades); los avisados ya vencidos de la redacción y de la producción son las filas que marca la lista (`ciclos`)
+// las cantidades); los avisados ya vencidos de la redacción y de la producción son las filas de la lista (`ciclos`) con su marca
+// (AVISADO_YA_VENCIDO): las que dicen «primer aviso: …» no son de esos
 const comoSeCuentaEnElModal = (clave, medidas, ctx, tramo, ciclos) => {
   const L = LINEAS_DEL_MODAL;
   const cuantos = (filtro) => medidas.filter(filtro).length;
-  const yaVencidosDeLaLista = () => L.yaVencidos(ciclos.filter((c) => c.nota !== '').length);
+  const yaVencidosDeLaLista = () => L.yaVencidos(ciclos.filter((c) => c.nota === AVISADO_YA_VENCIDO).length);
   const noRequierenNota = () => L.noRequierenNota(cuantos((m) => m.enLista && !m.h.aplicaNota));
   // Los en curso, con el «hace» de los PDF en las dos unidades (tramo.en_curso es el de la vista en corridos)
   const enCurso = () => {
@@ -1056,8 +1088,11 @@ const filaDe = (m, ctx) => {
   } else if (h.caso.aviso_regla == null && h.caso.motivo_sin_aviso != null && esperabaElAviso(h, ctx.al)) {
     textoDelAviso = textoDelMotivo(h);
   }
+  // La redacción, desde donde se cuenta (inicioNota): si es desde el primer aviso, la frase lo dice con su fecha, porque el aviso que
+  // muestra la fila sigue siendo el de la regla
+  const desdeDeLaNota = desdeElPrimerAviso(h) ? `desde el primer aviso, del ${formatoCorto(h.inicioNota)}` : DESDE_EL_AVISO;
   const nota = h.nota !== null
-    ? { numero: h.nota.numero, tipo: TEXTO_TIPO_NOTA_DGMIT[h.nota.tipo] ?? '', texto: h.inicioTramos === null ? '' : textoDeDias(enLasDos(h.inicioTramos, h.nota.recibida), DESDE_EL_AVISO) }
+    ? { numero: h.nota.numero, tipo: TEXTO_TIPO_NOTA_DGMIT[h.nota.tipo] ?? '', texto: h.inicioNota === null ? '' : textoDeDias(enLasDos(h.inicioNota, h.nota.recibida), desdeDeLaNota) }
     : { numero: null, tipo: '', texto: notaPendiente(h, ctx) ? 'pendiente de carga' : '' };
   let textoDeRecibido = '';
   if (h.recibido !== null) {
@@ -1186,9 +1221,10 @@ const textoDeNotasPendientes = (abiertas, cerradas, anio) => {
 //   en algún tramo, por vencimiento: { dataset_id, titulo, area, gestion, contar, vencimiento, aviso: { fecha, texto, que }, nota:
 //   { numero, tipo, texto }, recibido: { fecha, texto, origen }, carga: { fecha, texto } }. Los `texto` son lo de debajo de cada fecha:
 //   los días del tramo que termina ahí, en días corridos y, entre paréntesis, hábiles, con cualquiera de los días de la vista, y desde
-//   cuándo cuentan ('40 días corridos (27 hábiles) antes del vencimiento' en el aviso, '64 días corridos (45 hábiles) desde la nota',
-//   'en el día' con 0 corridos), o su estado ('avisado ya vencido', el motivo sin el aviso de la regla, 'pendiente de carga', 'en curso,
-//   130 días corridos (89 hábiles) desde el aviso').
+//   cuándo cuentan ('40 días corridos (27 hábiles) antes del vencimiento' en el aviso, '11 días corridos (6 hábiles) desde el primer
+//   aviso, del 02/07/2026' en una nota DGMIT anterior al aviso de la regla, '64 días corridos (45 hábiles) desde la nota', 'en el día' con
+//   0 corridos), o su estado ('avisado ya vencido', el motivo sin el aviso de la regla, 'pendiente de carga', 'en curso, 130 días corridos
+//   (89 hábiles) desde el aviso').
 // - para_completar: { notas: [{ dataset_id, titulo, area, abierto, aviso, que, carga, situacion }], recibido: [{ dataset_id, titulo,
 //   gestion, carga, falta: 'recibido' | 'origen', falta_texto }], total, textos: { notas, notas_vacio, recibido, recibido_vacio } }
 //   (paraCompletarDe; `total`, las dos listas juntas: el «Para completar (N)» del índice de la página).

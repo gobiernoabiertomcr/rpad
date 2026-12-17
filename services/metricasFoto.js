@@ -34,7 +34,9 @@
 // Todo se calcula con hoy = 31/12 y con todos los datasets (nunca destildados): cuenta lo que tiene fecha del año aunque se haya
 // registrado entre el 1/1 y el 10/1 (por ejemplo, una carga del 30/12 aprobada el 05/01), y nada de lo que pasó después del 31/12. Los
 // días hábiles se cuentan con el calendario de la tabla de feriados (con los 9 fijos): si la tabla no se puede leer, la foto no se saca
-// y se reintenta en la corrida siguiente (una foto no se modifica nunca: con los 9 fijos quedaría así para siempre).
+// y se reintenta en la corrida siguiente (una foto no se modifica nunca: con los 9 fijos quedaría así para siempre). Lo mismo si no se
+// pueden leer las notas DGMIT o los «Recibido el» importados (spec 2026-12-17-nota-dgmit-fecha-corregida, 7): con la tolerancia de las
+// demás lecturas de fuentesDe, la foto quedaría para siempre sin ellos.
 import pool from '../config/database.js';
 import { fuentesDe } from './seguimientoDatos.js';
 import {
@@ -108,13 +110,15 @@ export const datosDeLaFoto = (fuentesPorDataset, { anio, generada, calendario })
 // `calendario`: el de la corrida (una sola lectura de la tabla por corrida); sin él, o con null, lo lee. Solo se mira si toca sacar
 // una, y tiene que ser el de la tabla: si cayó a los 9 fijos, tira con MENSAJE_METRICAS_SIN_FERIADOS (exigirLaTabla) antes de leer
 // las fuentes, sin guardar nada (la corrida lo anota y la siguiente la vuelve a intentar).
+// Las fuentes se leen con `exigirLecturas`: si no se pueden leer las notas DGMIT o los «Recibido el» importados, tira con
+// MENSAJE_SIN_NOTAS_DGMIT o MENSAJE_SIN_IMPORTADOS (services/seguimientoDatos.js), también sin guardar nada, y se reintenta igual.
 export const sacarFotoSiCorresponde = async ({ hoy = hoyArgentina(), calendario } = {}) => {
   const toca = fotoQueToca({ hoy, aniosConFoto: await aniosConFoto() });
   if (toca === null) return null;
   const { anio } = toca;
   if (!toca.falta) return { anio, ya: true };
   const conLaTabla = exigirLaTabla(calendario ?? await leerCalendario());
-  const datos = datosDeLaFoto(await fuentesDe(null), { anio, generada: ahoraArgentina(), calendario: conLaTabla });
+  const datos = datosDeLaFoto(await fuentesDe(null, { exigirLecturas: true }), { anio, generada: ahoraArgentina(), calendario: conLaTabla });
   const [resultado] = await pool.query(
     'INSERT IGNORE INTO metricas_fotos (anio, al, datos) VALUES (?, ?, ?)', [anio, `${anio}-12-31`, JSON.stringify(datos)]
   );

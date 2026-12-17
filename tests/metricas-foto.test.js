@@ -5,7 +5,7 @@ import { describe, it, before, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import { crearBaseDePrueba, cerrarDb, query, mailpit } from './helpers.js';
-import { crearDataset, limpiarBase, configurarNotas, conFallaSimulada } from './notas-fixtures.js';
+import { crearDataset, limpiarBase, configurarNotas, conFallaSimulada, asegurarBaseDePrueba } from './notas-fixtures.js';
 import {
   ESTADISTICOS, DIAS, casosDe, casosQueTocanElAnio, vistaDe, duracion, indiceMesAMes, antiguedadDeVencidos, estadosAl, trabajoDelAnio,
   areasYTemas, etapasDe
@@ -573,6 +573,90 @@ describe('la foto del 31/12', () => {
     assert.ok(!otra.body.data.errores.some((e) => e.tipo === 'foto-del-anio'));
     assert.deepEqual(await foto.aniosConFoto(), [2026]);
     assert.equal((await ultimaCorrida()).fecha, '2027-01-11');
+  });
+
+  // Spec 2026-12-17-nota-dgmit-fecha-corregida, 7: la foto no se saca si no se pueden leer las notas DGMIT o los «Recibido el»
+  // importados (con la tolerancia de las demás lecturas quedaría para siempre sin ellos, sin avisar). Se renombra la tabla solo en la
+  // base de prueba de este archivo, y vuelve a su nombre pase lo que pase
+  const sinPoderLeer = async (tabla, fn) => {
+    await asegurarBaseDePrueba();
+    await query(`RENAME TABLE ${tabla} TO ${tabla}_x`);
+    try {
+      return await fn();
+    } finally {
+      await query(`RENAME TABLE ${tabla}_x TO ${tabla}`);
+    }
+  };
+  const LECTURAS_EXIGIDAS = [
+    ['notas_dgmit', 'No se pudieron leer las notas DGMIT:', 'no se pudieron leer las notas DGMIT'],
+    ['actualizaciones_recibido', 'No se pudieron leer los «Recibido el» importados:', 'no se pudieron leer los «Recibido el» importados']
+  ];
+  for (const [tabla, rotulo, mensaje] of LECTURAS_EXIGIDAS) {
+    it(`sin poder leer ${tabla} no se saca: la corrida lo anota con un mensaje fijo y la del día siguiente la saca`, async () => {
+      await prepararElAnio();
+      const log = mock.method(console, 'error', () => {});
+      let res;
+      try {
+        res = await sinPoderLeer(tabla, () => corridaDiaria('2027-01-10T11:15:00Z'));
+      } finally {
+        log.mock.restore();
+      }
+      // El error completo, solo en la consola: el de la lectura, con el error de la base, y el de la foto, con el mensaje fijo
+      assert.deepEqual(log.mock.calls.map((llamada) => llamada.arguments[0]), [rotulo, 'Error en la foto del año:']);
+      assert.equal(log.mock.calls[0].arguments[1]?.code, 'ER_NO_SUCH_TABLE');
+      assert.ok(String(log.mock.calls[1].arguments[1]).includes(mensaje));
+      assert.equal(res.statusCode, 207);
+      assert.equal(res.body.success, false);
+      assert.deepEqual(res.body.data.errores, [{ tipo: 'foto-del-anio', error: mensaje }]);
+      assert.equal(res.body.data.foto, null);
+      // Lo que queda en Correos → Estado: fijo, sin el texto de la base
+      assert.deepEqual(await ultimaCorrida(), {
+        fecha: '2027-01-10', resultado: `Día no hábil · No se pudo sacar la foto del año: ${mensaje}`, con_errores: 1
+      });
+      assert.deepEqual(await foto.aniosConFoto(), []);
+
+      // La corrida del día siguiente, con la tabla, la saca
+      const otra = await corridaDiaria('2027-01-11T11:15:00Z');
+      assert.deepEqual(otra.body.data.foto, { anio: 2026, sacada: true });
+      assert.ok(!otra.body.data.errores.some((e) => e.tipo === 'foto-del-anio'), JSON.stringify(otra.body.data.errores));
+      assert.deepEqual(await foto.aniosConFoto(), [2026]);
+    });
+  }
+
+  it('sacarFotoSiCorresponde tira con el mensaje fijo y no guarda nada; si no toca sacar una, no lee las fuentes', async () => {
+    await prepararElAnio();
+    const log = mock.method(console, 'error', () => {});
+    try {
+      for (const [tabla, , mensaje] of LECTURAS_EXIGIDAS) {
+        await sinPoderLeer(tabla, async () => {
+          await assert.rejects(sacar('2027-01-10'), (error) => error.message === mensaje && error.code === undefined);
+          // El 09/01 todavía no toca: no lee nada y no tira
+          assert.equal(await sacar('2027-01-09'), null);
+        });
+        assert.deepEqual(await foto.aniosConFoto(), [], tabla);
+      }
+      // Con la foto ya sacada, tampoco las lee
+      assert.deepEqual(await sacar('2027-01-10'), { anio: 2026, sacada: true });
+      await sinPoderLeer('notas_dgmit', async () => assert.deepEqual(await sacar('2027-01-11'), { anio: 2026, ya: true }));
+    } finally {
+      log.mock.restore();
+    }
+  });
+
+  // Lo que no puede faltar en la foto: con la nota DGMIT cargada, la foto la trae (la lectura exigida da lo mismo que la tolerante)
+  it('la foto sacada exigiendo las lecturas es la de siempre', async () => {
+    const { a } = await prepararElAnio();
+    const notaDgmit = (await query(
+      "INSERT INTO notas_dgmit (numero, tipo, recibida, anulada) VALUES ('45/26', 'solicitud', '2026-11-10', 0)"
+    )).insertId;
+    await query('INSERT INTO notas_dgmit_datasets (nota_id, dataset_id) VALUES (?, ?)', [notaDgmit, a]);
+    assert.deepEqual(await seguimientoDatos.fuentesDe(null, { exigirLecturas: true }), await seguimientoDatos.fuentesDe(null));
+    assert.deepEqual(await sacar('2027-01-10'), { anio: 2026, sacada: true });
+    const { datos } = await foto.leerFoto(2026);
+    assert.deepEqual(datos.casos.find((caso) => caso.dataset_id === a && caso.venc === '2026-11-30').nota_dgmit,
+      { numero: '45/26', tipo: 'solicitud', recibida: '2026-11-10' });
+    const esperados = foto.datosDeLaFoto(await seguimientoDatos.fuentesDe(null), { anio: 2026, generada: datos.generada });
+    assert.deepEqual(datos, JSON.parse(JSON.stringify(esperados)));
   });
 
   it('anotar en la última corrida suma el texto a lo que ya dice, sin pasar de 1000 caracteres', async () => {

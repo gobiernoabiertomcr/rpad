@@ -7,11 +7,13 @@
 //
 // notasDgmit (spec 2026-10-24-notas-dgmit, 5): las notas que la DGMIT le mandó al área, cargadas a mano, todas (también las
 // anuladas). Su consulta va aislada (notasDgmitDe): fuentesDe también arma el anexo de la reiteración, y si falla (por ejemplo,
-// sin la migración) cada dataset queda con notasDgmit vacía y el resto de las fuentes sale como siempre.
+// sin la migración) cada dataset queda con notasDgmit vacía y el resto de las fuentes sale como siempre. La foto del año, que no se
+// modifica nunca, las lee con `exigirLecturas`: si fallan, rechaza.
 //
 // Lo importado (spec 2026-10-24-metricas-y-reportes, 4): los «Recibido el» y los orígenes de los datos de las actualizaciones
 // viejas que no los traían, cargados una vez en `actualizaciones_recibido` (por cambio_id). Completan `nuevos` del cambio sin
-// reescribir datos_nuevos (conImportado). Su consulta también va aislada (importadosDe), por lo mismo que la de las notas DGMIT.
+// reescribir datos_nuevos (conImportado). Su consulta también va aislada (importadosDe), por lo mismo que la de las notas DGMIT, y
+// la foto del año también la lee con `exigirLecturas`.
 // dataset.tema_principal: el nombre del tema principal (las métricas se filtran por tema).
 //
 // Fechas y momentos (la base no usa `dateStrings` ni `timezone`: sin esto, DATE y TIMESTAMP volverían como Date):
@@ -147,37 +149,66 @@ const leerNotasDgmit = async (datasetIds) => {
   return resultado;
 };
 
+// Lo que dice la consola cuando una de las dos lecturas aisladas falla, con el error completo al lado
+const ROTULO_SIN_NOTAS_DGMIT = 'No se pudieron leer las notas DGMIT:';
+const ROTULO_SIN_IMPORTADOS = 'No se pudieron leer los «Recibido el» importados:';
+
+// Lo que dice quien exige esas dos lecturas (`exigirLecturas`: la foto del año, spec 2026-12-17-nota-dgmit-fecha-corregida, 7) cuando
+// una falla. Fijo y sin el error de la base, que va solo a la consola; en minúscula: la corrida lo anota detrás de «No se pudo sacar
+// la foto del año: »
+export const MENSAJE_SIN_NOTAS_DGMIT = 'no se pudieron leer las notas DGMIT';
+export const MENSAJE_SIN_IMPORTADOS = 'no se pudieron leer los «Recibido el» importados';
+
+// Una lectura que se exige: si falla, el error completo va a la consola con su rótulo y rechaza con el mensaje fijo
+const exigida = async (lectura, rotulo, mensaje) => {
+  try {
+    return await lectura;
+  } catch (error) {
+    console.error(rotulo, error);
+    throw new Error(mensaje);
+  }
+};
+
 // leerNotasDgmit, que nunca tira: si algo falla, lo registra y devuelve un Map vacío (una falla acá no puede frenar el anexo de la
-// reiteración). Lo que decide con las notas (la lista de «Editar notas DGMIT», la regla del ciclo) las lee con `notasEstrictas`.
+// reiteración). Lo que decide con las notas (la lista de «Editar notas DGMIT», la regla del ciclo) las lee con `notasEstrictas`, y la
+// foto del año, con `exigirLecturas`.
 const notasDgmitDe = async (datasetIds) => {
   try {
     return await leerNotasDgmit(datasetIds);
   } catch (error) {
-    console.error('No se pudieron leer las notas DGMIT:', error);
+    console.error(ROTULO_SIN_NOTAS_DGMIT, error);
     return new Map();
   }
 };
 
 // Los «Recibido el» y los orígenes importados de los cambios, Map<cambio_id, { recibido_el, origen_datos }> (cualquiera de los dos
-// puede ser null). Sin cambios, ni consulta. Nunca tira: si algo falla (por ejemplo, sin la migración), lo registra y devuelve un Map
-// vacío (una falla acá no puede frenar el anexo de la reiteración).
-const importadosDe = async (cambioIds) => {
+// puede ser null). Sin cambios, ni consulta.
+const leerImportados = async (cambioIds) => {
   if (cambioIds.length === 0) return new Map();
+  const [filas] = await pool.query(
+    `SELECT cambio_id, DATE_FORMAT(recibido_el, '%Y-%m-%d') recibido_el, origen_datos FROM actualizaciones_recibido WHERE cambio_id IN (?)`,
+    [cambioIds]
+  );
+  return new Map(filas.map((f) => [f.cambio_id, { recibido_el: f.recibido_el ?? null, origen_datos: f.origen_datos ?? null }]));
+};
+
+// leerImportados, que nunca tira: si algo falla (por ejemplo, sin la migración), lo registra y devuelve un Map vacío (una falla acá no
+// puede frenar el anexo de la reiteración). La foto del año los lee con `exigirLecturas`.
+const importadosDe = async (cambioIds) => {
   try {
-    const [filas] = await pool.query(
-      `SELECT cambio_id, DATE_FORMAT(recibido_el, '%Y-%m-%d') recibido_el, origen_datos FROM actualizaciones_recibido WHERE cambio_id IN (?)`,
-      [cambioIds]
-    );
-    return new Map(filas.map((f) => [f.cambio_id, { recibido_el: f.recibido_el ?? null, origen_datos: f.origen_datos ?? null }]));
+    return await leerImportados(cambioIds);
   } catch (error) {
-    console.error('No se pudieron leer los «Recibido el» importados:', error);
+    console.error(ROTULO_SIN_IMPORTADOS, error);
     return new Map();
   }
 };
 
 // `ids`: lista de ids de datasets, o null (también sin argumento) para todos. Devuelve Map<id, Fuentes>; un id que no existe
 // no figura. Los inactivos también vienen (activo: false): el Seguimiento sirve para ver qué pasó con un dataset dado de baja.
-export const fuentesDe = async (ids = null, { notasEstrictas = false } = {}) => {
+// Las opciones: `notasEstrictas`, si no se pueden leer las notas DGMIT rechaza con el error de la base (los «Recibido el» importados
+// siguen tolerantes); `exigirLecturas`, si no se pueden leer las notas DGMIT o los importados rechaza con MENSAJE_SIN_NOTAS_DGMIT o
+// MENSAJE_SIN_IMPORTADOS (gana sobre `notasEstrictas`). Sin ninguna, las dos lecturas son tolerantes.
+export const fuentesDe = async (ids = null, { notasEstrictas = false, exigirLecturas = false } = {}) => {
   const pedidos = ids == null ? null : [...new Set(Array.from(ids, Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (pedidos && pedidos.length === 0) return new Map();
 
@@ -198,7 +229,12 @@ export const fuentesDe = async (ids = null, { notasEstrictas = false } = {}) => 
   if (datasets.length === 0) return resultado;
   const datasetIds = datasets.map((d) => d.id);
 
-  // notasDgmitDe nunca rechaza: si su consulta falla, las demás siguen y cada dataset queda sin notas DGMIT (con `notasEstrictas`, sí rechaza)
+  // notasDgmitDe nunca rechaza: si su consulta falla, las demás siguen y cada dataset queda sin notas DGMIT (con `notasEstrictas` o con
+  // `exigirLecturas`, sí rechaza)
+  const lasNotasDgmit = () => {
+    if (exigirLecturas) return exigida(leerNotasDgmit(datasetIds), ROTULO_SIN_NOTAS_DGMIT, MENSAJE_SIN_NOTAS_DGMIT);
+    return (notasEstrictas ? leerNotasDgmit : notasDgmitDe)(datasetIds);
+  };
   const [catalogosCompletos, [cambios], [altas], [historial], [logs], [notas], notasDgmitPorDataset] = await Promise.all([
     catalogosParaAuditoria(),
     pool.query(`${SQL_CAMBIOS} WHERE c.dataset_id IN (?) ORDER BY c.created_at, c.id`, [datasetIds]),
@@ -227,7 +263,7 @@ export const fuentesDe = async (ids = null, { notasEstrictas = false } = {}) => 
        WHERE n.es_prueba = 0 AND n.tipo IN ('aviso', 'reiteracion') AND nd.dataset_id IN (?)
        ORDER BY n.fecha, n.id`, [datasetIds]
     ),
-    (notasEstrictas ? leerNotasDgmit : notasDgmitDe)(datasetIds)
+    lasNotasDgmit()
   ]);
   // Un solo objeto de catálogos para todos los datasets (los temas y los formatos, para decir sus nombres en los cambios)
   const catalogos = {
@@ -269,7 +305,8 @@ export const fuentesDe = async (ids = null, { notasEstrictas = false } = {}) => 
     }
     for (const id of delDataset) agregar(datasetsDeCambio, id, d.id);
   }
-  // importadosDe nunca rechaza: si su consulta falla, los cambios salen como siempre, sin lo importado
+  // importadosDe nunca rechaza: si su consulta falla, los cambios salen como siempre, sin lo importado (con `exigirLecturas`, sí rechaza)
+  const cambioIds = cambios.map((c) => c.id);
   const [auditorias, importados] = await Promise.all([
     datasetsDeCambio.size === 0 ? [] : pool.query(
       `SELECT n.id, n.numero, n.anio, DATE_FORMAT(n.fecha, '%Y-%m-%d') fecha, n.estado, nc.cambio_id, nc.seccion,
@@ -279,7 +316,7 @@ export const fuentesDe = async (ids = null, { notasEstrictas = false } = {}) => 
        LEFT JOIN usuarios fi ON fi.id = n.firmante_id
        WHERE n.es_prueba = 0 AND nc.cambio_id IN (?) ORDER BY n.fecha, n.id`, [[...datasetsDeCambio.keys()]]
     ).then(([filas]) => filas),
-    importadosDe(cambios.map((c) => c.id))
+    exigirLecturas ? exigida(leerImportados(cambioIds), ROTULO_SIN_IMPORTADOS, MENSAJE_SIN_IMPORTADOS) : importadosDe(cambioIds)
   ]);
   const auditoriasDe = repartirAuditorias(auditorias, datasetsDeCambio);
 

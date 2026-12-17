@@ -1155,6 +1155,319 @@ describe('reportes.js: la banda y el modal de cada tramo', () => {
     assert.equal(d.porId('mt-contenido').hidden, false);
   });
 
+  // Spec 2026-12-17-nota-dgmit-fecha-corregida, 6: la página vuelve a pedir las métricas al volver con «Atrás» o «Adelante» (pageshow con
+  // persisted) y al volver a su pestaña del navegador (visibilitychange), sin molestar a quien está mirando
+  describe('al volver a la página', () => {
+    const DATOS = { anio: 2026, anios: [2026], al: HOY, en_vivo: true, aviso_foto: null, fotos: [], vista: VISTA, cinta: cintasDeLaVista(VISTA, {}),
+      contexto: CONTEXTO, trabajo: TRABAJO, areas: AREAS, sin_titulos: [], sin_texto: '' };
+    // Las mismas métricas con una fecha cambiada en el modal del aviso anticipado de la externa
+    const otrosDatos = () => {
+      const otros = structuredClone(DATOS);
+      otros.vista.circuito.externa[0].modal.ciclos[0].desde = '2026-01-01';
+      return otros;
+    };
+    const esperar = () => new Promise((resolver) => setImmediate(resolver));
+    // La página iniciada, con las primeras métricas ya dibujadas. `pedidos`: las rutas pedidas; `responder`: lo que responde el próximo
+    // GET /metricas (por defecto, DATOS); `volver`: los dos eventos de la vuelta
+    const paginaIniciada = async () => {
+      const d = conDocumento();
+      const deWindow = {};
+      const pedidos = [];
+      const estado = { responder: () => Promise.resolve({ data: DATOS }) };
+      const pagina = cargar({
+        document: d.documento, setTimeout: (fn) => fn(), history: { replaceState() {} },
+        location: { pathname: '/reportes.html', search: '', hash: '' },
+        window: { location: { search: '', hash: '' }, addEventListener: (tipo, fn) => (deWindow[tipo] ??= []).push(fn) },
+        __datos: DATOS,
+        __pedir: (metodo, ruta) => { pedidos.push(ruta); return ruta.startsWith('/metricas') ? estado.responder() : Promise.resolve({ data: [] }); }
+      });
+      vm.runInContext('API.pedirJson = (metodo, ruta) => __pedir(metodo, ruta);', pagina);
+      d.documento.visibilityState = 'visible';
+      pagina.iniciarReportes();
+      await esperar();
+      const deMetricas = () => pedidos.filter((ruta) => ruta.startsWith('/metricas')).length;
+      const volver = {
+        salir: () => { for (const fn of deWindow.pagehide ?? []) fn({}); },
+        atras: (persisted = true) => { for (const fn of deWindow.pageshow ?? []) fn({ persisted }); },
+        pestana: (visibilidad = 'visible') => { d.documento.visibilityState = visibilidad; d.disparar('document:visibilitychange', {}); }
+      };
+      return { d, pagina, pedidos, estado, deMetricas, volver };
+    };
+    // Cuántas veces se dibujó un elemento desde ahora
+    const dibujosDe = (elemento) => {
+      let html = elemento.innerHTML;
+      const dibujos = [];
+      Object.defineProperty(elemento, 'innerHTML', { configurable: true, get: () => html, set: (nuevo) => { dibujos.push(nuevo); html = nuevo; } });
+      return dibujos;
+    };
+
+    it('sonLasMismasMetricas no depende del orden de las claves; sí del de las listas y de cada valor', () => {
+      assert.equal(ctx.sonLasMismasMetricas({ a: 1, b: { c: [1, { d: 2, e: null }], f: 'x' } }, { b: { f: 'x', c: [1, { e: null, d: 2 }] }, a: 1 }), true);
+      assert.equal(ctx.sonLasMismasMetricas({ a: [1, 2] }, { a: [2, 1] }), false);
+      assert.equal(ctx.sonLasMismasMetricas({ a: 0 }, { a: '0' }), false);
+      assert.equal(ctx.sonLasMismasMetricas({ a: 1 }, { a: 1, b: 2 }), false);
+      assert.equal(ctx.sonLasMismasMetricas({ a: null }, { a: 0 }), false);
+      // Las métricas de verdad: una copia es la misma, también con las claves al revés; con una fecha distinta, no
+      const alReves = (valor) => (Array.isArray(valor) ? valor.map(alReves)
+        : valor && typeof valor === 'object' ? Object.fromEntries(Object.entries(valor).reverse().map(([k, v]) => [k, alReves(v)])) : valor);
+      assert.equal(ctx.sonLasMismasMetricas(DATOS, structuredClone(DATOS)), true);
+      assert.equal(ctx.sonLasMismasMetricas(DATOS, alReves(DATOS)), true);
+      assert.equal(ctx.sonLasMismasMetricas(DATOS, otrosDatos()), false);
+    });
+
+    it('selectorDelFocoDelModal: el link del dataset, el marco de la tabla o la ×', () => {
+      const con = (href, clases = []) => ({ getAttribute: (nombre) => (nombre === 'href' ? href : null), classList: { contains: (c) => clases.includes(c) } });
+      assert.equal(ctx.selectorDelFocoDelModal(con('seguimiento.html?id=42')), 'a[href="seguimiento.html?id=42"]');
+      assert.equal(ctx.selectorDelFocoDelModal(con(null, ['mt-modal-tabla'])), '.mt-modal-tabla');
+      for (const otro of [con(null), con('seguimiento.html?id=4"]x'), con('otra.html'), null, undefined, {}]) {
+        assert.equal(ctx.selectorDelFocoDelModal(otro), '.modal-close');
+      }
+    });
+
+    it('pide una sola vez aunque lleguen pageshow y visibilitychange juntos; con lo mismo, no redibuja nada', async () => {
+      const { d, pedidos, estado, deMetricas, volver } = await paginaIniciada();
+      assert.equal(deMetricas(), 1);
+      const antes = pedidos.length;
+      let resolver;
+      estado.responder = () => new Promise((r) => { resolver = r; });
+      const dibujos = dibujosDe(d.porId('mt-circuito'));
+      volver.atras();
+      volver.pestana();
+      volver.atras();
+      assert.equal(deMetricas(), 2, 'un solo pedido en camino');
+      // No atenúa ni avisa mientras espera
+      assert.ok(!d.porId('mt-contenido').classList.contains('actualizando'));
+      resolver({ data: structuredClone(DATOS) });
+      await esperar();
+      assert.deepEqual(dibujos, []);
+      // Solo se pidieron las métricas: ni las manuales ni nada de la pestaña Reportes
+      assert.deepEqual(pedidos.slice(antes), ['/metricas?']);
+      // Terminado el pedido, la próxima vuelta pide otra vez
+      estado.responder = () => Promise.resolve({ data: DATOS });
+      volver.pestana();
+      assert.equal(deMetricas(), 3);
+      await esperar();
+      assert.deepEqual(dibujos, []);
+    });
+
+    it('no pide si la página no se restauró, si la pestaña quedó oculta, sin las primeras métricas, o con el error a la vista', async () => {
+      const { d, pagina, deMetricas, volver } = await paginaIniciada();
+      volver.atras(false);
+      volver.pestana('hidden');
+      assert.equal(deMetricas(), 1);
+      // Con el aviso de error a la vista (el contenido oculto), tampoco
+      d.porId('mt-contenido').hidden = true;
+      volver.atras();
+      assert.equal(deMetricas(), 1);
+      d.porId('mt-contenido').hidden = false;
+      // Sin métricas todavía (el primer pedido sigue en camino): no suma otro
+      vm.runInContext('pagina.datos = null;', pagina);
+      volver.pestana();
+      assert.equal(deMetricas(), 1);
+      // Con otro pedido en camino (un selector recién cambiado): tampoco
+      vm.runInContext('pagina.datos = __datos; pagina.enCamino = true;', pagina);
+      volver.atras();
+      assert.equal(deMetricas(), 1);
+    });
+
+    it('con otros datos redibuja y vuelve a abrir el modal en el mismo tramo, a la misma altura y con el foco en el mismo link', async () => {
+      const { d, pagina, estado, volver } = await paginaIniciada();
+      const velo = d.porId('mt-modal-tramo');
+      const contenido = d.porId('mt-modal-contenido');
+      pagina.abrirModalDelTramo('externa', 'aviso');
+      // El cuerpo del modal, desplazado; cada dibujo del modal deja un cuerpo nuevo, arriba de todo
+      let cuerpo = { scrollTop: 240 };
+      // En el teléfono, la tabla, corrida de costado en su marco
+      let marco = { scrollLeft: 130 };
+      let html = contenido.innerHTML;
+      Object.defineProperty(contenido, 'innerHTML', { get: () => html, set: (nuevo) => { html = nuevo; cuerpo = { scrollTop: 0 }; marco = { scrollLeft: 0 }; } });
+      const link = { getAttribute: () => 'seguimiento.html?id=52', classList: { contains: () => false } };
+      const consultas = [];
+      let opcionesDelFoco;
+      contenido.contains = (elemento) => elemento === link;
+      contenido.querySelector = (selector) => {
+        consultas.push(selector);
+        if (selector === '.modal-body') return cuerpo;
+        if (selector === '.mt-modal-tabla') return marco;
+        return selector === 'a[href="seguimiento.html?id=52"]' ? { focus: (opciones) => { d.enfocados.push('el link nuevo'); opcionesDelFoco = opciones; } } : null;
+      };
+      d.documento.activeElement = link;
+      const otros = otrosDatos();
+      estado.responder = () => Promise.resolve({ data: otros });
+      const circuito = dibujosDe(d.porId('mt-circuito'));
+
+      volver.atras();
+      await esperar();
+      assert.equal(circuito.length, 1, 'la banda se dibujó de nuevo');
+      assert.equal(html, ctx.htmlDelModal(tramoDe(otros.vista, 'externa', 'aviso'), { sinTexto: '' }));
+      assert.notEqual(html, ctx.htmlDelModal(tramoDe(VISTA, 'externa', 'aviso'), { sinTexto: '' }));
+      assert.equal(cuerpo.scrollTop, 240);
+      assert.equal(marco.scrollLeft, 130);
+      assert.equal(d.enfocados.at(-1), 'el link nuevo');
+      // Sin preventScroll, el navegador puede mover el cuerpo para mostrar lo enfocado y se pierde la altura
+      assert.equal(opcionesDelFoco?.preventScroll, true);
+      // El modal no se cerró en ningún momento: sigue abierto, con la página de atrás inerte y quieta
+      assert.ok(velo.classList.contains('active'));
+      assert.deepEqual([d.app.inert, d.body.style.overflow], [true, 'hidden']);
+      assert.deepEqual(plano(vm.runInContext('pagina.modal', pagina)), { gestion: 'externa', clave: 'aviso' });
+      assert.equal(vm.runInContext('pagina.datos', pagina), otros);
+      assert.ok(!d.porId('mt-contenido').classList.contains('actualizando'));
+    });
+
+    it('un pedido que ya estaba en camino al salir puede traer lo de antes: cuando termina, se pide otra vez, una sola', async () => {
+      const { pagina, estado, deMetricas, volver } = await paginaIniciada();
+      let resolver;
+      estado.responder = () => new Promise((r) => { resolver = r; });
+      volver.pestana();
+      assert.equal(deMetricas(), 2);
+      // Sale con ese pedido en camino, la nota se corrige en otra página y vuelve con «Atrás»
+      volver.salir();
+      volver.atras();
+      volver.pestana();
+      assert.equal(deMetricas(), 2, 'espera al que está en camino');
+      const otros = otrosDatos();
+      estado.responder = () => Promise.resolve({ data: otros });
+      resolver({ data: structuredClone(DATOS) });
+      await esperar();
+      await esperar();
+      assert.equal(deMetricas(), 3);
+      assert.equal(vm.runInContext('pagina.datos', pagina), otros);
+      assert.deepEqual(plano(vm.runInContext('({ enCamino: pagina.enCamino, repetir: pagina.repetir })', pagina)), { enCamino: false, repetir: false });
+    });
+
+    it('si el navegador cortó al salir un pedido de la página, al volver carga las métricas y no queda el aviso de error', async () => {
+      const { d, pagina, estado, deMetricas, volver } = await paginaIniciada();
+      let cortar;
+      estado.responder = () => new Promise((r, rechazar) => { cortar = rechazar; });
+      const carga = pagina.cargarMetricas();
+      volver.salir();
+      volver.atras();
+      estado.responder = () => Promise.resolve({ data: DATOS });
+      const consoleError = console.error;
+      console.error = () => {};
+      try {
+        cortar(new TypeError('Failed to fetch'));
+        await carga;
+        await esperar();
+        await esperar();
+      } finally {
+        console.error = consoleError;
+      }
+      assert.equal(deMetricas(), 3);
+      assert.deepEqual(['mt-contenido', 'mt-error'].map((id) => d.porId(id).hidden), [false, true]);
+      assert.ok(!d.porId('mt-contenido').classList.contains('actualizando'));
+      assert.equal(vm.runInContext('pagina.enCamino', pagina), false);
+    });
+
+    it('si la carga cortada termina antes de los eventos de la vuelta, la vuelta también carga las métricas', async () => {
+      const { d, pagina, estado, deMetricas, volver } = await paginaIniciada();
+      estado.responder = () => Promise.reject(new TypeError('Failed to fetch'));
+      const consoleError = console.error;
+      console.error = () => {};
+      try {
+        const carga = pagina.cargarMetricas();
+        volver.salir();
+        await carga;
+      } finally {
+        console.error = consoleError;
+      }
+      assert.equal(d.porId('mt-error').hidden, false);
+      estado.responder = () => Promise.resolve({ data: DATOS });
+      volver.atras();
+      volver.pestana();
+      await esperar();
+      assert.equal(deMetricas(), 3);
+      assert.deepEqual(['mt-contenido', 'mt-error'].map((id) => d.porId(id).hidden), [false, true]);
+    });
+
+    it('un selector cambiado después de volver no se repite, aunque el pedido de antes de salir siga en camino', async () => {
+      const { pagina, estado, deMetricas, volver } = await paginaIniciada();
+      estado.responder = () => new Promise(() => {});
+      volver.pestana();
+      volver.salir();
+      volver.atras();
+      estado.responder = () => Promise.resolve({ data: DATOS });
+      await pagina.cargarMetricas();
+      await esperar();
+      assert.equal(deMetricas(), 3);
+      assert.equal(vm.runInContext('pagina.repetir', pagina), false);
+    });
+
+    it('si el tramo del modal abierto ya no trae modal, lo cierra', async () => {
+      const { d, pagina, estado, volver } = await paginaIniciada();
+      pagina.abrirModalDelTramo('externa', 'aviso');
+      const otros = otrosDatos();
+      otros.vista.circuito.externa[0].modal = null;
+      estado.responder = () => Promise.resolve({ data: otros });
+      volver.pestana();
+      await esperar();
+      assert.ok(!d.porId('mt-modal-tramo').classList.contains('active'));
+      assert.equal(d.app.inert, false);
+    });
+
+    it('si el pedido falla, o no llegan métricas, queda lo que estaba, sin aviso de error', async () => {
+      const { d, pagina, estado, deMetricas, volver } = await paginaIniciada();
+      pagina.abrirModalDelTramo('externa', 'aviso');
+      const dibujos = dibujosDe(d.porId('mt-circuito'));
+      const consola = [];
+      const consoleError = console.error;
+      console.error = (...args) => consola.push(args);
+      try {
+        for (const respuesta of [() => Promise.reject(Object.assign(new Error('Error 500'), { status: 500 })),
+          () => Promise.reject(Object.assign(new Error('No hay métricas de ese año'), { status: 404 })),
+          // La sesión venció mientras la pestaña estaba atrás
+          () => Promise.reject(Object.assign(new Error('Token inválido o expirado'), { status: 401 })),
+          () => Promise.resolve({ data: { vista: null } }), () => Promise.resolve(undefined)]) {
+          estado.responder = respuesta;
+          volver.atras();
+          await esperar();
+        }
+      } finally {
+        console.error = consoleError;
+      }
+      assert.equal(deMetricas(), 6, 'cada vuelta pidió: el pedido anterior ya había terminado');
+      assert.deepEqual(dibujos, []);
+      assert.deepEqual(consola, []);
+      assert.deepEqual(['mt-contenido', 'mt-error', 'mt-sin-datos', 'mt-cargando'].map((id) => d.porId(id).hidden), [false, true, true, true]);
+      assert.ok(d.porId('mt-modal-tramo').classList.contains('active'));
+      assert.equal(vm.runInContext('pagina.datos', pagina), DATOS);
+    });
+
+    it('un selector cambiado mientras tanto gana: la respuesta de la vuelta se descarta', async () => {
+      const { d, pagina, estado, volver } = await paginaIniciada();
+      let resolver;
+      estado.responder = () => new Promise((r) => { resolver = r; });
+      volver.atras();
+      const elegidos = { ...structuredClone(DATOS), sin_texto: 'Calculado sin 1 dataset: Uno.' };
+      estado.responder = () => Promise.resolve({ data: elegidos });
+      await pagina.cargarMetricas();
+      assert.equal(vm.runInContext('pagina.datos', pagina), elegidos);
+      resolver({ data: otrosDatos() });
+      await esperar();
+      assert.equal(vm.runInContext('pagina.datos', pagina), elegidos);
+      assert.equal(vm.runInContext('pagina.enCamino', pagina), false);
+    });
+
+    it('si las métricas nuevas rompen el dibujo, vuelven las de antes', async () => {
+      const { d, pagina, estado, volver } = await paginaIniciada();
+      const resultados = d.porId('mt-resultados');
+      let html = resultados.innerHTML;
+      let fallas = 1;
+      Object.defineProperty(resultados, 'innerHTML', {
+        get: () => html,
+        set: (nuevo) => { if (fallas-- > 0) throw new TypeError('un dato raro'); html = nuevo; }
+      });
+      const circuito = dibujosDe(d.porId('mt-circuito'));
+      estado.responder = () => Promise.resolve({ data: otrosDatos() });
+      volver.atras();
+      await esperar();
+      assert.equal(vm.runInContext('pagina.datos', pagina), DATOS);
+      assert.equal(circuito.length, 2, 'las nuevas y, otra vez, las de antes');
+      assert.equal(circuito.at(-1), ctx.htmlDeCircuito(VISTA, 'externa'));
+      assert.equal(d.porId('mt-contenido').hidden, false);
+    });
+  });
+
   // Spec 2026-11-08-metricas-recorrido-tipico, 5: una cinta con la forma de antes (la de una foto vieja) no se dibuja ni deja su frase
   it('dibujarElCircuito: con la cinta de antes oculta la sección y vacía su frase; con la de ahora, la muestra', () => {
     const d = conDocumento();

@@ -5,6 +5,7 @@ Lo que se abre al tocar un tramo de la banda de Métricas: sus ciclos, con los r
 Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-11-07-metricas-cajones-y-ciclos-design.md`
 - `docs/superpowers/specs/2026-11-08-metricas-modal-rotulos-design.md`
+- `docs/superpowers/specs/2026-12-17-nota-dgmit-fecha-corregida-design.md`
 
 Solo en la página (spec 2026-11-07-metricas-cajones-y-ciclos, 5): el PDF no lo lleva.
 
@@ -37,6 +38,9 @@ Solo en la página (spec 2026-11-07-metricas-cajones-y-ciclos, 5): el PDF no lo 
   Sin ciclos, «Sin ciclos en 2026.» y sin tabla.
 - «avisado ya vencido: desde ese primer aviso» va debajo del aviso solo en las filas con días (las que cuentan y las en curso) de la redacción y de la producción (decisión del usuario del 08/11/2026): una nota pendiente de carga no tiene días contados desde ningún lado.
   La línea «N ciclos se avisaron ya vencidos: se cuentan desde ese primer aviso.» de «Cómo se cuenta» cuenta esas mismas filas.
+- «primer aviso: la nota es anterior al del 22/07/2026» va en la misma clave `nota`, debajo del aviso, en las filas que cuentan de la redacción cuya nota DGMIT se cuenta desde el primer aviso del ciclo (`inicioNota`; spec 2026-12-17-nota-dgmit-fecha-corregida, 5; la regla, en `docs/temas/metricas-y-reportes.md`).
+  La primera fecha de esa fila es el primer aviso, la del renglón es la del aviso de la regla, y el punto del gráfico va en esos días.
+  Las dos marcas nunca van en la misma fila, y la línea de los avisados ya vencidos cuenta solo las filas con la suya.
 - El número de la nota DGMIT («(N° 7/26)», con el «°» del Seguimiento) va en la misma celda que la fecha de la nota: en la redacción, junto a la entrega de la nota (`hasta`), y en la respuesta del área, junto a la primera fecha (`desde`).
   Lo llevan las filas que tienen esa fecha: en la redacción, las que cuentan; en la respuesta, las que cuentan y las en curso.
   Una nota pendiente de carga no tiene número ni fecha: su celda dice «pendiente de carga».
@@ -65,7 +69,8 @@ Solo en la página (spec 2026-11-07-metricas-cajones-y-ciclos, 5): el PDF no lo 
 - Cómo se usa: el modal de siempre (`.modal-overlay` y `.modal` de `css/main.css`; `#mt-modal-tramo`, hijo de `body` después de `.app-container`), con `role="dialog"`, `aria-modal` y el título como nombre.
   Mientras está abierto, `.app-container` queda `inert` (ni el foco ni el lector de pantalla salen del modal) y `body` no se desplaza.
   El foco va a la × cuando termina la entrada; se cierra con la ×, con Escape o con un clic que empezó en el velo, y el foco vuelve al botón de la banda que lo abrió (`enfocarElBotonDelTramo`; si ya no está, al chip de la gestión elegida).
-  Volver a pedir las métricas o cambiar de pestaña (`hashchange`) lo cierra.
+  Volver a pedir las métricas por un selector o un destildado, o cambiar de pestaña (`hashchange`), lo cierra.
+  La actualización al volver a la página no lo cierra: lo vuelve a dibujar en el mismo tramo y a la misma altura (ver «La página: reportes.js» en `docs/temas/metricas-y-reportes.md`).
   Con `prefers-reduced-motion`, aparece sin achicarse ni agrandarse.
   La × tiene 4,5:1 o más sobre el blanco (la de `main.css` no llega a 3:1); los estilos van en el `<style>` de `reportes.html`, para no cambiar `main.css`.
 - En el teléfono, el cuerpo del modal se desplaza adentro (`overscroll-behavior: contain`) con la × a la vista, la tabla se desplaza de costado en su marco (`.mt-modal-tabla`, con la tabla de 600 píxeles como mínimo y los días en un renglón) y la página de atrás no se mueve.

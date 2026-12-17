@@ -745,6 +745,87 @@ describe('fuentesDe: las notas DGMIT', () => {
   });
 });
 
+// Spec 2026-12-17-nota-dgmit-fecha-corregida, 7: la foto del año exige las dos lecturas que para los demás son tolerantes
+describe('fuentesDe: exigirLecturas (la foto del año)', () => {
+  const ROTULOS = { notas_dgmit: 'No se pudieron leer las notas DGMIT:', actualizaciones_recibido: 'No se pudieron leer los «Recibido el» importados:' };
+  const MENSAJES = { notas_dgmit: 'no se pudieron leer las notas DGMIT', actualizaciones_recibido: 'no se pudieron leer los «Recibido el» importados' };
+  // Un externo con un cambio aprobado (así se consultan los importados) y una nota DGMIT
+  const preparar = async () => {
+    const propuso = await crearUsuario('Ana Prueba Uno');
+    const id = await crearDataset({ gestion: 'externa', vencimiento: '2026-07-31', ultima: '2026-02-04', requiereNota: 1 });
+    const cambio = await insertarCambio({
+      datasetId: id, propuso, estado: 'aprobado', creado: '2026-02-04 09:00:00', revisado: '2026-02-04 09:58:15',
+      nuevos: { ultima_actualizacion: '2026-02-04', proxima_actualizacion: '2026-07-31' },
+      anteriores: { ultima_actualizacion: '2025-12-17', proxima_actualizacion: '2026-01-31' }
+    });
+    await query('INSERT INTO actualizaciones_recibido (cambio_id, recibido_el, origen_datos) VALUES (?, ?, ?)', [cambio, '2026-02-02', 'area']);
+    await insertarNotaDgmit({ numero: '156/26', recibida: '2026-06-22', datasets: [id] });
+    return id;
+  };
+  // Mientras corre fn, la tabla no se puede leer; devuelve lo que se escribió en la consola
+  const sinPoderLeer = async (tabla, fn) => {
+    await asegurarBaseDePrueba();
+    const errores = [];
+    const consoleError = console.error;
+    await query(`RENAME TABLE ${tabla} TO ${tabla}_x`);
+    try {
+      console.error = (...args) => { errores.push(args); };
+      await fn();
+    } finally {
+      console.error = consoleError;
+      await query(`RENAME TABLE ${tabla}_x TO ${tabla}`);
+    }
+    return errores;
+  };
+
+  it('con las dos tablas, da lo mismo que sin la opción', async () => {
+    const id = await preparar();
+    const exigidas = await fuentesDe([id], { exigirLecturas: true });
+    assert.deepEqual(exigidas, await fuentesDe([id]));
+    assert.equal(exigidas.get(id).notasDgmit.length, 1);
+    assert.equal(exigidas.get(id).cambios[0].nuevos.recibido_el, '2026-02-02');
+    // Sin cambios no hay importados que leer: no consulta su tabla y no tira
+    const sinCambios = await crearDataset({ vencimiento: '2026-12-31' });
+    const errores = await sinPoderLeer('actualizaciones_recibido', async () => {
+      assert.deepEqual((await fuentesDe([sinCambios], { exigirLecturas: true })).get(sinCambios).cambios, []);
+    });
+    assert.deepEqual(errores, []);
+  });
+
+  for (const tabla of ['notas_dgmit', 'actualizaciones_recibido']) {
+    it(`sin poder leer ${tabla}, rechaza con el mensaje fijo y el error de la base va solo a la consola`, async () => {
+      const id = await preparar();
+      const errores = await sinPoderLeer(tabla, async () => {
+        for (const ids of [[id], null]) {
+          await assert.rejects(fuentesDe(ids, { exigirLecturas: true }),
+            (error) => error.message === MENSAJES[tabla] && error.code === undefined && error.sql === undefined);
+        }
+        // Gana sobre notasEstrictas
+        await assert.rejects(fuentesDe([id], { exigirLecturas: true, notasEstrictas: true }), { message: MENSAJES[tabla] });
+      });
+      assert.equal(errores.length, 3);
+      for (const [rotulo, error] of errores) {
+        assert.equal(rotulo, ROTULOS[tabla]);
+        assert.equal(error?.code, 'ER_NO_SUCH_TABLE');
+      }
+    });
+  }
+
+  it('notasEstrictas no cambia: rechaza con el error de la base por las notas DGMIT y sigue tolerante con los importados', async () => {
+    const id = await preparar();
+    const deLasNotas = await sinPoderLeer('notas_dgmit', async () => {
+      await assert.rejects(fuentesDe([id], { notasEstrictas: true }), { code: 'ER_NO_SUCH_TABLE' });
+    });
+    assert.deepEqual(deLasNotas, []);
+    const deLosImportados = await sinPoderLeer('actualizaciones_recibido', async () => {
+      const fuentes = (await fuentesDe([id], { notasEstrictas: true })).get(id);
+      assert.equal(fuentes.notasDgmit.length, 1);
+      assert.deepEqual(fuentes.cambios[0].nuevos, { ultima_actualizacion: '2026-02-04', proxima_actualizacion: '2026-07-31' });
+    });
+    assert.deepEqual(deLosImportados.map(([rotulo]) => rotulo), [ROTULOS.actualizaciones_recibido]);
+  });
+});
+
 describe('fuentesDe: la forma y los momentos', () => {
   it('una base con de todo: cada lista tiene exactamente las claves de CASOS (guarda de regresión de la forma)', async () => {
     const propuso = await crearUsuario('Ana Prueba Uno');

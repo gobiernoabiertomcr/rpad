@@ -113,6 +113,7 @@ notasDgmitReglas (la validación de una nota DGMIT y de su motivo, pura).
   `datasets` = todos los de la nota, `{ id, titulo }` por título;
   `historial` = `{ accion, motivo, por, momento }`, la más nueva primero).
   Su consulta va aislada (`notasDgmitDe`, tres consultas para todos los datasets juntos, sin N+1): si falla (por ejemplo, sin la migración) registra el error y cada dataset queda con `notasDgmit` vacía, así nunca frena el anexo de una reiteración.
+  La foto del año no acepta esa tolerancia: lee con `exigirLecturas` y, sin las notas, no se saca (ver `docs/temas/metricas-y-reportes.md`).
   `fuentesDeEjemplo` y `tests/seguimiento-casos.js` la traen vacía.
 - API:
   `GET /api/notas-dgmit` (la lista de «Editar notas DGMIT»; 500 si no se pueden leer las notas: nunca «no hay notas»), `POST /api/notas-dgmit` (`{ numero, recibida, tipo, datasets }` → 201 `{ success, data: { id, numero, tipo, recibida, datasets }, message }`), `PUT /api/notas-dgmit/:id` (lo mismo más `motivo`) y `POST /api/notas-dgmit/:id/anular` (`{ motivo }`), con `authMiddleware` + `cargaNotasDgmit` (sin sesión 401; lector 403).

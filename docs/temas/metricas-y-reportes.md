@@ -13,6 +13,7 @@ Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-11-07-metricas-cajones-y-ciclos-design.md`
 - `docs/superpowers/specs/2026-11-08-metricas-recorrido-tipico-design.md`
 - `docs/superpowers/specs/2026-11-24-metricas-avisado-ya-vencido-design.md`
+- `docs/superpowers/specs/2026-12-17-nota-dgmit-fecha-corregida-design.md`
 
 ## Archivos
 
@@ -43,7 +44,7 @@ reportesController: los reportes PDF, con sus consultas.
   La Nota Digital dice de qué vencimiento es (`vencimiento`, en `avisosPorCiclo`) y puede salir antes de la fecha de la regla, adelantada por la licencia del firmante o para que la firme la persona autorizada: sigue siendo el aviso de su ciclo, y sin ella el ciclo figuraría sin aviso.
   El email no dice su vencimiento, y por eso le queda la ventana: de la fecha de la regla al vencimiento.
   Un ciclo al que le movieron la próxima antes de vencer y que todavía no tuvo el aviso del vencimiento nuevo no tiene aviso de la regla: no cuenta en la anticipación ni en los tramos que empiezan en el aviso hasta que salga y, si su fecha de la regla todavía no llegó, tampoco falta en la cobertura.
-  Con el aviso nuevo, lo que muestran «Los casos» y «Para completar» es ese, las reiteraciones del RPAD se cuentan desde él, un email anterior que no se pudo enviar no da el motivo «el email no se pudo enviar» y una nota DGMIT anterior a él deja la redacción en «En el día», por el piso de 0.
+  Con el aviso nuevo, lo que muestran «Los casos» y «Para completar» es ese, las reiteraciones del RPAD se cuentan desde él, un email anterior que no se pudo enviar no da el motivo «el email no se pudo enviar» y una nota DGMIT anterior a él se cuenta desde el primer aviso del ciclo (`inicioNota`, abajo).
   Los tramos: aviso anticipado (aviso de la regla → vencimiento;
   DDPC), redacción y entrega de nota (aviso → nota DGMIT recibida;
   DGMIT y DA; su clave interna es `tramite`; el nombre, «Redacción y entrega de nota», con «redactan» en la descripción del Ciclo de vida, es decisión del usuario del 28/10/2026) y respuesta del área (nota → datos recibidos;
@@ -51,6 +52,11 @@ reportesController: los reportes PDF, con sus consultas.
   DGMIT y DIT; interna); preparación y carga (datos → carga;
   DDPC; las dos).
   `duracion(desde, hasta, dias, calendario)` con piso 0 (`diasHabilesTranscurridos` del calendario o `diasEntre`).
+  La redacción empieza en `inicioNota` (`hechosDe`; decisión del usuario del 17/12/2026, spec 2026-12-17-nota-dgmit-fecha-corregida, 4): el primer aviso del ciclo, si hay `inicioTramos`, la nota se entregó antes de ese día y el primer aviso salió antes que la nota o el mismo día; si no, `inicioTramos`.
+  Sin esto, esa nota da «En el día» con cualquier fecha, y el 0 entra en el promedio y es «El caso más corto» del Ciclo de vida.
+  La usan `medir`, el modal de la redacción y la fila de «Los casos» («11 días corridos (6 hábiles) desde el primer aviso, del 02/07/2026»; el aviso que se muestra sigue siendo el de la regla).
+  `inicio_tramos` no cambia (las reiteraciones, el aviso anticipado, la cobertura, la respuesta y la carga siguen igual) ni la forma del caso: la regla sale de `primer_aviso`, `inicio_tramos` y la nota.
+  Una nota anterior a todo aviso del ciclo, o del mismo día que el primero, sigue en «En el día».
   Un avisado ya vencido no cuenta en la anticipación (el resto se cuenta desde ese primer aviso); un ciclo sin el aviso de la regla que no estaba vencido en su primer aviso, o que se pudo avisar a tiempo y le falló un email de la regla, no cuenta en los tramos que empiezan en el aviso; con origen `fuente_publica` no cuenta la respuesta del área (y la carga cuenta desde que se obtuvo la fuente);
   `venc` null no cuenta en nada que necesite el vencimiento; una reprogramación no tiene datos ni carga.
   Cada duración se cuenta en las dos unidades, con las mismas fechas y el mismo calendario; «En el día» y «el mismo día» se deciden con los corridos, porque los hábiles nunca son más.
@@ -103,6 +109,8 @@ reportesController: los reportes PDF, con sus consultas.
   Cada corrida saca la del año cerrado más viejo (desde 2026) que todavía no la tiene (`fotoQueToca`, Ruling 18: una por corrida), con `INSERT IGNORE`: una foto nunca se pisa ni se modifica, y no hay botón para rehacerla (lo registrado después del 10/01 con fecha del año anterior ya no entra).
   Cuenta los días hábiles con los 9 fijos y los feriados de la tabla (spec 2026-10-27-feriados-en-notas, 2 y 5) y nunca con los 9 fijos por una falla: si la corrida cayó a los 9 fijos (`calendario.error !== null`), `exigirLaTabla` tira antes de leer las fuentes y no se guarda nada;
   la última corrida de Correos → Estado dice «No se pudo sacar la foto del año: no se pudieron leer los feriados de Configuración → Feriados» (`MENSAJE_METRICAS_SIN_FERIADOS`), la corrida responde 207 y la del día siguiente la vuelve a intentar (con los 9 fijos, la foto quedaría así para siempre).
+  Tampoco se saca sin las notas DGMIT o sin los «Recibido el» importados (spec 2026-12-17-nota-dgmit-fecha-corregida, 7): lee con `fuentesDe(null, { exigirLecturas: true })` y, si una de las dos lecturas falla, no guarda nada, anota «… no se pudieron leer las notas DGMIT» (`MENSAJE_SIN_NOTAS_DGMIT`) o «… no se pudieron leer los «Recibido el» importados» (`MENSAJE_SIN_IMPORTADOS`), sin el error de la base, y se reintenta igual.
+  Con la tolerancia de siempre quedaría para siempre sin ninguna nota DGMIT, sin avisar; el anexo de la reiteración y Métricas en vivo siguen con esa tolerancia.
   Guarda los números ya calculados (`datosDeLaFoto(fuentes, { anio, generada, calendario })`;
   `VERSION_DE_LA_FOTO` = 1):
   `casos` (los que tocan el año, `casosQueTocanElAnio`), `vistas` y `cintas` de las cuatro combinaciones por `claveDeLaVista` ('mediana-habiles', …), `contexto` con `estados`, `trabajo` por estadístico, `areas`, `etapas` (las del Ciclo de vida del dato: es opcional y la versión sigue en 1;
@@ -316,6 +324,10 @@ Ver `docs/temas/metricas-modal.md`: la banda, lo que arma el servidor, la tabla 
   `RADIO_DEL_PUNTO` y `FLECHA_DEL_EN_CURSO` son copias de `GRAFICO.radio` y `GRAFICO.flecha` (`services/metricasGrafico.js`), atadas por un test: el servidor mide los puntos con ellas y la página los dibuja.
   El modal (ver «El modal de cada tramo») lo abren `abrirModalDelTramo` y la delegación de clics en `#mt-circuito`, y lo cierra `cerrarModalDelTramo`; `pagina.modal` dice cuál está abierto.
   `claveDelFoco` reconoce `data-tramo`: un botón de la banda que tiene el foco lo conserva cuando el circuito se vuelve a dibujar.
+  Al volver con «Atrás» o «Adelante» (`pageshow` con `persisted`) y al volver a su pestaña del navegador (`visibilitychange`), `actualizarAlVolver` vuelve a pedir las métricas (spec 2026-12-17-nota-dgmit-fecha-corregida, 6), solo con las métricas ya dibujadas (también con la pestaña Reportes al frente) y sin otro pedido en camino (`pagina.enCamino`: los dos eventos pueden llegar juntos).
+  Un pedido que quedó en camino al salir (`pagehide`) puede traer lo de antes: cuando termina, se repite.
+  No atenúa, no cierra el modal y no avisa un error: si llega lo mismo (`sonLasMismasMetricas`, con las claves en orden), no toca nada; si cambió, redibuja, con el modal abierto en el mismo tramo, a la misma altura, con la tabla igual de corrida y el foco en el mismo control; si falla, queda lo que estaba.
+  No pide las métricas manuales ni toca la pestaña Reportes.
   La tarjeta `ciclo` (el Ciclo de vida del dato, segunda en «Para presentar») elige su año con `anioDeMetricasDelAnio`, como Métricas del año, pero sin el de la pestaña Métricas (`REPORTES_POR_DEFECTO.ciclo` es null: sin elegir, el en curso) y pide solo el año (`pedidoDeReporte`: sin la combinación ni los destildados);
   `TARJETAS_CON_ANIO`, `CONTROLES_DE_REPORTES` (`'rp-ciclo'`) y `conReporteElegido` la conocen (ver `docs/temas/ciclo-de-vida.md`).
   Los textos fijos de la pestaña que repite el PDF de Métricas (`TEXTOS_DE_LA_PESTANA` de `services/reportesMetricasPdf.js`) y los del de «Datos para completar» (`TEXTOS_DE_PARA_COMPLETAR` de `services/reportesParaCompletarPdf.js`) están atados al HTML y a `reportes.js` por los tests «reportes.js y el PDF de Métricas: los mismos textos» y «… de Datos para completar: los mismos textos»: si cambia uno de la pestaña, fallan.

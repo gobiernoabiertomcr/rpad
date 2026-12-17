@@ -8,7 +8,8 @@
  * siempre), las áreas y los temas (el ranking de Gestión) y «Para completar» (con «Cargar nota DGMIT», que abre el formulario del
  * Seguimiento). Lo elegido viaja en la URL
  * (?anio=&estadistico=&gestion=&sin=12,45#reportes) y no se guarda; la serie del trabajo por mes y el agrupado de los datasets,
- * tampoco (son de la página).
+ * tampoco (son de la página). Al volver con «Atrás» o «Adelante», o a la pestaña del navegador, vuelve a pedir las métricas sin
+ * molestar a quien está mirando (spec 2026-12-17-nota-dgmit-fecha-corregida, 6).
  * La página no recalcula ninguna regla: las cifras, sus textos (también los plurales y lo que dice cuando no hay casos), los en curso,
  * el recorrido típico (con sus anchos, la x del vencimiento y sus textos), el modal de cada tramo (con la geometría de su gráfico) y los textos de los casos los
  * manda el servidor (services/metricasReglas.js, metricasCinta.js y metricasGrafico.js); acá solo se dibujan. Las fechas se leen como texto (Utils.fechaCorta). Todo texto que llega del servidor pasa
@@ -527,8 +528,8 @@ function htmlDeLaLeyendaDelModal(leyenda) {
 }
 
 // Una fila de «Los ciclos (N)»: el dataset con el link a su Seguimiento (si su id puede ir en una dirección) y su área debajo, las dos fechas
-// de la etapa (con el número de la nota DGMIT que manda el servidor, en un renglón, junto a la fecha; debajo de la primera, la marca del
-// avisado ya vencido) y los días en las dos unidades. En curso o pendiente, la fecha final
+// de la etapa (con el número de la nota DGMIT que manda el servidor, en un renglón, junto a la fecha; debajo de la primera, el renglón
+// que manda el servidor: la marca del avisado ya vencido o «primer aviso: …») y los días en las dos unidades. En curso o pendiente, la fecha final
 // es lo que dice el servidor («en curso», «pendiente de carga»), en ámbar o en violeta y con su texto (nunca solo el color)
 function htmlDeFilaDelModal(ciclo) {
   const id = idDeDataset(ciclo.dataset_id);
@@ -1323,12 +1324,12 @@ function pedidoDeReporte(clave, datos, { estado = ESTADO_POR_DEFECTO, anios = nu
 // =====================================================
 
 // Lo elegido, las métricas que llegaron, si la lista de casos está abierta, el número de pedido (una respuesta que llega después de
-// otra más nueva se descarta), la serie del trabajo por mes, cómo se agrupan los datasets, el modal del tramo abierto ({ gestion, clave },
+// otra más nueva se descarta), si hay un pedido de las métricas en camino, el que estaba en camino al salir de la página y si hay que repetirlo (conectarLaVuelta), la serie del trabajo por mes, cómo se agrupan los datasets, el modal del tramo abierto ({ gestion, clave },
 // o null) y las métricas manuales del año (con su propio número de pedido). La pestaña Reportes: lo elegido en sus tarjetas, los años (los
 // de `fotos` de GET /api/metricas; null mientras llegan), las áreas (null mientras llegan), las descargas en curso y el pedido de respaldo
 // de los años (pedirLosAniosDeReportes)
 const pagina = {
-  estado: { ...ESTADO_POR_DEFECTO }, datos: null, casosAbiertos: false, pedido: 0, serie: SERIES[0][0], agrupar: AGRUPAR[0][0], modal: null,
+  estado: { ...ESTADO_POR_DEFECTO }, datos: null, casosAbiertos: false, pedido: 0, enCamino: false, pedidoAlSalir: null, repetir: false, serie: SERIES[0][0], agrupar: AGRUPAR[0][0], modal: null,
   manuales: { anio: null, lista: [], pedido: 0 },
   reportes: { elegido: { ...REPORTES_POR_DEFECTO }, anios: null, areas: null, descargando: [], pedidoDeAnios: null }
 };
@@ -1382,6 +1383,7 @@ function iniciarReportes() {
     cerrarModalDelTramo();
     mostrarPestana(estadoDeLaUrl(location.hash).pestana);
   });
+  conectarLaVuelta();
   porId('mt-bajada').textContent = textoDeLaBajada();
   // Las tarjetas de Reportes primero: cuando llegan las métricas, traen los años de Métricas del año y del Informe anual
   iniciarTarjetasDeReportes();
@@ -1521,6 +1523,8 @@ function sonMetricas(datos) {
 // respuesta (o sin ella), las tarjetas de Reportes con los años
 async function cargarMetricas() {
   const pedido = ++pagina.pedido;
+  pagina.enCamino = true;
+  pagina.repetir = false;
   const contenido = porId('mt-contenido');
   let fotos = null;
   if (pagina.datos === null) mostrarEstadoDeMetricas('mt-cargando');
@@ -1552,8 +1556,118 @@ async function cargarMetricas() {
       contenido.removeAttribute('aria-busy');
       contenido.classList.remove('actualizando');
       conLosAniosDeReportes(fotos);
+      pedidoTerminado();
     }
   }
+}
+
+// ---- Volver a la página (spec 2026-12-17-nota-dgmit-fecha-corregida, 6) ----
+
+// Una respuesta como texto, con las claves de cada objeto en orden: dos respuestas con lo mismo dan el mismo texto aunque otra versión
+// del servidor escriba las claves en otro orden. Las listas van en su orden
+function textoCanonico(valor) {
+  return JSON.stringify(valor, (clave, v) => (esObjeto(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
+}
+
+// Si las métricas que llegan son las que ya están dibujadas
+function sonLasMismasMetricas(a, b) {
+  return textoCanonico(a) === textoCanonico(b);
+}
+
+// El selector del control del modal que tiene el foco, para devolvérselo después de redibujarlo: el link de un dataset (por su dirección;
+// si el dataset está en más de una fila, la primera), el marco de la tabla o, si no, la ×
+function selectorDelFocoDelModal(activo) {
+  const href = typeof activo?.getAttribute === 'function' ? activo.getAttribute('href') : null;
+  if (typeof href === 'string' && /^seguimiento\.html\?id=\d+$/.test(href)) return `a[href="${href}"]`;
+  return activo?.classList?.contains('mt-modal-tabla') === true ? '.mt-modal-tabla' : '.modal-close';
+}
+
+// Al volver con «Atrás» o «Adelante», si el navegador restaura la página como estaba (pageshow con persisted), y al volver a su pestaña
+// del navegador (visibilitychange a visible), se vuelven a pedir las métricas. Los dos pueden llegar juntos: el segundo encuentra el
+// pedido en camino y no suma otro. Al salir de la página (pagehide) se anota el pedido que quedó en camino: puede traer lo de antes, o
+// lo puede cortar el navegador, y hay que repetirlo
+function conectarLaVuelta() {
+  window.addEventListener('pagehide', () => {
+    pagina.pedidoAlSalir = pagina.enCamino ? pagina.pedido : null;
+  });
+  window.addEventListener('pageshow', (evento) => {
+    if (evento?.persisted === true) actualizarAlVolver();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') actualizarAlVolver();
+  });
+}
+
+// Vuelve a pedir las métricas con lo elegido, sin molestar a quien está mirando: no atenúa, no cierra el modal y no avisa un error. Solo
+// con las métricas a la vista y sin otro pedido en camino. Si lo que llega es igual, no toca nada; si cambió, redibuja (redibujarSinMolestar);
+// si el pedido falla, queda lo que estaba. No pide las métricas manuales ni toca la pestaña Reportes
+async function actualizarAlVolver() {
+  if (pagina.enCamino) {
+    pagina.repetir ||= pagina.pedido === pagina.pedidoAlSalir;
+    return;
+  }
+  // El navegador cortó al salir una carga, y terminó antes de la vuelta: quedó el aviso de error
+  if (pagina.pedido === pagina.pedidoAlSalir && porId('mt-contenido').hidden) {
+    cargarMetricas();
+    return;
+  }
+  if (pagina.datos === null || porId('mt-contenido').hidden) return;
+  const pedido = ++pagina.pedido;
+  pagina.enCamino = true;
+  try {
+    const datos = (await API.pedirJson('GET', `/metricas?${consultaDeLaApi(pagina.estado)}`))?.data;
+    if (pedido !== pagina.pedido || !sonMetricas(datos) || sonLasMismasMetricas(datos, pagina.datos)) return;
+    redibujarSinMolestar(datos);
+  } catch {
+    // Queda lo que estaba, sin aviso: la próxima vuelta lo intenta otra vez
+  } finally {
+    if (pedido === pagina.pedido) pedidoTerminado();
+  }
+}
+
+// Terminó el último pedido de las métricas. Si era de antes de salir de la página, se pide otra vez: sin las métricas a la vista (el
+// navegador lo cortó y quedó el aviso de error), como al entrar
+function pedidoTerminado() {
+  pagina.enCamino = false;
+  if (!pagina.repetir) return;
+  pagina.repetir = false;
+  if (porId('mt-contenido').hidden) cargarMetricas();
+  else actualizarAlVolver();
+}
+
+// Dibuja las métricas nuevas sin cerrar el modal. Si un dato raro rompe el dibujo, vuelve a dibujar las de antes
+function redibujarSinMolestar(datos) {
+  const anteriores = pagina.datos;
+  try {
+    dibujarMetricas(datos);
+    pagina.datos = datos;
+    redibujarElModalAbierto();
+  } catch {
+    pagina.datos = anteriores;
+    dibujarMetricas(anteriores);
+    redibujarElModalAbierto();
+  }
+}
+
+// El modal abierto, con las métricas de la página: el mismo tramo, a la misma altura, con la tabla igual de corrida (en el teléfono) y
+// con el foco en el mismo control (preventScroll: si no, el navegador puede mover el cuerpo para mostrarlo). Si ese tramo ya no tiene modal, se cierra
+function redibujarElModalAbierto() {
+  if (pagina.modal === null) return;
+  const tramo = tramoDeLaGestion(pagina.datos?.vista, pagina.modal.gestion, pagina.modal.clave);
+  if (tramo === null || !esObjeto(tramo.modal)) {
+    cerrarModalDelTramo();
+    return;
+  }
+  const contenido = porId('mt-modal-contenido');
+  const altura = contenido.querySelector('.modal-body')?.scrollTop ?? 0;
+  const costado = contenido.querySelector('.mt-modal-tabla')?.scrollLeft ?? 0;
+  const foco = contenido.contains(document.activeElement) ? selectorDelFocoDelModal(document.activeElement) : null;
+  contenido.innerHTML = htmlDelModal(tramo, { sinTexto: pagina.datos.sin_texto });
+  const cuerpo = contenido.querySelector('.modal-body');
+  if (cuerpo) cuerpo.scrollTop = altura;
+  const tabla = contenido.querySelector('.mt-modal-tabla');
+  if (tabla) tabla.scrollLeft = costado;
+  if (foco !== null) (contenido.querySelector(foco) ?? contenido.querySelector('.modal-close'))?.focus({ preventScroll: true });
 }
 
 // El selector del control de `contenedor` que tiene el foco (el mismo chip, la misma casilla de la misma fila, el botón del mismo

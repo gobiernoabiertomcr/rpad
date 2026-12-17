@@ -433,6 +433,37 @@ describe('metricasDe con un hoy fijo', () => {
     assert.deepEqual(enCurso.fotos.map((f) => [f.anio, f.con_foto]), [[2026, true], [2027, false]]);
   });
 
+  // Spec 2026-12-17-nota-dgmit-fecha-corregida, 4, 5 y 9: con el email de 60 días (04/05/2026), la nota DGMIT (12/05) y el email de 40
+  // días (21/05), la redacción se cuenta desde el primero: 8 días corridos (6 hábiles). En vivo, en la foto y en el Ciclo de vida
+  it('una nota DGMIT entre el primer aviso y el de la regla se cuenta desde el primero: en vivo, en la foto y en el Ciclo de vida', async () => {
+    const [id] = await prepararElAnio();
+    await emailEnviado({ tipo: 'externo-60', datasetId: id, enviado: '2026-05-04 08:15:00' });
+    const notaDgmit = (await query("INSERT INTO notas_dgmit (numero, tipo, recibida, anulada) VALUES ('90/26', 'solicitud', '2026-05-12', 0)")).insertId;
+    await query('INSERT INTO notas_dgmit_datasets (nota_id, dataset_id) VALUES (?, ?)', [notaDgmit, id]);
+    const tramoDe = (data, clave) => data.vista.circuito.externa.find((t) => t.clave === clave);
+    const comprobar = (data, donde) => {
+      const redaccion = tramoDe(data, 'tramite');
+      assert.deepEqual([redaccion.cifra.valor, redaccion.cifra.ciclos, redaccion.habiles_texto], [8, 1, '(6 días hábiles)'], donde);
+      assert.deepEqual(redaccion.modal.ciclos.map((c) => [c.dataset_id, c.desde, c.hasta, c.hasta_nota_dgmit, c.dias_texto, c.nota]),
+        [[id, '2026-05-04', '2026-05-12', '(N° 90/26)', '8 días corridos (6 hábiles)', 'primer aviso: la nota es anterior al del 21/05/2026']], donde);
+      assert.deepEqual(redaccion.modal.grafico.puntos.map((p) => p.titulo), ['Dataset 1 de prueba: 8 días corridos (6 hábiles)'], donde);
+      const fila = data.vista.casos.find((f) => f.dataset_id === id && f.vencimiento === '2026-06-30');
+      assert.deepEqual([fila.aviso.fecha, fila.nota.texto], ['2026-05-21', '8 días corridos (6 hábiles) desde el primer aviso, del 04/05/2026'], donde);
+      // Lo demás de ese ciclo no cambia: 40 días de anticipación, la respuesta desde la nota (12/05 → 10/06) y ninguna reiteración
+      assert.equal(tramoDe(data, 'aviso').cifra.valor, 40, donde);
+      assert.equal(tramoDe(data, 'respuesta').cifra.valor, 29, donde);
+      assert.deepEqual(data.vista.resultados.reiteraciones.rpad, { ninguna: 3, una: 0, dos_o_mas: 0, total: 3 }, donde);
+    };
+    comprobar(await metricas({ anio: '2026' }, '2026-10-24'), 'en vivo');
+    const guardada = await guardarFoto();
+    comprobar(await metricas({ anio: '2026' }, '2027-03-01'), 'con la foto');
+    // La etapa del Ciclo de vida, de la foto: el único caso, 8 días corridos y 6 hábiles
+    const etapaDe = (etapas) => etapas.externa.find((e) => e.clave === 'tramite');
+    assert.deepEqual([etapaDe(guardada.etapas).n, etapaDe(guardada.etapas).corridos.mediana, etapaDe(guardada.etapas).habiles.mediana], [1, 8, 6]);
+    const delReporte = etapaDe((await controlador.cicloDeVidaDe({ anio: '2026' }, { hoy: '2027-03-01' })).etapas);
+    assert.deepEqual([delReporte.largo.rotulo, delReporte.largo.numero, delReporte.largo.habiles_texto], ['El único caso', '8', '6 días hábiles']);
+  });
+
   // Spec 2026-11-06-metricas-anticipacion-y-corridos, 6: la hoja 1 del PDF dibuja las dos vistas; la pestaña no las usa, y sumarlas no vuelve a leer la base
   const parentesisDeHabiles = (pdf) => lineasPorHoja(pdf)[0].filter((l) => /^\((\d+ días? hábil(es)?|En el día, en días hábiles)\)$/.test(l));
   const textoDeHabilesDe = (cifra) => (cifra.en_el_dia ? '(En el día, en días hábiles)' : `(${cifra.texto} ${cifra.unidad})`);
