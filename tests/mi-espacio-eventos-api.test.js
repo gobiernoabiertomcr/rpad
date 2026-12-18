@@ -19,7 +19,7 @@ import { diaDeLaSemana } from '../services/feriadosReglas.js';
 import { textoVisible } from './emails-fixtures.js';
 import { hoyArgentina, ahoraArgentina, sumarDias, esDiaHabil } from '../services/notasDigitalesCalendario.js';
 import { MENSAJES_EVENTO, textoRangoEvento, fechaMaximaEvento, BLOQUEO_EVENTOS } from '../services/miEspacioEventosReglas.js';
-import { MENSAJES_MI_ESPACIO } from '../services/miEspacioReglas.js';
+import { MENSAJES_MI_ESPACIO, TIPOS_LICENCIA, NOMBRES_TIPO } from '../services/miEspacioReglas.js';
 
 let base, servidor, api, usuarios, dbReal, emailSoloA, datos, corrida, pool;
 const hoy = hoyArgentina();
@@ -1016,6 +1016,9 @@ describe('lo demás de la agenda', () => {
   const SEMANA = [q(0), q(1), q(2), q(3), q(4)];
   const CLAVES_DE_LA_LICENCIA = ['id', 'tipo', 'desde', 'hasta', 'texto', 'hasta_texto', 'dias'];
   const CLAVES_DEL_COMPANERO = ['nombre', 'desde', 'hasta', 'texto', 'hasta_texto', 'dias'];
+  // Ningún tipo de Mi espacio, por su clave ni por su nombre: así el próximo tipo entra solo. Se compara en minúsculas, el texto y
+  // la palabra («atención médica» o «Familiar» también se ven)
+  const TIPOS_Y_NOMBRES = [...TIPOS_LICENCIA, ...Object.values(NOMBRES_TIPO)];
 
   it('tus licencias de Mi espacio salen con su tipo, enteras y con sus días hábiles del rango; las de otra persona, no',
     async () => {
@@ -1081,9 +1084,9 @@ describe('lo demás de la agenda', () => {
         hasta_texto: `Hasta el viernes ${ddmm(q(4))}`, dias: SEMANA
       }]);
       assert.deepEqual(Object.keys(ausentes[0]), CLAVES_DEL_COMPANERO);
-      const texto = JSON.stringify(ausentes);
-      for (const nada of ['medica', 'vacaciones', 'Turno', 'Viaje', 'usuario_id', 'vuelve']) {
-        assert.ok(!texto.includes(nada), nada);
+      const texto = JSON.stringify(ausentes).toLowerCase();
+      for (const nada of [...TIPOS_Y_NOMBRES, 'Turno', 'Viaje', 'usuario_id', 'vuelve']) {
+        assert.ok(!texto.includes(nada.toLowerCase()), nada);
       }
 
       // adminB ve a adminA (de un día), no a sí misma
@@ -1136,7 +1139,8 @@ describe('lo demás de la agenda', () => {
     ]);
     // Los mismos días que `ausentes`, sin el tipo ni la nota
     assert.deepEqual(data.companeros_por_dia.map((dia) => dia.fecha), [...new Set(data.ausentes.flatMap((a) => a.dias))].sort());
-    assert.ok(!/medica|Turno|vacaciones/.test(JSON.stringify(data.companeros_por_dia)));
+    const delDia = JSON.stringify(data.companeros_por_dia).toLowerCase();
+    for (const nada of [...TIPOS_Y_NOMBRES, 'Turno']) assert.ok(!delDia.includes(nada.toLowerCase()), nada);
     assert.deepEqual((await listado('editor', q(0), q(6))).companeros_por_dia.map((dia) => dia.texto),
       ['Test adminB no está', 'Test adminB no está', 'Test adminB no está', 'Test adminB no está', 'Test adminB no está']);
     for (const clave of ['lector', 'colab']) {

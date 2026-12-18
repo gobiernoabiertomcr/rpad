@@ -42,10 +42,13 @@ import {
   grupoDeLaRestitucion, TIPOS_CON_RESTITUIBLES,
   textoDelAvisoDeRestitucion, textoDelBotonDeRestitucion, textoDeLaFilaDeRestitucion, bajadaDeRestituciones,
   tituloDeRestitucionQueVence, partesDelEmailDeRestitucion, recuadroDeLaRestitucion, mensajeDeLaRestitucionPedida,
-  MENSAJE_RESTITUCION_BORRADA, MENSAJE_RESTITUCION_BORRADA_SIN_DIAS
+  MENSAJE_RESTITUCION_BORRADA, MENSAJE_RESTITUCION_BORRADA_SIN_DIAS,
+  DIAS_DE_MATERNIDAD, DIAS_ANTES_DEL_PARTO, TIPOS_EXTRAORDINARIOS, ventanaDeMaternidad, hastaDeMaternidad,
+  textoDeLosDiasCorridos, textoDeLaVentanaDeMaternidad, textoMaternidadAntes, textoMaternidadDespues,
+  TEXTO_DEL_HASTA_DE_MATERNIDAD, validarMaternidad, ayudaDesdeDeMaternidad, sinDesdeDeMaternidad
 } from '../services/miEspacioReglas.js';
-import { feriadosDelRango, calendarioCon } from '../services/feriadosReglas.js';
-import { sumarDias } from '../services/notasDigitalesCalendario.js';
+import { feriadosDelRango, calendarioCon, diasHabilesDe } from '../services/feriadosReglas.js';
+import { sumarDias, diasEntre } from '../services/notasDigitalesCalendario.js';
 import { HOY, SIN_FERIADOS, PLANTA, CONTRATO, JULIETA, ASUETOS } from './fixtures/mi-espacio-casos.js';
 import { FILAS_PRECARGA } from './fixtures/feriados-precarga.js';
 
@@ -99,27 +102,28 @@ describe('las constantes', () => {
 
   it('los tipos de licencia, los de cada modalidad y sus nombres', () => {
     // Los días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 6): al final del enum, y en las dos modalidades justo
-    // después de las vacaciones
+    // después de las vacaciones. La maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5), al final del enum, después
+    // de ellos, y en las dos modalidades justo después de la médica extraordinaria
     assert.deepEqual(TIPOS_LICENCIA, [
       'vacaciones', 'franquicia', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'horas_a_favor',
-      'uso_autorizado', 'restituidos'
+      'uso_autorizado', 'restituidos', 'maternidad'
     ]);
     assert.deepEqual(TIPOS_POR_MODALIDAD, {
-      planta: ['vacaciones', 'restituidos', 'franquicia', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'franco',
-        'uso_autorizado'],
-      contrato: ['vacaciones', 'restituidos', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'horas_a_favor',
-        'uso_autorizado']
+      planta: ['vacaciones', 'restituidos', 'franquicia', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'maternidad',
+        'franco', 'uso_autorizado'],
+      contrato: ['vacaciones', 'restituidos', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'maternidad',
+        'horas_a_favor', 'uso_autorizado']
     });
     assert.deepEqual(NOMBRES_TIPO, {
       vacaciones: 'Vacaciones', franquicia: 'Franquicia', estudios: 'Estudios', medica: 'Atención médica',
       medica_extraordinaria: 'Médica extraordinaria', familiar: 'Atención del grupo familiar', franco: 'Franco compensatorio',
-      horas_a_favor: 'Horas a favor', uso_autorizado: 'Uso autorizado', restituidos: 'Días restituidos'
+      horas_a_favor: 'Horas a favor', uso_autorizado: 'Uso autorizado', restituidos: 'Días restituidos', maternidad: 'Maternidad'
     });
     assert.deepEqual(Object.keys(NOMBRES_TIPO).sort(), [...TIPOS_LICENCIA].sort());
   });
 
-  it('los tipos que dejan persona a cargo del firmante titular: las vacaciones y los días restituidos', () => {
-    assert.deepEqual(TIPOS_CON_PERSONA_A_CARGO, ['vacaciones', 'restituidos']);
+  it('los tipos que dejan persona a cargo del firmante titular: las vacaciones, los días restituidos y la maternidad', () => {
+    assert.deepEqual(TIPOS_CON_PERSONA_A_CARGO, ['vacaciones', 'restituidos', 'maternidad']);
     for (const tipo of TIPOS_CON_PERSONA_A_CARGO) assert.equal(dejaPersonaACargo(tipo), true, tipo);
     for (const otro of [...TIPOS_LICENCIA.filter((tipo) => !TIPOS_CON_PERSONA_A_CARGO.includes(tipo)), undefined, null, '',
       'Vacaciones', ['vacaciones'], {}, 3]) {
@@ -140,7 +144,7 @@ describe('las constantes', () => {
     for (const constante of [
       MODALIDADES, TEXTO_MODALIDAD, TIPOS_LICENCIA, TIPOS_POR_MODALIDAD, TIPOS_POR_MODALIDAD.planta,
       TIPOS_POR_MODALIDAD.contrato, NOMBRES_TIPO, DIAS_VACACIONES, DIAS_ESTUDIOS, TOPES, MENSAJES_MI_ESPACIO,
-      TIPOS_CON_PERSONA_A_CARGO
+      TIPOS_CON_PERSONA_A_CARGO, TIPOS_EXTRAORDINARIOS
     ]) assert.ok(Object.isFrozen(constante));
   });
 });
@@ -195,7 +199,9 @@ describe('los textos', () => {
       grupoEsParaTomar: 'Esos días se toman: cargalos como «Días restituidos».',
       restitucionNoEncontrada: 'Restitución no encontrada',
       restitucionVencida: 'Ya pasó el plazo: la restitución no se puede borrar.',
-      restituidosEmpezados: 'Ya empezó: los días restituidos no se pueden mover.'
+      restituidosEmpezados: 'Ya empezó: los días restituidos no se pueden mover.',
+      maternidadFija: 'La licencia por maternidad no cambia de tipo.',
+      maternidadEmpezada: 'Ya empezó: la licencia por maternidad no se puede mover.'
     });
   });
 
@@ -2513,7 +2519,8 @@ describe('el rango de fechas y el día entero', () => {
   });
 
   it('esDiaEntero: los de días enteros, y los de horas con 7', () => {
-    for (const tipo of ['vacaciones', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'restituidos']) {
+    for (const tipo of ['vacaciones', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'restituidos',
+      'maternidad']) {
       assert.equal(esDiaEntero({ tipo, horas: null }), true, tipo);
     }
     assert.equal(esDiaEntero({ tipo: 'franquicia', horas: 7 }), true);
@@ -6700,6 +6707,15 @@ describe('el paso a Configuración', () => {
       assert.deepEqual(carga(filaDe({ tipo: 'medica', desde: '2026-10-19', hasta: '2026-10-23' })), { accion: 'nada' });
     });
 
+    it('una maternidad pasa como toda licencia de día entero: sus 180 días entran en los 365 de Configuración', () => {
+      // Spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5 (ejemplo inventado: fecha probable 15/04/2027)
+      const maternidad = filaDe({ tipo: 'maternidad', desde: '2027-03-01', hasta: '2027-08-27', fecha_parto: '2027-04-15' });
+      assert.deepEqual(carga(maternidad), { accion: 'crear' });
+      for (const rol of ['superadmin', 'editor']) assert.deepEqual(carga(maternidad, { rol }), { accion: 'crear' });
+      // A quien no puede tener licencia no le cambia nada del sistema
+      for (const rol of ['lector', 'colaborador']) assert.deepEqual(carga(maternidad, { rol }), { accion: 'nada' });
+    });
+
     it('cubierta por una de Configuración, se une; superpuesta en parte, avisa con la primera', () => {
       const larga = oficialDe(7, '2026-11-02', '2026-11-13');
       assert.deepEqual(carga(filaDe({ desde: '2026-11-04', hasta: '2026-11-05' }), { cruzadas: [larga] }),
@@ -6782,6 +6798,33 @@ describe('el paso a Configuración', () => {
       const vacaciones = creadaDe(enCurso);
       assert.deepEqual(correccion(vacaciones, { ...vacaciones, desde: '2026-10-26', hasta: '2026-10-27' }, vinculo),
         { error: { campo: 'desde', mensaje: MENSAJES_MI_ESPACIO.soloHasta } });
+    });
+
+    it('una maternidad creada cuya licencia de Configuración ya empezó no se mueve: maternidadEmpezada, en desde', () => {
+      // Spec 2026-12-18-mi-espacio-licencia-maternidad, 5.3: en Mi espacio todavía no empezó (del 01/03 al 27/08/2027, fecha
+      // probable 15/04/2027, inventada), pero en Configuración el inicio quedó el 22/02. Su «Hasta» lo pone Mi espacio:
+      // «solo podés cambiar hasta cuándo» (soloHasta) diría algo que no se puede hacer
+      const maternidad = filaDe({
+        tipo: 'maternidad', desde: '2027-03-01', hasta: '2027-08-27', fecha_parto: '2027-04-15', licencia_oficial_id: 7,
+        oficial: 'creada'
+      });
+      const movida = { ...maternidad, desde: '2027-03-08', hasta: '2027-09-03' };
+      const deMaternidad = (oficial, hoy, fila = movida, extra = {}) =>
+        correccion(maternidad, fila, { estado: 'creada', oficial }, { hoy, ...extra });
+      const empezada = { error: { campo: 'desde', mensaje: MENSAJES_MI_ESPACIO.maternidadEmpezada } };
+      const enConfiguracion = oficialDe(7, '2027-02-22', '2027-08-27');
+      // Empezó antes de hoy, o empieza hoy
+      assert.deepEqual(deMaternidad(enConfiguracion, '2027-02-24'), empezada);
+      assert.deepEqual(deMaternidad(enConfiguracion, '2027-02-22'), empezada);
+      // Terminada en Configuración, las fechas quedan fijas, como siempre
+      assert.deepEqual(deMaternidad(oficialDe(7, '2027-02-01', '2027-02-19'), '2027-02-24'),
+        { error: { campo: 'desde', mensaje: MENSAJES_MI_ESPACIO.fechasFijas } });
+      // Sin mover las fechas, otra persona a cargo se copia a Configuración; la nota y «Mostrar» no la tocan
+      assert.deepEqual(deMaternidad(enConfiguracion, '2027-02-24', maternidad, { autorizadoCambia: true, personaACargo: true }),
+        { accion: 'cambiar' });
+      assert.deepEqual(deMaternidad(enConfiguracion, '2027-02-24', { ...maternidad, nota: 'x', mostrar: 0 }), { accion: 'nada' });
+      // Mientras en Configuración tampoco empezó, se mueve y Configuración la sigue
+      assert.deepEqual(deMaternidad(oficialDe(7, '2027-03-01', '2027-08-27'), '2027-02-24'), { accion: 'cambiar' });
     });
 
     it('una creada cuya copia no pasó: sin cambiar las fechas se corrige siempre; los límites, con las de Configuración', () => {
@@ -7156,6 +7199,20 @@ describe('el paso a Configuración', () => {
         assert.equal(deRestituidos.firmante.puede_autorizar, true);
         // Pasan a Configuración como cualquier ausencia de día entero
         assert.equal(previsto({ fila: restituidos }).pasa, true);
+      });
+
+    it('a la firmante titular, la maternidad deja persona a cargo, como las vacaciones: no avisa que no queda nadie',
+      () => {
+        // Spec 2026-12-18-mi-espacio-licencia-maternidad, decisión 5. Ejemplo inventado: fecha probable 15/04/2027, del lunes
+        // 01/03/2027 al viernes 27/08/2027
+        const maternidad = filaDe({ tipo: 'maternidad', desde: '2027-03-01', hasta: '2027-08-27', fecha_parto: '2027-04-15' });
+        const deMaternidad = previsto({ soyTitular: true, fila: maternidad });
+        assert.equal(deMaternidad.pasa, true);
+        assert.equal(deMaternidad.firmante.puede_autorizar, true);
+        assert.deepEqual(deMaternidad.avisos, [AVISO_DEL_PASO]);
+        assert.ok(!deMaternidad.avisos.includes(AVISO_SIN_PERSONA_A_CARGO));
+        // Lo demás del firmante, como en unas vacaciones de las mismas fechas
+        assert.deepEqual(deMaternidad, previsto({ soyTitular: true, fila: filaDe({ desde: '2027-03-01', hasta: '2027-08-27' }) }));
       });
 
     it('al firmante titular: la víspera con la tabla, sin anticipo y las notas de hoy (spec 2026-10-27-feriados-en-notas, 4)', () => {
@@ -7701,6 +7758,336 @@ describe('avisosDeVencimiento', () => {
       const sinCarga = [{ ...sinVentana[0], usar_hasta: '2027-01-31' }];
       assert.deepEqual(avisosDeVencimiento({ francos: sinCarga }, { hoy: '2026-12-23', feriados: SIN_FERIADOS,
         modalidad: 'planta' }), [], String(valor));
+    }
+  });
+});
+
+describe('la licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5)', () => {
+  // Los ejemplos inventados de la spec: fecha probable de parto el jueves 15/04/2027, inicio el lunes 01/03/2027 y fin el viernes
+  // 27/08/2027. Hoy es HOY, el 26/10/2026: el rango de fechas va del 01/01/2024 al 31/12/2027 y la fecha probable, hasta 45
+  // días después, el 14/02/2028
+  const PARTO = '2027-04-15';
+  const INICIO = '2027-03-01';
+  const FIN = '2027-08-27';
+  const AL_26 = Object.freeze({ hoy: HOY, feriados: SIN_FERIADOS });
+  const evaluar = (entrada, { estado = PLANTA.estado, ...opciones } = {}) =>
+    evaluarLicencia(estado, entrada, { ...AL_26, ...opciones });
+  const alta = (extra = {}) => ({ tipo: 'maternidad', fecha_parto: PARTO, desde: INICIO, ...extra });
+  const datosDe = (extra = {}) =>
+    ({ tipo: 'maternidad', desde: INICIO, hasta: FIN, horas: null, mostrar: 1, nota: null, fecha_parto: PARTO, ...extra });
+  const mal = (campo, mensaje) => ({ datos: null, error: { campo, mensaje }, vista: null });
+  // La entrada sin la clave de la fecha probable
+  const sinParto = ({ fecha_parto: _parto, ...resto }) => resto;
+  const medica = (id, desde, hasta = desde) => ({ id, tipo: 'medica', desde, hasta, horas: null });
+  const conOtras = (...licencias) => ({ ...PLANTA.estado, licencias: [...PLANTA.estado.licencias, ...licencias] });
+  // Una maternidad ya guardada (id 50), con las fechas de la spec, en un estado (el de PLANTA, si no dice otro)
+  const MATERNIDAD = Object.freeze({ id: 50, tipo: 'maternidad', desde: INICIO, hasta: FIN, horas: null, fecha_parto: PARTO });
+  const guardadaCon = (extra = {}, base = PLANTA.estado) =>
+    ({ ...base, licencias: [...base.licencias, { ...MATERNIDAD, ...extra }] });
+  const CON_MATERNIDAD = guardadaCon();
+  const RANGO_DEL_PARTO = 'La fecha tiene que ser del 01/01/2024 al 14/02/2028.';
+
+  it('las listas, las dos constantes, los dos mensajes y los textos de la sección 6, tal cual', () => {
+    assert.deepEqual(TIPOS_EXTRAORDINARIOS, ['medica_extraordinaria', 'maternidad']);
+    assert.ok(Object.isFrozen(TIPOS_EXTRAORDINARIOS));
+    assert.equal(DIAS_DE_MATERNIDAD, 180);
+    assert.equal(DIAS_ANTES_DEL_PARTO, 45);
+    for (const modalidad of MODALIDADES) {
+      const tipos = TIPOS_POR_MODALIDAD[modalidad];
+      assert.equal(tipos[tipos.indexOf('medica_extraordinaria') + 1], 'maternidad', modalidad);
+    }
+    assert.equal(MENSAJES_MI_ESPACIO.maternidadFija, 'La licencia por maternidad no cambia de tipo.');
+    assert.equal(MENSAJES_MI_ESPACIO.maternidadEmpezada, 'Ya empezó: la licencia por maternidad no se puede mover.');
+    assert.equal(textoDeLaVentanaDeMaternidad(PARTO), 'Podés empezar del lunes 01/03/2027 al jueves 15/04/2027: desde 45 días '
+      + 'antes de la fecha probable de parto hasta ese día.');
+    assert.equal(textoMaternidadAntes(PARTO),
+      'La licencia por maternidad puede empezar desde el 01/03/2027: 45 días antes de la fecha probable de parto.');
+    assert.equal(textoMaternidadDespues(PARTO),
+      'La licencia por maternidad puede empezar hasta el 15/04/2027: la fecha probable de parto.');
+    assert.equal(TEXTO_DEL_HASTA_DE_MATERNIDAD, 'Mi espacio pone el «Hasta»: son 180 días corridos.');
+    assert.equal(textoDeLosDiasCorridos(180), '180 días corridos');
+    assert.equal(textoDeLosDiasCorridos(DIAS_DE_MATERNIDAD), '180 días corridos');
+    assert.equal(textoDeLosDiasCorridos(1), '1 día corrido');
+    assert.equal(textoDeLosDiasCorridos(2), '2 días corridos');
+    // Lo que no es una fecha da ''
+    for (const raro of [null, undefined, '', '2027-02-30', 20270415, [], {}, 'x']) {
+      assert.equal(textoDeLaVentanaDeMaternidad(raro), '', String(raro));
+      assert.equal(textoMaternidadAntes(raro), '', String(raro));
+      assert.equal(textoMaternidadDespues(raro), '', String(raro));
+    }
+  });
+
+  it('la ventana del inicio: de 45 días antes de la fecha probable a ese día, los dos incluidos', () => {
+    assert.deepEqual(ventanaDeMaternidad(PARTO), { desde: '2027-03-01', hasta: '2027-04-15' });
+    // Del primer día posible a la víspera de la fecha probable hay 45 días
+    assert.equal(diasEntre(ventanaDeMaternidad(PARTO).desde, PARTO), 45);
+    // Un 29 de febrero, y una que cruza el año
+    assert.deepEqual(ventanaDeMaternidad('2028-02-29'), { desde: '2028-01-15', hasta: '2028-02-29' });
+    assert.deepEqual(ventanaDeMaternidad('2028-02-14'), { desde: '2027-12-31', hasta: '2028-02-14' });
+    for (const raro of [null, undefined, '', '2027-02-30', 20270415, [], {}]) {
+      assert.equal(ventanaDeMaternidad(raro), null, JSON.stringify(raro));
+    }
+  });
+
+  it('el «Hasta»: 179 días después del inicio, 180 con los dos incluidos', () => {
+    assert.equal(hastaDeMaternidad(INICIO), FIN);
+    assert.equal(diasEntre(INICIO, FIN) + 1, 180);
+    assert.equal(hastaDeMaternidad('2027-12-31'), sumarDias('2027-12-31', 179));
+    for (const raro of [null, undefined, '', '2027-02-30', 20270301, [], {}]) {
+      assert.equal(hastaDeMaternidad(raro), null, JSON.stringify(raro));
+    }
+  });
+
+  it('una carga: los datos con la fecha probable y el «Hasta» de Mi espacio (el del cuerpo no cuenta), y su vista en días corridos', () => {
+    const { datos, error, vista } = evaluar({ ...alta(), hasta: '2027-03-05', nota: '  ' });
+    assert.equal(error, null);
+    assert.deepEqual(datos, { tipo: 'maternidad', desde: INICIO, hasta: FIN, horas: null, mostrar: 1, nota: null,
+      fecha_parto: PARTO });
+    assert.deepEqual(Object.keys(vista), ['dias_habiles', 'texto_dias', 'texto_reparto', 'queda_texto', 'antes_del_arranque',
+      'texto_antes_del_arranque', 'avisos', 'hasta']);
+    assert.equal(vista.hasta, FIN);
+    assert.equal(vista.texto_dias, '180 días corridos: del lunes 01/03/2027 al viernes 27/08/2027');
+    assert.deepEqual([vista.texto_reparto, vista.queda_texto, vista.antes_del_arranque, vista.texto_antes_del_arranque],
+      ['', '', false, '']);
+    assert.equal(vista.dias_habiles, diasHabilesDe(INICIO, FIN, SIN_FERIADOS).length);
+    assert.ok(Array.isArray(vista.avisos));
+    // La nota, recortada; «Mostrar», 0 solo con false, 0 o '0'
+    assert.deepEqual(evaluar(alta({ nota: '  Con el certificado  ', mostrar: '0' })).datos,
+      datosDe({ nota: 'Con el certificado', mostrar: 0 }));
+    for (const mostrar of [true, 1, '1', 'no', undefined]) assert.equal(evaluar(alta({ mostrar })).datos.mostrar, 1, String(mostrar));
+    // Sábados, domingos y feriados son días de la licencia: un feriado de la tabla adentro (el día siguiente al inicio) no le
+    // cambia nada
+    const feriados = new Set([sumarDias(INICIO, 1)]);
+    const conFeriado = evaluar(alta(), { feriados });
+    assert.equal(conFeriado.error, null);
+    assert.equal(conFeriado.datos.hasta, FIN);
+    assert.equal(conFeriado.vista.texto_dias, vista.texto_dias);
+    assert.equal(conFeriado.vista.dias_habiles, diasHabilesDe(INICIO, FIN, feriados).length);
+    assert.equal(conFeriado.vista.dias_habiles, vista.dias_habiles - 1);
+  });
+
+  it('los bordes de la ventana: el primer día y el último entran; el anterior y el siguiente, no', () => {
+    assert.equal(evaluar(alta({ desde: '2027-03-01' })).error, null);
+    assert.equal(evaluar(alta({ desde: '2027-04-15' })).datos.hasta, sumarDias('2027-04-15', 179));
+    assert.deepEqual(evaluar(alta({ desde: '2027-02-28' })), mal('desde',
+      'La licencia por maternidad puede empezar desde el 01/03/2027: 45 días antes de la fecha probable de parto.'));
+    assert.deepEqual(evaluar(alta({ desde: '2027-04-16' })), mal('desde',
+      'La licencia por maternidad puede empezar hasta el 15/04/2027: la fecha probable de parto.'));
+  });
+
+  it('el orden de los controles y el campo de cada error', () => {
+    const fechaDelParto = mal('fecha_parto', MENSAJES_MI_ESPACIO.fecha);
+    // La fecha probable va antes que «Desde»: lo que no es un texto de un día que existe, también con el «Desde» mal
+    for (const desde of [INICIO, '2027-02-30', undefined]) {
+      for (const fecha of [15, null, [], {}, '2027-02-30', '15/04/2027', '']) {
+        assert.deepEqual(evaluar(alta({ fecha_parto: fecha, desde })), fechaDelParto, `${JSON.stringify(fecha)} ${desde}`);
+      }
+      assert.deepEqual(evaluar(sinParto(alta({ desde }))), fechaDelParto, `ausente ${desde}`);
+    }
+    // Del primer día del rango a 45 días después del último
+    for (const fecha of ['2023-12-31', '2028-02-15']) {
+      assert.deepEqual(evaluar(alta({ fecha_parto: fecha })), mal('fecha_parto', RANGO_DEL_PARTO), fecha);
+    }
+    // Sin «Desde», o con uno que no es una fecha
+    for (const desde of [undefined, null, '', '  ', '2027-02-30', 20270301]) {
+      assert.deepEqual(evaluar(alta({ desde })), mal('desde', MENSAJES_MI_ESPACIO.fecha), String(desde));
+    }
+    // El rango va antes que la ventana: un inicio de la ventana que se sale del rango
+    assert.deepEqual(evaluar(alta({ fecha_parto: '2028-02-14', desde: '2028-01-01' })),
+      mal('desde', 'La fecha tiene que ser del 01/01/2024 al 31/12/2027.'));
+    // La nota va antes que la superposición
+    const superpuesta = conOtras(medica(100, '2027-05-10'));
+    assert.deepEqual(evaluar(alta({ nota: 'x'.repeat(201) }), { estado: superpuesta }), mal('nota', MENSAJES_MI_ESPACIO.nota));
+    assert.equal(evaluar(alta({ nota: '🙂'.repeat(200) })).error, null);
+    // Directo, con un tipo que no es el suyo o una modalidad que no existe: el tipo
+    const tipo = { datos: null, error: { campo: 'tipo', mensaje: MENSAJES_MI_ESPACIO.tipo } };
+    assert.deepEqual(validarMaternidad(alta(), { hoy: HOY, estado: { ...PLANTA.estado, modalidad: 'otra' } }), tipo);
+    assert.deepEqual(validarMaternidad(alta(), { hoy: HOY, estado: {} }), tipo);
+    assert.deepEqual(validarMaternidad(alta({ tipo: 'medica_extraordinaria' }), { hoy: HOY, estado: PLANTA.estado }), tipo);
+    // Sin un hoy válido, la fecha probable no pasa
+    for (const hoy of [undefined, null, 'x', '2026-02-30']) {
+      assert.deepEqual(validarMaternidad(alta(), { hoy, estado: PLANTA.estado }),
+        { datos: null, error: { campo: 'fecha_parto', mensaje: MENSAJES_MI_ESPACIO.fecha } }, String(hoy));
+    }
+    // Sin modalidad o sin arranque, antes que todo, con campo null
+    assert.deepEqual(evaluar(alta(), { estado: { ...PLANTA.estado, modalidad: null } }),
+      mal(null, MENSAJES_MI_ESPACIO.sinModalidad));
+    assert.deepEqual(evaluar(alta({ fecha_parto: 15 }), { estado: { ...CONTRATO.estado, arranque: null } }),
+      mal(null, MENSAJES_MI_ESPACIO.sinArranque));
+  });
+
+  it('validarLicencia no la acepta (es el validador por defecto): sin la fecha probable, su «Hasta» sería libre', () => {
+    const contexto = { hoy: HOY, estado: PLANTA.estado, feriados: SIN_FERIADOS };
+    for (const entrada of [{ tipo: 'maternidad', desde: INICIO, hasta: FIN }, { ...alta(), hasta: FIN }]) {
+      assert.deepEqual(validarLicencia(entrada, contexto),
+        { datos: null, error: { campo: 'tipo', mensaje: 'Elegí el tipo de licencia.' } });
+      assert.deepEqual(validarLicencia(entrada, { ...contexto, estado: CONTRATO.estado }),
+        { datos: null, error: { campo: 'tipo', mensaje: 'Elegí el tipo de licencia.' } });
+    }
+    // Una fecha probable que llega con otro tipo no se lee
+    const { datos } = validarLicencia({ tipo: 'medica_extraordinaria', desde: INICIO, hasta: FIN, fecha_parto: PARTO }, contexto);
+    assert.equal(Object.hasOwn(datos, 'fecha_parto'), false);
+    assert.equal(Object.hasOwn(evaluar({ tipo: 'medica_extraordinaria', desde: INICIO, hasta: FIN, fecha_parto: PARTO }).datos,
+      'fecha_parto'), false);
+  });
+
+  it('el rango (decisión 13): solo el inicio tiene que estar adentro; el «Hasta» puede caer después', () => {
+    const { datos, error } = evaluar(alta({ fecha_parto: '2028-02-14', desde: '2027-12-31' }));
+    assert.equal(error, null);
+    assert.ok(datos.hasta > '2027-12-31');
+    assert.equal(datos.hasta, sumarDias('2027-12-31', 179));
+    assert.equal(datos.fecha_parto, '2028-02-14');
+  });
+
+  it('la superposición: con una licencia antes y otra después, sí; con una adentro, en «Desde», su primer día', () => {
+    const afuera = conOtras(medica(100, '2027-02-24', '2027-02-26'), medica(101, '2027-08-30', '2027-08-31'));
+    assert.equal(evaluar(alta(), { estado: afuera }).error, null);
+    assert.deepEqual(evaluar(alta(), { estado: conOtras(medica(102, '2027-05-10', '2027-05-12')) }),
+      mal('desde', textoSuperpuesta('2027-05-10')));
+    assert.deepEqual(evaluar(alta(), { estado: conOtras(medica(103, '2027-08-27', '2027-08-31')) }),
+      mal('desde', 'Ya tenés una licencia cargada el 27/08/2027: corregí la que ya está.'));
+    // Una que empieza antes y termina adentro: el inicio
+    assert.deepEqual(evaluar(alta(), { estado: conOtras(medica(104, '2027-02-26', '2027-03-02')) }),
+      mal('desde', textoSuperpuesta(INICIO)));
+    // Dos con la misma fecha probable chocan con cualquier inicio de la ventana: no se puede partir en dos
+    assert.deepEqual(evaluar(alta({ desde: '2027-04-15' }), { estado: CON_MATERNIDAD }), mal('desde', textoSuperpuesta('2027-04-15')));
+    assert.deepEqual(evaluar(alta(), { estado: CON_MATERNIDAD }), mal('desde', textoSuperpuesta(INICIO)));
+  });
+
+  it('el tipo es fijo, en los dos sentidos: maternidadFija; unos días restituidos siguen con restituidosFijo', () => {
+    const fija = mal('tipo', MENSAJES_MI_ESPACIO.maternidadFija);
+    // La médica de la fixture (id 2) no pasa a ser una maternidad
+    assert.deepEqual(evaluar(alta(), { editadaId: 2 }), fija);
+    assert.deepEqual(evaluar(alta(), { editadaId: '2' }), fija);
+    // Una maternidad guardada no pasa a otro tipo
+    for (const otro of [{ tipo: 'medica_extraordinaria', desde: INICIO, hasta: FIN }, { tipo: 'restituidos', desde: INICIO },
+      { tipo: 'vacaciones', desde: INICIO, hasta: '2027-03-05' }, { desde: INICIO, hasta: FIN, fecha_parto: PARTO }]) {
+      assert.deepEqual(evaluar(otro, { estado: CON_MATERNIDAD, editadaId: 50 }), fija, JSON.stringify(otro));
+      assert.deepEqual(evaluar(otro, { estado: CON_MATERNIDAD, editadaId: '50' }), fija, JSON.stringify(otro));
+    }
+    // Unos días restituidos guardados no pasan a ser una maternidad: su propio mensaje
+    const conRestituidos = conOtras({ id: 60, tipo: 'restituidos', desde: '2027-01-11', hasta: '2027-01-12', horas: null });
+    assert.deepEqual(evaluar(alta(), { estado: conRestituidos, editadaId: 60 }),
+      mal('tipo', MENSAJES_MI_ESPACIO.restituidosFijo));
+    // Una nueva (sin editadaId, o con uno que no está), por su validador
+    assert.equal(evaluar(alta()).error, null);
+    assert.equal(evaluar(alta(), { editadaId: 999 }).error, null);
+  });
+
+  it('la corrección, sin empezar: libre dentro de la ventana, con el «Hasta» que sigue al inicio', () => {
+    const corregir = (entrada) => evaluar(entrada, { estado: CON_MATERNIDAD, editadaId: 50 });
+    // Los mismos datos: lo mismo, sin chocar consigo misma
+    assert.deepEqual(corregir(alta()).datos, datosDe());
+    assert.equal(corregir(alta()).vista.hasta, FIN);
+    // Otra fecha probable cuya ventana contiene el inicio
+    const otraFecha = corregir(alta({ fecha_parto: '2027-04-01' }));
+    assert.equal(otraFecha.error, null);
+    assert.deepEqual(otraFecha.datos, datosDe({ fecha_parto: '2027-04-01' }));
+    // Otra cuya ventana no lo contiene: la ventana se vuelve a mirar siempre
+    assert.deepEqual(corregir(alta({ fecha_parto: '2027-04-20' })), mal('desde', textoMaternidadAntes('2027-04-20')));
+    assert.deepEqual(corregir(alta({ fecha_parto: '2027-02-20' })), mal('desde', textoMaternidadDespues('2027-02-20')));
+    // Otro inicio de la ventana (un parto anterior a lo previsto, decisión 3): su «Hasta», 179 días después
+    for (const desde of ['2027-03-15', '2027-04-15']) {
+      const corregida = corregir(alta({ desde }));
+      assert.equal(corregida.error, null, desde);
+      assert.equal(corregida.datos.hasta, sumarDias(desde, 179), desde);
+      assert.equal(corregida.vista.hasta, sumarDias(desde, 179), desde);
+    }
+  });
+
+  it('la corrección, empezada (decisión 15): el inicio queda fijo en todos los casos; la nota, «Mostrar» y la fecha probable que lo contenga, no', () => {
+    const VARIANTES = [
+      ['sin pasar a Configuración', guardadaCon()],
+      ['creada', guardadaCon({ oficial: 'creada', licencia_oficial_id: 9 })],
+      ['unida', guardadaCon({ oficial: 'unida', licencia_oficial_id: 9 })],
+      ['sin pasar, con su motivo', guardadaCon({ sin_pasar: 'Ya hay una licencia en Configuración en esas fechas.' })],
+      ['de contrato (la lectora)', guardadaCon({}, CONTRATO.estado)]
+    ];
+    const empezada = mal('desde', MENSAJES_MI_ESPACIO.maternidadEmpezada);
+    const DESPUES = '2027-05-10';
+    for (const [caso, estado] of VARIANTES) {
+      const corregir = (entrada, hoy) => evaluar(entrada, { estado, hoy, editadaId: 50 });
+      // El día del inicio ya es «empezada»; la víspera, todavía se mueve
+      assert.deepEqual(corregir(alta({ desde: '2027-03-02' }), INICIO), empezada, caso);
+      assert.equal(corregir(alta({ desde: '2027-03-02' }), '2027-02-28').error, null, caso);
+      assert.equal(corregir(alta({ desde: '2027-03-02' }), '2027-02-28').datos.hasta, '2027-08-28', caso);
+      // Después: el mismo «Desde», con otra nota y otro «Mostrar», sin error y con el mismo «Hasta»
+      const igual = corregir(alta({ nota: 'Con el certificado', mostrar: 0 }), DESPUES);
+      assert.equal(igual.error, null, caso);
+      assert.deepEqual(igual.datos, datosDe({ nota: 'Con el certificado', mostrar: 0 }), caso);
+      assert.equal(igual.vista.hasta, FIN, caso);
+      // Otra fecha probable cuya ventana contiene el inicio, sí; otra que no, el error de la ventana
+      assert.deepEqual(corregir(alta({ fecha_parto: '2027-04-01' }), DESPUES).datos, datosDe({ fecha_parto: '2027-04-01' }), caso);
+      assert.deepEqual(corregir(alta({ fecha_parto: '2027-04-20' }), DESPUES), mal('desde', textoMaternidadAntes('2027-04-20')),
+        caso);
+      // Un «Desde» nuevo, dentro o fuera del rango o de la ventana: maternidadEmpezada, que gana
+      for (const desde of ['2027-03-02', '2027-04-15', '2027-02-28', '2027-04-30', '2024-06-03', '2029-01-02']) {
+        assert.deepEqual(corregir(alta({ desde }), DESPUES), empezada, `${caso} ${desde}`);
+      }
+    }
+  });
+
+  it('sin tope: no agrega faltantes; lo que hace perder avisa igual que una médica extraordinaria y no frena', () => {
+    assert.deepEqual(calcular(CON_MATERNIDAD, AL_26).faltantes, calcular(PLANTA.estado, AL_26).faltantes);
+    assert.deepEqual(calcular(guardadaCon({}, CONTRATO.estado), AL_26).faltantes, calcular(CONTRATO.estado, AL_26).faltantes);
+    // PLANTA sin sus vacaciones de noviembre, con una maternidad que empieza hoy (fecha probable, 45 días después)
+    const estado = { ...PLANTA.estado, licencias: PLANTA.estado.licencias.filter((fila) => fila.id !== 6) };
+    const maternidad = evaluar({ tipo: 'maternidad', fecha_parto: sumarDias(HOY, 45), desde: HOY }, { estado });
+    assert.equal(maternidad.error, null);
+    assert.ok(maternidad.vista.avisos.length > 0);
+    const extraordinaria = evaluar({ tipo: 'medica_extraordinaria', desde: HOY, hasta: maternidad.datos.hasta }, { estado });
+    assert.equal(extraordinaria.error, null);
+    assert.deepEqual(maternidad.vista.avisos, extraordinaria.vista.avisos);
+    assert.ok(maternidad.vista.avisos.some((aviso) => aviso.startsWith('Con esta licencia perdés ')));
+  });
+
+  it('la ayuda del cálculo y el cálculo sin «Desde»', () => {
+    assert.equal(ayudaDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO }, HOY), 'Podés empezar del lunes 01/03/2027 al '
+      + 'jueves 15/04/2027: desde 45 días antes de la fecha probable de parto hasta ese día.');
+    // También con otros campos mal: la ventana se sigue viendo
+    assert.equal(ayudaDesdeDeMaternidad(alta({ desde: '2027-02-01', nota: 'x'.repeat(300) }), HOY),
+      textoDeLaVentanaDeMaternidad(PARTO));
+    // Con otro tipo, una fecha que no pasa el control 2 o sin hoy: ''
+    assert.equal(ayudaDesdeDeMaternidad({ tipo: 'medica_extraordinaria', fecha_parto: PARTO }, HOY), '');
+    for (const fecha of ['2023-12-31', '2028-02-15', 15, null, '2027-02-30', [], {}]) {
+      assert.equal(ayudaDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: fecha }, HOY), '', JSON.stringify(fecha));
+    }
+    assert.equal(ayudaDesdeDeMaternidad({ tipo: 'maternidad' }, HOY), '');
+    for (const hoy of [undefined, null, 'x']) assert.equal(ayudaDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO }, hoy), '');
+    for (const raro of [undefined, null, 'maternidad', [], 3]) assert.equal(ayudaDesdeDeMaternidad(raro, HOY), '', String(raro));
+
+    // Sin «Desde»: la clave que no está, null o ''; un texto de espacios no
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO }), true);
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO, desde: null }), true);
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO, desde: '' }), true);
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO, desde: INICIO }), false);
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: PARTO, desde: '  ' }), false);
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'medica_extraordinaria' }), false);
+    assert.equal(sinDesdeDeMaternidad({ tipo: 'vacaciones', desde: '' }), false);
+    for (const raro of [undefined, null, '', 'maternidad', [], 3]) assert.equal(sinDesdeDeMaternidad(raro), false, String(raro));
+  });
+
+  it('nada tira', () => {
+    const raros = [undefined, null, '', 'x', 0, -3, NaN, {}, [], new Date('2026-10-26T12:00:00Z')];
+    for (const valor of raros) {
+      assert.doesNotThrow(() => {
+        validarMaternidad(valor, valor);
+        validarMaternidad(alta({ desde: valor, nota: valor, mostrar: valor }), { hoy: HOY, estado: PLANTA.estado, editadaId: valor });
+        validarMaternidad(alta(), { hoy: HOY, estado: { modalidad: 'planta', licencias: [valor, { id: 50, tipo: 'maternidad',
+          desde: valor, hasta: valor }] }, editadaId: 50 });
+        validarMaternidad(alta({ fecha_parto: valor }), { hoy: valor, estado: valor });
+        evaluarLicencia(PLANTA.estado, alta({ fecha_parto: valor, desde: valor }), { hoy: HOY, feriados: valor, editadaId: valor });
+        evaluarLicencia(valor, alta(), valor);
+        ventanaDeMaternidad(valor);
+        hastaDeMaternidad(valor);
+        textoDeLosDiasCorridos(valor);
+        textoDeLaVentanaDeMaternidad(valor);
+        textoMaternidadAntes(valor);
+        textoMaternidadDespues(valor);
+        ayudaDesdeDeMaternidad(valor, valor);
+        ayudaDesdeDeMaternidad({ tipo: 'maternidad', fecha_parto: valor }, HOY);
+        sinDesdeDeMaternidad(valor);
+      }, String(valor));
     }
   });
 });

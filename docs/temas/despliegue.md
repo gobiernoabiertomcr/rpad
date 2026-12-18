@@ -41,6 +41,8 @@ Las migraciones van antes que el código: sin ellas, lo que las lee da 500 (`doc
 Un archivo nuevo de `services/` o de `middleware/` que falte no deja arrancar la app.
 Las cargas de datos de personas (roles, cargos) van en `database/privado/` (no versionado) y se corren después del código.
 Después de `migracion-notas-dgmit.sql` no se vuelven a correr `migracion-editor-auditoria.sql` ni `migracion-usuarios-superadmin.sql`: fijan el rol sin `colaborador` (fallan o dejan el rol de un colaborador vacío).
+Después de `migracion-mi-espacio-maternidad.sql` no se vuelve a correr `migracion-mi-espacio-restituciones.sql`: su `MODIFY` fija el enum en diez valores y dejaría las maternidades con el tipo vacío.
+`rollback-mi-espacio-restituciones.sql` no se corre con la maternidad puesta (vuelve el enum a nueve valores): antes va `rollback-mi-espacio-maternidad.sql`.
 
 Las migraciones se corren de arriba para abajo y las vueltas atrás, de abajo para arriba.
 La última columna dice qué tiene que correr antes esa vuelta atrás: sin eso, no se puede correr sola (falla a mitad de camino y deja la base a medias).
@@ -78,7 +80,7 @@ La última columna dice qué tiene que correr antes esa vuelta atrás: sin eso, 
 | 29 | `migracion-mi-espacio-horas.sql` | `rollback-mi-espacio-horas.sql` | |
 | 30 | `migracion-mi-espacio-evento-publico.sql` | `rollback-mi-espacio-evento-publico.sql` | `database/privado/rollback-mi-espacio-evento-publico-datos.sql`, si se corrió el SQL privado del evento real |
 | 31 | `migracion-mi-espacio-horas-mes-anterior.sql` | `rollback-mi-espacio-horas-mes-anterior.sql` | |
-| 32 | `migracion-mi-espacio-restituciones.sql` | `rollback-mi-espacio-restituciones.sql` | |
+| 32 | `migracion-mi-espacio-restituciones.sql` | `rollback-mi-espacio-restituciones.sql` | `rollback-mi-espacio-maternidad.sql`, si está: sin eso, las maternidades quedan con el tipo vacío |
 | 33 | `migracion-mi-espacio-horas-acumuladas.sql` | `rollback-mi-espacio-horas-acumuladas.sql` | |
 | 34 | `migracion-notas-firma-digital.sql` | `rollback-notas-firma-digital.sql` | Volver la Tarea Cron de `/api/cron/notificaciones` a las 8:15 |
 | 35 | `migracion-notas-firma-leyenda.sql` | `rollback-notas-firma-leyenda.sql` | |
@@ -91,6 +93,7 @@ La última columna dice qué tiene que correr antes esa vuelta atrás: sin eso, 
 | 42 | `migracion-datito.sql` | `rollback-datito.sql` | `rollback-mejoras-datito.sql`, si está. Se pierden las tablas de Datito (exportarlas antes). Antes, los archivos anteriores y Restart. Al desplegar, en orden: la migración; `package.json` y `package-lock.json`; «Run NPM Install» (`@anthropic-ai/sdk`, `exceljs` y `jszip`), confirmando que terminó; el resto de los archivos; la variable `ANTHROPIC_API_KEY` en Setup Node.js App (nunca en el kit); Restart. Así un reinicio a mitad nunca deja el código nuevo sin sus paquetes. Datito nace apagado. Detalle en `docs/temas/datito.md` |
 | 43 | `migracion-mejoras-datito.sql` | `rollback-mejoras-datito.sql` | Se pierden los archivos que no se pudieron leer y, de lo que falló, el archivo leído, lo buscado y lo respondido (exportar `datito_archivos_fallidos` y `datito_fallidas` antes). Se corre primero que `rollback-datito.sql`. Va antes que el código nuevo y se puede volver a correr: sin ella, lo que falló no se guarda y Configuración → Datito da error. Si el código nuevo ya salió, antes los archivos anteriores y Restart. Detalle en `docs/temas/datito.md` |
 | 44 | `migracion-mi-espacio-franco-plazo.sql` | `rollback-mi-espacio-franco-plazo.sql` | Se pierde de qué mes son las horas de cada franco (listarlos antes con la consulta de su cabecera). Se corre primero que `rollback-mi-espacio-horas-acumuladas.sql`. Va antes que el código nuevo: sin ella, todo Mi espacio da 500. Si el código nuevo ya salió, antes los archivos anteriores y Restart. Detalle en `docs/temas/base-de-datos.md` |
+| 45 | `migracion-mi-espacio-maternidad.sql` | `rollback-mi-espacio-maternidad.sql` | Se pierde la fecha probable de parto (exportar la tabla antes si hace falta) y la nota de esas filas pasa a decir «licencia médica extraordinaria». La cabecera trae la consulta que cuenta las maternidades. Va antes que el código nuevo: sin ella, todo Mi espacio da 500. Se corre primero que `rollback-mi-espacio-franco-plazo.sql` y `rollback-mi-espacio-restituciones.sql`. Si el código nuevo ya salió, antes los archivos anteriores y Restart. Detalle en `docs/temas/base-de-datos.md` |
 
 `database/privado/rollback-mi-espacio-evento-publico-datos.sql` devuelve el evento real a compartido con toda la administración (su verificación, `devuelto` 1).
 Está fuera del repositorio y no aparece en la Mac de trabajo: solo viajó en su kit, `RPAD-deploy-mi-espacio-evento-para-todos`.

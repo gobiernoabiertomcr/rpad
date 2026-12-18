@@ -31,7 +31,10 @@ const LICENCIAS = Object.freeze({
   franco: { tipo: 'franco', desde: '2026-12-14', hasta: '2026-12-14', horas: null },
   // Cargado en diciembre para enero: el mes de sus horas sale de mes_horas (spec 2026-12-14-mi-espacio-franco-plazo, 8)
   franco_de_enero: { tipo: 'franco', desde: '2027-01-20', hasta: '2027-01-20', horas: null, mes_horas: '2026-10' },
-  horas_a_favor: { tipo: 'horas_a_favor', desde: '2026-10-15', hasta: '2026-10-15', horas: 2.5 }
+  horas_a_favor: { tipo: 'horas_a_favor', desde: '2026-10-15', hasta: '2026-10-15', horas: 2.5 },
+  // Con su fecha probable de parto: el «Desde» y los días corridos (spec 2026-12-18-mi-espacio-licencia-maternidad, 9; fechas
+  // inventadas)
+  maternidad: { tipo: 'maternidad', desde: '2027-03-01', hasta: '2027-08-27', horas: null, fecha_parto: '2027-04-15' }
 });
 
 const notaDe = (licencia = LICENCIAS.vacaciones, persona = PLANTA) => {
@@ -304,6 +307,11 @@ describe('renderNotaDocx: los mismos renglones que la vista (htmlDeLaNota)', () 
         if (tipo === 'franco_de_enero') {
           assert.ok(word.some((p) => p.texto.endsWith(
             'horas extras realizadas en octubre de 2026, el día miércoles 20 de enero de 2027.')), JSON.stringify(word));
+        }
+        if (tipo === 'maternidad') {
+          assert.ok(word.some((p) => p.texto === 'Me dirijo a Ud. a fin de solicitarle tenga a bien autorizar licencia por '
+            + 'maternidad por ciento ochenta (180) días corridos, a partir del día lunes 1 de marzo de 2027, conforme al '
+            + 'certificado médico que adjunto, con fecha probable de parto el día jueves 15 de abril de 2027.'), JSON.stringify(word));
         }
       });
     }

@@ -477,6 +477,28 @@ describe('mailDeLaPersona (spec, 5.2 a 5.4)', () => {
     const carla = publico(1, { creado_por: 2, creador: 'Carla Ríos', fecha: '2026-11-06' });
     assert.equal(mail(usuarios[0], [carla], { usuarios }).gente[0].texto, 'Carla R.: Fuera de la oficina');
   });
+
+  // La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 12.1, camino 6), con las fechas inventadas de la
+  // spec: Micaela está de licencia del 01/03/2027 al 27/08/2027, con la fecha probable el 15/04/2027, y publica un Público para
+  // el viernes 05/03. mailDeLaPersona no recibe licencias: a Federico, su jefe, le llega lo de siempre, y ni el asunto, ni el texto,
+  // ni el HTML nombran el tipo o la fecha probable
+  it('de una persona de licencia por maternidad, a su jefe le llega el texto corto, sin el tipo ni la fecha probable', () => {
+    const PARTO = '2027-04-15';
+    const sinRastro = (texto, donde) => {
+      assert.equal(typeof texto, 'string', donde);
+      assert.doesNotMatch(texto, /maternidad/i, donde);
+      assert.doesNotMatch(texto, /\bparto\b/i, donde);
+      for (const nada of ['fecha_parto', PARTO, '15/04']) assert.ok(!texto.includes(nada), `${donde}: ${nada}`);
+    };
+    const delJueves = mail(FEDERICO, [publico(1, { fecha: '2027-03-05', publicado_at: '2027-03-01 10:00:00' })],
+      { ahora: '2027-03-04 14:00:00' });
+    assert.deepEqual(delJueves.gente,
+      [{ evento_id: 1, fecha: '2027-03-05', desde: '10:00', hasta: null, texto: 'Micaela: Fuera de la oficina', nuevo: false }]);
+    const { subject, text, html } = avisoDiarioTemplate({ persona: FEDERICO, hoy: '2027-03-04', mail: delJueves });
+    assert.equal(subject, 'RPAD: agenda del viernes 05/03 de quienes dependen de vos');
+    assert.ok(text.includes('Micaela: Fuera de la oficina'), text);
+    for (const [donde, texto] of [['el asunto', subject], ['el texto', text], ['el HTML', html]]) sinRastro(texto, donde);
+  });
 });
 
 describe('textoDelResultadoDelDiario', () => {

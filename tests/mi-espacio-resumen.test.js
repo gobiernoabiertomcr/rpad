@@ -6,8 +6,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  numeroTexto, diaCorto, diaLargo, mesEnFrase, mesTitulo, resumenDe, filasDeLicencias, tablaDeHorasExtras, proximoFeriadoDe,
-  planillaDelMes, paraRevisarDe, otrosAniosDe, textoDeLaListaDe, textoDeLaRestitucionHecha, vacacionesDeLaRestitucion
+  numeroTexto, diaCorto, diaLargo, mesEnFrase, mesTitulo, resumenDe, filasDeLicencias, filaDeUnaLicencia, tablaDeHorasExtras,
+  proximoFeriadoDe, planillaDelMes, paraRevisarDe, otrosAniosDe, textoDeLaListaDe, textoDeLaRestitucionHecha,
+  vacacionesDeLaRestitucion
 } from '../services/miEspacioResumen.js';
 import * as reglas from '../services/miEspacioReglas.js';
 import { NOMBRES_DE_LOS_FIJOS, feriadosDelRango } from '../services/feriadosReglas.js';
@@ -132,7 +133,8 @@ describe('el Resumen de PLANTA', () => {
     const resumen = resumenDel(PLANTA);
     assert.deepEqual(Object.keys(resumen), [
       'modalidad', 'anio', 'al_texto', 'mensaje', 'abrir_saldos', 'persona', 'marca', 'vence_pronto', 'faltantes',
-      'para_revisar', 'tanques', 'titular', 'restituciones', 'pastillas', 'extraordinaria', 'tipos', 'hoy_y_manana'
+      'para_revisar', 'tanques', 'titular', 'restituciones', 'pastillas', 'extraordinaria', 'tipos', 'otras_licencias_texto',
+      'hoy_y_manana'
     ]);
     assert.deepEqual(resumen.modalidad, { clave: 'planta', texto: 'Planta permanente' });
     assert.equal(resumen.anio, 2026);
@@ -331,15 +333,35 @@ describe('el Resumen de PLANTA', () => {
   });
 
   it('los tipos de «Cargar licencia», con lo que queda, sin el uso autorizado', () => {
+    // Las comunes primero, sin la clave `extraordinaria`; al final, las dos extraordinarias, marcadas (spec
+    // 2026-12-18-mi-espacio-licencia-maternidad, 8.3)
     assert.deepEqual(resumenDel(PLANTA).tipos, [
       { tipo: 'vacaciones', nombre: 'Vacaciones', queda_texto: '33 disponibles · 10 más el 1/1' },
       { tipo: 'franquicia', nombre: 'Franquicia', queda_texto: 'Quedan 25 h de 42' },
       { tipo: 'estudios', nombre: 'Estudios', queda_texto: 'Quedan 9 de 15' },
       { tipo: 'medica', nombre: 'Atención médica', queda_texto: 'Quedan 22 de 25' },
       { tipo: 'familiar', nombre: 'Grupo familiar', queda_texto: 'Quedan 23 de 25' },
-      { tipo: 'medica_extraordinaria', nombre: 'Médica extraordinaria', queda_texto: 'Sin tope' },
-      { tipo: 'franco', nombre: 'Franco compensatorio', queda_texto: '1 de agosto · se usa hasta el 30/11' }
+      { tipo: 'franco', nombre: 'Franco compensatorio', queda_texto: '1 de agosto · se usa hasta el 30/11' },
+      { tipo: 'medica_extraordinaria', nombre: 'Médica extraordinaria', queda_texto: 'Sin tope', extraordinaria: true },
+      {
+        tipo: 'maternidad', nombre: 'Maternidad', queda_texto: '180 días corridos',
+        ayuda_hasta: 'Mi espacio pone el «Hasta»: son 180 días corridos.', extraordinaria: true
+      }
     ]);
+    for (const opcion of resumenDel(PLANTA).tipos.slice(0, 6)) assert.equal(Object.hasOwn(opcion, 'extraordinaria'), false);
+  });
+
+  it('el texto del enlace de las extraordinarias, con sus nombres (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3)', () => {
+    for (const caso of [PLANTA, CONTRATO]) {
+      assert.equal(resumenDel(caso).otras_licencias_texto, 'Otras licencias: médica extraordinaria y maternidad',
+        caso.persona.vinculo);
+    }
+    // Sale de los nombres de las opciones marcadas: es lo mismo que la marca
+    const { tipos } = resumenDel(PLANTA);
+    assert.deepEqual(tipos.filter((opcion) => opcion.extraordinaria === true).map((opcion) => opcion.tipo),
+      reglas.TIPOS_EXTRAORDINARIOS);
+    // La médica extraordinaria de «El resto» no cambia
+    assert.equal(resumenDel(PLANTA).extraordinaria, 'Atención médica extraordinaria: sin tope. No usaste en 2026.');
   });
 
   it('con «No estudio», ni el tanque ni la opción de estudios', () => {
@@ -462,8 +484,11 @@ describe('el Resumen de CONTRATO', () => {
   it('los tipos de contrato: horas a favor en lugar de franquicia y franco', () => {
     assert.deepEqual(resumenDel(CONTRATO).tipos.map(({ tipo, queda_texto }) => [tipo, queda_texto]), [
       ['vacaciones', '13 disponibles · 7 más el 1/1'], ['estudios', 'Quedan 7 de 10'], ['medica', 'Quedan 25 de 25'],
-      ['familiar', 'Quedan 21 de 25'], ['medica_extraordinaria', 'Sin tope'], ['horas_a_favor', 'Quedan 1,5 h en octubre · 6,5 acumuladas']
+      ['familiar', 'Quedan 21 de 25'], ['horas_a_favor', 'Quedan 1,5 h en octubre · 6,5 acumuladas'],
+      ['medica_extraordinaria', 'Sin tope'], ['maternidad', '180 días corridos']
     ]);
+    assert.deepEqual(resumenDel(CONTRATO).tipos.filter((opcion) => opcion.extraordinaria === true).map((opcion) => opcion.tipo),
+      ['medica_extraordinaria', 'maternidad']);
   });
 
   // Spec 2026-11-03-mi-espacio-horas-acumuladas, 5: la opción de horas a favor dice también las acumuladas
@@ -876,6 +901,7 @@ describe('sin modalidad y sin arranque', () => {
     assert.equal(resumen.pastillas, null);
     assert.deepEqual(resumen.vence_pronto, []);
     assert.deepEqual(resumen.tipos, []);
+    assert.equal(resumen.otras_licencias_texto, '');
     assert.equal(resumen.marca, false);
     assert.equal(resumen.al_texto, 'Al lunes 26/10/2026');
   });
@@ -887,6 +913,8 @@ describe('sin modalidad y sin arranque', () => {
     assert.equal(resumen.abrir_saldos, true);
     assert.equal(resumen.mensaje, MENSAJES_MI_ESPACIO.sinArranque);
     assert.equal(resumen.tanques, null);
+    assert.deepEqual(resumen.tipos, []);
+    assert.equal(resumen.otras_licencias_texto, '');
   });
 
   it('con arranque, no se abre', () => {
@@ -2585,7 +2613,7 @@ describe('el Resumen y la lista de los días restituidos (spec 2026-10-31-mi-esp
   it('las opciones de «Cargar licencia»: una por grupo por restituir del caso A, justo después de las vacaciones', () => {
     const { tipos } = resumenDeJulieta(JULIETA.estado, VUELVE);
     assert.deepEqual(tipos.map((opcion) => opcion.tipo),
-      ['vacaciones', 'restituidos', 'franquicia', 'medica', 'familiar', 'medica_extraordinaria', 'franco']);
+      ['vacaciones', 'restituidos', 'franquicia', 'medica', 'familiar', 'franco', 'medica_extraordinaria', 'maternidad']);
     assert.deepEqual(tipos[1], {
       tipo: 'restituidos', grupo: '1-2024-0', restitucion: { licencia_id: 1, anio: 2024, tanda: 0 }, nombre: 'Días restituidos',
       queda_texto: T.tipoA, dias: 2, ayuda_desde: T.ayudaFechasA, ayuda_hasta: 'Lo pone Mi espacio: 2 días hábiles.'
@@ -2938,6 +2966,92 @@ describe('el Resumen y la lista de los días restituidos (spec 2026-10-31-mi-esp
       sinHuecos(resumenDeJulieta(estado, hoy));
       sinHuecos(filasDeJulieta(estado, hoy));
       sinHuecos(filasDeJulieta(estado, hoy, { anio: 2026 }));
+    }
+  });
+});
+
+// La licencia por maternidad en la lista y en el Resumen (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5, 5.6 y 7.4): la
+// de la spec (inventada), del lunes 01/03 al viernes 27/08/2027 con fecha probable el 15/04/2027, sumada a PLANTA. La fila
+// dice sus días corridos y trae la fecha probable para que el formulario la corrija; el Resumen no suma nada ni la nombra
+describe('la licencia por maternidad: la fila y el Resumen (spec 2026-12-18-mi-espacio-licencia-maternidad, 7.4)', () => {
+  const MATERNIDAD = Object.freeze({ ...licencia(100, 'maternidad', '2027-03-01', '2027-08-27'), fecha_parto: '2027-04-15' });
+  const CON_MATERNIDAD = conLicencias(PLANTA.estado, MATERNIDAD);
+  // Con el nombre corto de contextoDe, como lo ven los compañeros
+  const LAURA = Object.freeze({ ...PLANTA.persona, nombre_corto: 'Laura' });
+  const listaDe2027 = (estado) => filasDel(PLANTA, { estado, anio: 2027, persona: LAURA });
+  const filaSola = (estado) =>
+    filaDeUnaLicencia(estado, calculoDe(estado), { id: 100, hoy: HOY, persona: LAURA, feriados: SIN_FERIADOS });
+
+  it('su fila: «180 días corridos», sin de qué licencia sale y con la fecha probable; la misma en el segundo paso', () => {
+    const fila = listaDe2027(CON_MATERNIDAD).licencias.find((otra) => otra.id === 100);
+    assert.deepEqual({
+      tipo_nombre: fila.tipo_nombre, fechas_texto: fila.fechas_texto, cantidad_texto: fila.cantidad_texto,
+      de_licencias_texto: fila.de_licencias_texto, fecha_parto: fila.fecha_parto, proxima: fila.proxima,
+      mostrar_texto: fila.mostrar_texto
+    }, {
+      tipo_nombre: 'Maternidad', fechas_texto: '01/03 al 27/08/2027', cantidad_texto: '180 días corridos',
+      de_licencias_texto: '', fecha_parto: '2027-04-15', proxima: true, mostrar_texto: 'Tus compañeros ven «Laura no está».'
+    });
+    // La del segundo paso (GET …/:id/nota) es la misma fila
+    assert.deepEqual(filaSola(CON_MATERNIDAD), fila);
+    sinHuecos(listaDe2027(CON_MATERNIDAD));
+  });
+
+  it('las demás filas no llevan la clave fecha_parto', () => {
+    const conOtra = conLicencias(CON_MATERNIDAD, licencia(101, 'medica', '2027-09-06'));
+    const otras = [
+      ...filasDel(PLANTA, { estado: CON_MATERNIDAD }).licencias,
+      ...listaDe2027(conOtra).licencias.filter((fila) => fila.id !== 100)
+    ];
+    assert.equal(otras.length, 7);
+    for (const fila of otras) assert.equal(Object.hasOwn(fila, 'fecha_parto'), false, fila.tipo);
+  });
+
+  it('el filtro «Maternidad» va último, después de «Usos autorizados»', () => {
+    assert.deepEqual(listaDe2027(CON_MATERNIDAD).filtros, [
+      { tipo: 'todas', nombre: 'Todas', cantidad: 1 }, { tipo: 'maternidad', nombre: 'Maternidad', cantidad: 1 }
+    ]);
+    const conUso = conLicencias(CON_MATERNIDAD, licencia(101, 'uso_autorizado', '2027-01-11', '2027-01-11', 7));
+    assert.deepEqual(listaDe2027(conUso).filtros.slice(-2), [
+      { tipo: 'uso_autorizado', nombre: 'Usos autorizados', cantidad: 1 },
+      { tipo: 'maternidad', nombre: 'Maternidad', cantidad: 1 }
+    ]);
+  });
+
+  it('el Resumen no suma nada: los tanques, «Vence pronto», las pastillas y la extraordinaria son los mismos', () => {
+    for (const hoy of [HOY, '2026-12-15']) {
+      const sin = resumenDel(PLANTA, { hoy });
+      const con = resumenDel(PLANTA, { estado: CON_MATERNIDAD, hoy });
+      for (const clave of ['tanques', 'vence_pronto', 'pastillas', 'extraordinaria']) {
+        assert.deepEqual(con[clave], sin[clave], `${clave} con hoy ${hoy}`);
+      }
+    }
+  });
+
+  it('el Resumen de su dueña nunca trae la fecha probable', () => {
+    // Antes de que empiece y durante la licencia
+    for (const hoy of [HOY, '2027-03-02']) {
+      const texto = JSON.stringify(resumenDel(PLANTA, { estado: CON_MATERNIDAD, hoy, persona: LAURA }));
+      assert.ok(!texto.includes('2027-04-15'), hoy);
+      assert.ok(!texto.includes('fecha_parto'), hoy);
+    }
+  });
+
+  it('una sin fecha probable (Review Focus 3: cargada por SQL o de una copia restaurada): la fila sale con null y nada tira', () => {
+    const { fecha_parto: _fecha, ...sinLaClave } = MATERNIDAD;
+    for (const sinFecha of [{ ...MATERNIDAD, fecha_parto: null }, sinLaClave, { ...MATERNIDAD, fecha_parto: '2027-02-30' },
+      { ...MATERNIDAD, fecha_parto: 15 }]) {
+      const estado = conLicencias(PLANTA.estado, sinFecha);
+      const caso = JSON.stringify(sinFecha.fecha_parto);
+      let fila;
+      let sola;
+      assert.doesNotThrow(() => {
+        fila = listaDe2027(estado).licencias.find((otra) => otra.id === 100);
+        sola = filaSola(estado);
+        sinHuecos(resumenDel(PLANTA, { estado, persona: LAURA }));
+      }, caso);
+      assert.deepEqual([fila.fecha_parto, fila.cantidad_texto], [null, '180 días corridos'], caso);
+      assert.deepEqual(sola, fila, caso);
     }
   });
 });

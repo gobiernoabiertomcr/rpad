@@ -119,8 +119,10 @@ const VERSION_PROYECTOS = '20261206';
 // 2026-11-03-mi-espacio-horas-acumuladas, 5 y 10; y lo que dice de la reiteración una licencia sin persona autorizada, spec
 // 2026-11-03-reiteracion-bimestral, 5; y el dato de la quincena en la agenda —su chip, su color y su muestra en la leyenda—, spec
 // 2026-11-14-dato-quincena-en-mi-espacio, 5; y el plazo nuevo del franco —«para cargar en», la nota de debajo de la tabla y el aviso
-// de la confirmación del borrado—, spec 2026-12-14-mi-espacio-franco-plazo, 8). Su versión es propia
-const VERSION_MI_ESPACIO = '20261236';
+// de la confirmación del borrado—, spec 2026-12-14-mi-espacio-franco-plazo, 8; y la licencia por maternidad —las extraordinarias
+// detrás de un enlace en «Cargar licencia», la fecha probable de parto, la ventana del inicio, el «Hasta» que pone Mi espacio, la
+// insignia violeta y el pie de la lista—, spec 2026-12-18-mi-espacio-licencia-maternidad, 8). Su versión es propia
+const VERSION_MI_ESPACIO = '20261237';
 // dato-quincena.js (la página de El dato de la quincena, el archivo de las ediciones de Datito, spec 2026-11-07-dato-quincena, 10 y
 // 11; las tarjetas, la pestaña Correo y la caja del correo del detalle, spec 2026-11-12-dato-quincena-correo, 13; la etiqueta Repite
 // y la caja de la repetición, spec 2026-11-14-dato-quincena-v1-3, 4; la agenda en sus grupos, spec
@@ -1190,7 +1192,9 @@ describe('páginas', () => {
     describe('los modales', () => {
       const MODALES = {
         // Con el segundo paso (spec 2026-10-27-mi-espacio-licencia-word, 6): el cuerpo y el pie del formulario y los del segundo paso
-        'modal-licencia': ['modal-licencia-titulo', 'ml-cuerpo', 'ml-error', 'ml-tipos', 'ml-tipos-opciones', 'ml-tipos-error',
+        // La fecha probable de parto (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.1), entre los tipos y las fechas
+        'modal-licencia': ['modal-licencia-titulo', 'ml-cuerpo', 'ml-error', 'ml-tipos', 'ml-tipos-opciones', 'ml-otras', 'ml-tipos-error',
+          'ml-grupo-parto', 'ml-parto', 'ml-parto-ayuda', 'ml-parto-error',
           'ml-desde-rotulo', 'ml-desde', 'ml-desde-error', 'ml-grupo-hasta', 'ml-hasta', 'ml-hasta-ayuda', 'ml-hasta-error', 'ml-grupo-horas',
           'ml-horas-rotulo', 'ml-horas',
           'ml-horas-error', 'ml-dos-horas', 'ml-horas-del-mes-rotulo', 'ml-horas-del-mes-tope', 'ml-horas-del-mes',
@@ -1324,6 +1328,18 @@ describe('páginas', () => {
         assert.match(modal('modal-licencia'), /<label class="form-label" for="ml-horas" id="ml-horas-rotulo">Horas<\/label>/);
       });
 
+      // La fecha probable de parto de una maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.1): oculta (la muestra
+      // mi-espacio.js con «Maternidad» elegida), entre el grupo «Tipo» y la fila de las fechas, con su ayuda fija y su error en su
+      // aria-describedby; sin min, max ni maxlength (las fechas las controla el servidor)
+      it('«Cargar licencia»: la fecha probable de parto, oculta, entre los tipos y las fechas, con su ayuda y su error', () => {
+        assert.match(modal('modal-licencia'), new RegExp('<p class="form-error" id="ml-tipos-error" hidden></p>\\s*</fieldset>\\s*'
+          + '<div class="form-group me-parto" id="ml-grupo-parto" hidden>\\s*'
+          + '<label class="form-label" for="ml-parto">Fecha probable de parto</label>\\s*'
+          + '<input type="date" class="form-input" id="ml-parto" aria-describedby="ml-parto-ayuda ml-parto-error">\\s*'
+          + '<p class="form-hint" id="ml-parto-ayuda">La del certificado médico\\.</p>\\s*'
+          + '<p class="form-error" id="ml-parto-error" hidden></p>\\s*</div>\\s*<div class="me-fila-campos">'));
+      });
+
       it('«Cargar licencia»: la ayuda del «Hasta», debajo del campo y antes de su error', () => {
         assert.match(modal('modal-licencia'), new RegExp('<input type="date" class="form-input" id="ml-hasta" aria-describedby="ml-fechas-ayuda ml-hasta-error">\\s*'
           + '<p class="form-hint" id="ml-hasta-ayuda" hidden></p>\\s*<p class="form-error" id="ml-hasta-error" hidden></p>'));
@@ -1432,7 +1448,7 @@ describe('páginas', () => {
       });
 
       it('cada campo dice su error en aria-describedby, y el campo del firmante es el de Configuración', () => {
-        for (const control of ['ml-desde', 'ml-hasta', 'ml-horas', 'ml-nota', 'ml-autorizado', 'mh-fecha', 'mh-desde', 'mh-hasta', 'mh-nota',
+        for (const control of ['ml-parto', 'ml-desde', 'ml-hasta', 'ml-horas', 'ml-nota', 'ml-autorizado', 'mh-fecha', 'mh-desde', 'mh-hasta', 'mh-nota',
           'mu-fecha', 'mu-horas', 'mu-nota', 'ev-titulo', 'ev-fecha', 'ev-desde', 'ev-hasta', 'ev-detalle', 'ev-recordatorio']) {
           assert.match(html(), new RegExp(`id="${control}"[^>]*aria-describedby="[^"]*${control}-error[^"]*"`), control);
         }

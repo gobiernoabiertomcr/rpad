@@ -66,6 +66,11 @@
  * botón que lo resuelve (data-accion y data-grupo: «Cargar licencia» con «Días restituidos», una opción por grupo y sin el «Hasta»,
  * que lo pone el servidor, o «Pedir la restitución», con su modal y su segundo paso); un pedido del caso B, con «Word» y «Borrar el
  * pedido» en su línea y en su «Revisá…» de arriba del Resumen.
+ * Las extraordinarias (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3): en una carga nueva, las opciones que el servidor marca
+ * (`extraordinaria: true`) van detrás del enlace con su texto (`otras_licencias_texto`), que las suma al final de la grilla; al
+ * corregir, todas a la vista y sin enlace. Una maternidad (8.1, 8.2 y 8.4) suma la fecha probable de parto, que basta para pedir el
+ * cálculo; el servidor manda la ventana del inicio (`ayuda_desde`, debajo de las fechas) y el «Hasta» (de solo lectura, como el de
+ * unos días restituidos); la lista la muestra con su insignia violeta y, si hay una en el año, el pie dice que va en días corridos.
  * Copias mínimas, para avisar en el momento (el servidor valida igual), atadas por tests de paridad: los mensajes y
  * las constantes de services/miEspacioReglas.js (también TIPOS_CON_PERSONA_A_CARGO y dejaPersonaACargo), horasDelHorario (horasDe), en la planilla horasDelDiaDeLaPlanilla (horasDeLaSalida,
  * con el tipo del día que manda el servidor), enDiasDeFranco, textoDeLaSumaDelMes, textoDeLoQueSeMueve (la segunda línea de la
@@ -102,10 +107,11 @@ const PESTANAS = Object.freeze(['resumen', 'licencias', 'horas', 'agenda']);
 const TEXTO_SIN_ARRANQUE = 'Para empezar, completá «Mis vacaciones y saldos».';
 
 // El color de la insignia de cada tipo de licencia (los días restituidos, azules como las vacaciones: spec
-// 2026-10-31-mi-espacio-dias-restituidos, 17.1)
+// 2026-10-31-mi-espacio-dias-restituidos, 17.1; la maternidad, violeta como la franquicia: spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 8.4, la distingue el texto)
 const CLASE_DEL_TIPO = Object.freeze({
   vacaciones: 'azul', franquicia: 'violeta', estudios: 'ambar', medica: 'rojo', medica_extraordinaria: 'rojo', familiar: 'azul',
-  franco: 'verde', horas_a_favor: 'verde', uso_autorizado: 'gris', restituidos: 'azul'
+  franco: 'verde', horas_a_favor: 'verde', uso_autorizado: 'gris', restituidos: 'azul', maternidad: 'violeta'
 });
 // El color de la situación de un mes de horas extras (el `estado` que manda el servidor): todavía suma, se habilita, para usar o
 // usado. Lo que ya no se usa (no genera franco, no utilizado previamente, ya está en el saldo inicial) va en gris, sin insignia. Un
@@ -124,6 +130,9 @@ const NOMBRE_DEL_WORD_DE_RESTITUCION = 'Nota de restitución.docx';
 const MENSAJE_SIN_DESCARGA = 'No se pudo descargar la nota. Probá de nuevo en unos minutos.';
 
 const NOTA_DE_LAS_LICENCIAS = 'Los días se cuentan hábiles: sin sábados, domingos ni feriados.';
+// …y lo que suma si la lista del año tiene una maternidad, la única en días corridos (spec 2026-12-18-mi-espacio-licencia-maternidad,
+// 8.4: sin ninguna, el pie queda como está)
+const NOTA_DE_LA_MATERNIDAD = 'La licencia por maternidad, en días corridos.';
 const NOTA_DE_LOS_FRANCOS = 'Solo las horas extras al 100%. Cada 7 horas de un mes dan un franco compensatorio. Se carga dos meses '
   + 'después, dentro de ese mes, y se usa en ese mes o en el siguiente: los de octubre se cargan en diciembre y se usan hasta el 31 de '
   + 'enero.';
@@ -688,8 +697,13 @@ function htmlDeListaDeLicencias(datos, filtro) {
     + (licencias.length > 0 ? htmlDeFiltrosDeLicencias(datos.filtros, actual) : '')
     + (visibles.length === 0 ? `<p class="me-vacio">No hay licencias cargadas${enElAnio(anio)}.</p>` : '')
     + (filas.length > 0 ? `<ul class="me-lista">${filas.join('')}</ul>` : '')
-    + `<p class="me-nota">${NOTA_DE_LAS_LICENCIAS}</p></div>`;
+    + `<p class="me-nota">${notaDeLasLicencias(licencias)}</p></div>`;
 }
+
+// El pie de la lista de Licencias: NOTA_DE_LAS_LICENCIAS y, si alguna licencia del año (no solo las del filtro elegido) es una
+// maternidad, NOTA_DE_LA_MATERNIDAD
+const notaDeLasLicencias = (licencias) => (listaDe(licencias).some((fila) => fila.tipo === 'maternidad')
+  ? `${NOTA_DE_LAS_LICENCIAS} ${NOTA_DE_LA_MATERNIDAD}` : NOTA_DE_LAS_LICENCIAS);
 
 // El mes del día por día de entrada: el en curso, si está en la tabla; si no, el más nuevo de la tabla; sin meses, null
 function mesInicialDe(tabla) {
@@ -880,6 +894,8 @@ const MENSAJES_FORMULARIOS = Object.freeze({
   // Unos días restituidos que ya empezaron en Configuración: su «Hasta» lo pone Mi espacio, así que no se pueden mover (spec
   // 2026-10-31-mi-espacio-dias-restituidos, 9)
   restituidosEmpezados: 'Ya empezó: los días restituidos no se pueden mover.',
+  // Lo mismo una maternidad que ya empezó (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.2)
+  maternidadEmpezada: 'Ya empezó: la licencia por maternidad no se puede mover.',
   // «Cargar los días restituidos» de un grupo que, con el Resumen vuelto a pedir, ya no está por restituir (abrirLicencia)
   grupoNoPorRestituir: 'Esos días ya no están para restituir.',
   // Los de la planilla de horas extras de contrato (spec 2026-10-27-mi-espacio-horas, secciones 7 y 8)
@@ -1126,10 +1142,11 @@ const largoDeLaNota = (nota) => Array.from(comoTexto(nota).trim()).length;
 const TIPOS_DE_UN_DIA = Object.freeze(['franquicia', 'franco', 'horas_a_favor', 'uso_autorizado']);
 const TIPOS_CON_HORAS = Object.freeze(['franquicia', 'horas_a_favor', 'uso_autorizado']);
 const deUnDia = (tipo) => TIPOS_DE_UN_DIA.includes(tipo);
-// Los tipos en que el firmante titular deja persona a cargo: las vacaciones y los días restituidos, que son vacaciones (spec
-// 2026-10-31-mi-espacio-dias-restituidos, 7 y 17.15). Copias de TIPOS_CON_PERSONA_A_CARGO y dejaPersonaACargo de
-// services/miEspacioReglas.js, atadas por un test de paridad
-const TIPOS_CON_PERSONA_A_CARGO = Object.freeze(['vacaciones', 'restituidos']);
+// Los tipos en que el firmante titular deja persona a cargo: las vacaciones, los días restituidos, que son vacaciones (spec
+// 2026-10-31-mi-espacio-dias-restituidos, 7 y 17.15), y la maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad,
+// decisión 5). Copias de TIPOS_CON_PERSONA_A_CARGO y dejaPersonaACargo de services/miEspacioReglas.js, atadas por un test de
+// paridad
+const TIPOS_CON_PERSONA_A_CARGO = Object.freeze(['vacaciones', 'restituidos', 'maternidad']);
 const dejaPersonaACargo = (tipo) => TIPOS_CON_PERSONA_A_CARGO.includes(tipo);
 // Cómo se cargan las horas de un tipo: 'enteras' (la franquicia, de 1 a 7), 'medias' (las horas a favor y el uso autorizado de
 // contrato, de 0,5 a 7) o null (sin horas; el uso autorizado de planta es un franco, el día entero)
@@ -1157,6 +1174,8 @@ const textoSinCalculo = (falla) => `No se pudo calcular: ${falla?.status ? 'hubo
  * (`restituidos.grupo`: al corregir no se cambia de grupo); de una nueva, el elegido (`grupo`, el del aviso, «Vence pronto» o la
  * línea de la fila). En otro tipo, o sin uno, ''. `horas_acumuladas` (spec 2026-11-03-mi-espacio-horas-acumuladas, 5) es la parte
  * acumulada de unas horas a favor que se corrigen, como texto, como `horas` (el total del día); sin ella, con 0 o en otro tipo, ''.
+ * `fecha_parto` (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.1) es la fecha probable de parto de una maternidad que se corrige,
+ * la de su fila; en una nueva, en una fila sin ella (NULL) o en otro tipo, ''.
  */
 function valoresDeLicencia(fila, tipo, grupo) {
   const datos = esObjeto(fila) ? fila : {};
@@ -1176,6 +1195,7 @@ function valoresDeLicencia(fila, tipo, grupo) {
     grupo: elGrupo,
     desde: comoTexto(datos.desde),
     hasta: comoTexto(datos.hasta),
+    fecha_parto: elTipo === 'maternidad' ? comoTexto(datos.fecha_parto) : '',
     horas: typeof datos.horas === 'number' && Number.isFinite(datos.horas) ? String(datos.horas) : '',
     horas_acumuladas: elTipo === 'horas_a_favor' && typeof datos.horas_acumuladas === 'number' && datos.horas_acumuladas > 0
       ? String(datos.horas_acumuladas) : '',
@@ -1198,21 +1218,28 @@ const acumuladasValidas = (valor, horas) => {
   return Number.isInteger(numero * 2) && numero >= 0 && numero <= horas;
 };
 
+// Los tipos cuyo «Hasta» pone Mi espacio (lo manda el cálculo, `vista.hasta`): unos días restituidos (spec
+// 2026-10-31-mi-espacio-dias-restituidos, 9) y una maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.2). Su «Hasta» es
+// de solo lectura, no se controla ni viaja, y se vacía hasta que llega el cálculo
+const hastaDeMiEspacio = (tipo) => tipo === 'restituidos' || tipo === 'maternidad';
+
 /**
  * Los errores de una licencia antes de pedir nada (`{ campo: mensaje }`, en el orden del formulario; sin ninguno, {}): el tipo,
- * las fechas (el formato y que el hasta no sea anterior; en los de un día, solo la fecha; en unos días restituidos, solo el desde:
- * el «Hasta» lo pone Mi espacio, spec 2026-10-31-mi-espacio-dias-restituidos, 9), las horas de los tipos que se cargan en horas
+ * en una maternidad la fecha probable de parto (que sea una fecha: spec 2026-12-18-mi-espacio-licencia-maternidad, 8.2),
+ * las fechas (el formato y que el hasta no sea anterior; en los de un día, solo la fecha; en unos días restituidos y en una
+ * maternidad, solo el desde: el «Hasta» lo pone Mi espacio, hastaDeMiEspacio), las horas de los tipos que se cargan en horas
  * (con `modalidad`: en planta, el uso autorizado no lleva), en las horas a favor y con las horas bien, la parte acumulada (spec
  * 2026-11-03-mi-espacio-horas-acumuladas, 5: `acumuladasValidas`, en `horas_acumuladas`) y el largo de la nota. Los mensajes son
- * los del servidor, que controla además el rango, los días hábiles, los topes, lo que se superpone y, en unos días restituidos, el
- * grupo y el plazo.
+ * los del servidor, que controla además el rango, los días hábiles, los topes, lo que se superpone, en unos días restituidos, el
+ * grupo y el plazo, y en una maternidad, el rango de la fecha probable y la ventana del inicio.
  */
 function erroresDeLicencia(valores, { modalidad = null } = {}) {
   const datos = esObjeto(valores) ? valores : {};
   const errores = {};
   if (!conTexto(datos.tipo)) errores.tipo = MENSAJES_FORMULARIOS.tipo;
+  if (datos.tipo === 'maternidad' && !esFechaDeTexto(datos.fecha_parto)) errores.fecha_parto = MENSAJES_FORMULARIOS.fecha;
   if (!esFechaDeTexto(datos.desde)) errores.desde = MENSAJES_FORMULARIOS.fecha;
-  else if (!deUnDia(datos.tipo) && datos.tipo !== 'restituidos') {
+  else if (!deUnDia(datos.tipo) && !hastaDeMiEspacio(datos.tipo)) {
     if (!esFechaDeTexto(datos.hasta)) errores.hasta = MENSAJES_FORMULARIOS.fecha;
     else if (datos.hasta < datos.desde) errores.hasta = MENSAJES_FORMULARIOS.hastaAntes;
   }
@@ -1231,13 +1258,29 @@ function erroresDeLicencia(valores, { modalidad = null } = {}) {
   return errores;
 }
 
+/**
+ * Si con lo que dice el formulario (`valores`, con sus `errores` de erroresDeLicencia) se pide el cálculo. En una maternidad (spec
+ * 2026-12-18-mi-espacio-licencia-maternidad, 8.2), con el tipo y la fecha probable alcanza: «Desde» puede estar vacío (el cálculo
+ * responde solo con la ventana) o tiene que estar bien escrito. En los demás tipos, sin las fechas (o las horas) no hay nada que
+ * pedir: ningún error del tipo, las fechas ni las horas. La nota no frena el cálculo: la dice el servidor
+ */
+function sePideElCalculo(valores, errores) {
+  const datos = esObjeto(valores) ? valores : null;
+  const de = esObjeto(errores) ? errores : {};
+  if (datos === null || de.tipo !== undefined) return false;
+  if (datos.tipo === 'maternidad') return de.fecha_parto === undefined && (de.desde === undefined || datos.desde === '');
+  return de.desde === undefined && de.hasta === undefined && de.horas === undefined && de.horas_acumuladas === undefined;
+}
+
 // Lo que dice debajo de las fechas de una fila que se corrige: una creada que ya terminó (`fechas_fijas`), que ya empezó
-// (`solo_hasta`; en unos días restituidos, cuyo «Hasta» lo pone Mi espacio, `restituidosEmpezados`: no se pueden mover) o nada
+// (`solo_hasta`; en unos días restituidos o en una maternidad, cuyo «Hasta» lo pone Mi espacio, `restituidosEmpezados` o
+// `maternidadEmpezada`: no se pueden mover) o nada
 const ayudaDeLasFechasDe = (fila) => {
   if (!esObjeto(fila)) return '';
   if (fila.fechas_fijas === true) return MENSAJES_FORMULARIOS.fechasFijas;
   if (fila.solo_hasta !== true) return '';
-  return fila.tipo === 'restituidos' ? MENSAJES_FORMULARIOS.restituidosEmpezados : MENSAJES_FORMULARIOS.soloHasta;
+  if (fila.tipo === 'restituidos') return MENSAJES_FORMULARIOS.restituidosEmpezados;
+  return fila.tipo === 'maternidad' ? MENSAJES_FORMULARIOS.maternidadEmpezada : MENSAJES_FORMULARIOS.soloHasta;
 };
 
 // La opción de «Días restituidos» de un grupo entre los `tipos` del Resumen (una por grupo por restituir del caso A: `{ tipo:
@@ -1251,7 +1294,9 @@ const opcionDelGrupo = (tipos, grupo) => (conTexto(grupo)
  * días restituidos de los grupos por restituir (una licencia no pasa a ser unos días restituidos: spec
  * 2026-10-31-mi-espacio-dias-restituidos, 17.12) y con la de su tipo, aunque ya no esté entre las de la modalidad (o con «No
  * estudio»), con su nombre: se ve elegida. Unos días restituidos que se corrigen, solo la suya, la de su grupo (`valores.grupo`): no
- * cambian de tipo ni de grupo (el servidor responde `restituidosFijo`)
+ * cambian de tipo ni de grupo (el servidor responde `restituidosFijo`). Lo mismo una maternidad (spec
+ * 2026-12-18-mi-espacio-licencia-maternidad, 8.3): solo la suya, porque su tipo es fijo (`maternidadFija`); y a una corrección de
+ * otro tipo no se le ofrece «Maternidad», porque ninguna licencia pasa a serlo
  */
 function opcionesDeLicencia(tipos, fila, valores) {
   const todas = listaDe(tipos);
@@ -1259,8 +1304,27 @@ function opcionesDeLicencia(tipos, fila, valores) {
   const datos = esObjeto(valores) ? valores : {};
   const suya = { tipo: datos.tipo, nombre: fila.tipo_nombre, queda_texto: '' };
   if (datos.tipo === 'restituidos') return [{ ...suya, grupo: comoTexto(datos.grupo) }];
-  const sinRestituidos = todas.filter((opcion) => opcion.tipo !== 'restituidos');
-  return sinRestituidos.some((opcion) => opcion.tipo === datos.tipo) ? sinRestituidos : [...sinRestituidos, suya];
+  if (datos.tipo === 'maternidad') return [suya];
+  const ofrecidas = todas.filter((opcion) => opcion.tipo !== 'restituidos' && opcion.tipo !== 'maternidad');
+  return ofrecidas.some((opcion) => opcion.tipo === datos.tipo) ? ofrecidas : [...ofrecidas, suya];
+}
+
+/**
+ * Lo que se ve de entrada en «Cargar licencia» (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3): en una carga nueva (`nueva`, el
+ * true literal) con el texto del enlace (`textoDelEnlace`, el `otras_licencias_texto` del Resumen) y un `elegido` que no es una
+ * extraordinaria, las opciones sin la marca (`visibles`) y, detrás del enlace, las que el servidor marca con `extraordinaria: true`
+ * (`otras`), cada grupo en su orden. En cualquier otro caso, todas a la vista y ninguna detrás: nunca se esconde una opción sin un
+ * enlace que la traiga. Cuáles son las extraordinarias lo dice el servidor, opción por opción: la página no tiene ninguna escrita
+ */
+function opcionesDeEntrada(opciones, { nueva = false, elegido = '', textoDelEnlace = '' } = {}) {
+  const todas = listaDe(opciones);
+  const esExtraordinaria = (opcion) => opcion.extraordinaria === true;
+  const otras = todas.filter(esExtraordinaria);
+  const elegida = todas.find((opcion) => opcion.tipo === elegido);
+  if (nueva !== true || !conTexto(textoDelEnlace) || otras.length === 0 || (elegida !== undefined && esExtraordinaria(elegida))) {
+    return { visibles: todas, otras: [] };
+  }
+  return { visibles: todas.filter((opcion) => !esExtraordinaria(opcion)), otras };
 }
 
 // Las ayudas de «Desde» y del «Hasta» de unos días restituidos (`{ desde, hasta }`, textos del servidor): las de la opción del grupo
@@ -1270,6 +1334,11 @@ const ayudasDeRestituidos = (tipos, fila, grupo) => {
   return { desde: comoTexto(fuente?.ayuda_desde), hasta: comoTexto(fuente?.ayuda_hasta) };
 };
 
+// La ayuda del «Hasta» de un tipo (la `ayuda_hasta` de su opción entre los `tipos` del Resumen: la de una maternidad, «Mi espacio pone
+// el «Hasta»: son 180 días corridos.», spec 2026-12-18-mi-espacio-licencia-maternidad, 8.2). Se busca ahí también al corregir:
+// la opción propia que arma opcionesDeLicencia no la trae. Sin ella, ''
+const ayudaDelHastaDe = (tipos, tipo) => comoTexto(listaDe(tipos).find((opcion) => opcion.tipo === tipo)?.ayuda_hasta);
+
 // Lo que se pide para un grupo de días por restituir (`{ licencia_id, anio, tanda }`, la `restitucion` de su acción), entre las
 // acciones del servidor que hay en la página (la del aviso del Resumen, la de «Vence pronto» y la de la línea de la fila), o null
 const restitucionDelGrupo = (grupo, acciones) => (conTexto(grupo)
@@ -1278,21 +1347,24 @@ const restitucionDelGrupo = (grupo, acciones) => (conTexto(grupo)
 /**
  * El cuerpo de POST /licencias y PUT /licencias/:id (y del cálculo previo): el tipo, las fechas (en los de un día, el hasta es
  * el desde), las horas (solo en los tipos de horas que las llevan, como número), «Mostrar» y la nota recortada. `autorizado_id`
- * va solo en las vacaciones (o los días restituidos: `dejaPersonaACargo`) del firmante titular (`soyTitular`: el campo «Autorizo
- * a…» está a la vista) y, al corregir, solo si se cambió la persona: si no, el servidor conserva la de Configuración. Vacío es null
- * (nadie). Unos días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 8 y 9) mandan `{ tipo, restitucion, desde,
- * mostrar, nota }`: sin el «Hasta», que lo pone el servidor, y, en el alta, la `restitucion` de la opción del grupo elegido entre
- * los `tipos` del Resumen (`opcionDelGrupo`; sin ella, null, y el servidor dice qué elegir); al corregir, sin ella (el grupo es el
- * de la carga). Unas horas a favor con los dos campos (spec 2026-11-03-mi-espacio-horas-acumuladas, 5) mandan también
- * `horas_acumuladas`, como número (`horas` es el total del día); con un solo campo (`horas_acumuladas` vacío), sin la clave, como
- * siempre: todo del mes.
+ * va solo en los tipos en que el firmante titular deja persona a cargo (las vacaciones, los días restituidos y la maternidad:
+ * `dejaPersonaACargo`), si es el titular (`soyTitular`: el campo «Autorizo a…» está a la vista) y, al corregir, solo si se cambió
+ * la persona: si no, el servidor conserva la de Configuración. Vacío es null (nadie). Unos días restituidos (spec
+ * 2026-10-31-mi-espacio-dias-restituidos, 8 y 9) mandan `{ tipo, restitucion, desde, mostrar, nota }`: sin el «Hasta», que lo pone
+ * el servidor, y, en el alta, la `restitucion` de la opción del grupo elegido entre los `tipos` del Resumen (`opcionDelGrupo`; sin
+ * ella, null, y el servidor dice qué elegir); al corregir, sin ella (el grupo es el de la carga). Una maternidad (spec
+ * 2026-12-18-mi-espacio-licencia-maternidad, 8.2) manda `{ tipo, fecha_parto, desde, mostrar, nota }`: sin el «Hasta», que también
+ * lo pone el servidor, y con la fecha probable (solo ella: en otro tipo no viaja). Unas horas a favor con los dos campos (spec
+ * 2026-11-03-mi-espacio-horas-acumuladas, 5) mandan también `horas_acumuladas`, como número (`horas` es el total del día); con un
+ * solo campo (`horas_acumuladas` vacío), sin la clave, como siempre: todo del mes.
  */
 function cuerpoDeLicencia(valores, { soyTitular = false, tipos = [] } = {}) {
   const datos = esObjeto(valores) ? valores : {};
   const nueva = datos.id === null || datos.id === undefined;
-  const fechas = datos.tipo === 'restituidos'
-    ? { ...(nueva ? { restitucion: opcionDelGrupo(tipos, datos.grupo)?.restitucion ?? null } : {}), desde: datos.desde }
-    : { desde: datos.desde, hasta: deUnDia(datos.tipo) ? datos.desde : datos.hasta };
+  let fechas = { desde: datos.desde, hasta: deUnDia(datos.tipo) ? datos.desde : datos.hasta };
+  if (datos.tipo === 'restituidos') {
+    fechas = { ...(nueva ? { restitucion: opcionDelGrupo(tipos, datos.grupo)?.restitucion ?? null } : {}), desde: datos.desde };
+  } else if (datos.tipo === 'maternidad') fechas = { fecha_parto: comoTexto(datos.fecha_parto), desde: datos.desde };
   const cuerpo = { tipo: datos.tipo, ...fechas, mostrar: datos.mostrar !== false, nota: comoTexto(datos.nota).trim() };
   const horas = numeroDelCampo(datos.horas);
   if (TIPOS_CON_HORAS.includes(datos.tipo) && horas !== null) cuerpo.horas = horas;
@@ -4387,8 +4459,8 @@ const FORMULARIOS = Object.freeze({
   licencia: {
     modal: 'modal-licencia', prefijo: 'ml',
     campos: {
-      tipo: 'ml-tipos', desde: 'ml-desde', hasta: 'ml-hasta', horas: 'ml-horas', horas_acumuladas: 'ml-horas-acumuladas',
-      nota: 'ml-nota', autorizado_id: 'ml-autorizado'
+      tipo: 'ml-tipos', fecha_parto: 'ml-parto', desde: 'ml-desde', hasta: 'ml-hasta', horas: 'ml-horas',
+      horas_acumuladas: 'ml-horas-acumuladas', nota: 'ml-nota', autorizado_id: 'ml-autorizado'
     }
   },
   uso: {
@@ -4437,22 +4509,34 @@ function conectarFormularios() {
     if (evento.target?.name !== 'ml-tipo' || !formulario) return;
     const antes = formulario.tipo;
     formulario.tipo = evento.target.value;
-    // Unos días restituidos: el grupo de la opción, y el «Hasta» lo vuelve a poner el cálculo. Al salir de ellos, el que había
-    // puesto Mi espacio tampoco va con el otro tipo: vacío (entre los demás tipos, el de quien lo escribe queda)
+    // Unos días restituidos: el grupo de la opción. En ellos y en una maternidad (hastaDeMiEspacio), el «Hasta» lo vuelve a poner el
+    // cálculo; al salir de uno de esos tipos, el que había puesto Mi espacio tampoco va con el otro: vacío (entre los demás tipos, el
+    // de quien lo escribe queda). La ventana de una maternidad, al cambiar de tipo, se va (vuelve con el cálculo)
     const restituidos = formulario.tipo === 'restituidos';
     formulario.valores = { ...formulario.valores, grupo: restituidos ? comoTexto(evento.target.dataset?.grupo) : '' };
-    if (restituidos || antes === 'restituidos') porId('ml-hasta').value = '';
+    if (hastaDeMiEspacio(formulario.tipo) || hastaDeMiEspacio(antes)) porId('ml-hasta').value = '';
+    if (formulario.tipo !== antes) formulario.ayudaDeMaternidad = '';
     pintarCamposDelTipo();
     pedirLosTopes(formulario);
     programarCalculo();
+  });
+  // El enlace de las extraordinarias, dentro del grupo «Tipo» (mostrarLasOtras)
+  porId('ml-tipos').addEventListener('click', (evento) => {
+    if (evento.target?.closest?.('#ml-otras')) mostrarLasOtras();
   });
   for (const id of ['ml-desde', 'ml-hasta', 'mu-fecha']) {
     porId(id).addEventListener('input', programarCalculo);
     porId(id).addEventListener('change', programarCalculo);
   }
-  // Unos días restituidos: el «Hasta» es el de su «Desde», que pone el cálculo; mientras llega, vacío
+  // Unos días restituidos y una maternidad: el «Hasta» es el de su «Desde» (y, en una maternidad, el de su fecha probable), que pone
+  // el cálculo; mientras llega, vacío. La fecha probable (solo a la vista en una maternidad) pide el cálculo, como las fechas
   for (const tipo of ['input', 'change']) {
-    porId('ml-desde').addEventListener(tipo, () => { if (pagina.formulario?.tipo === 'restituidos') porId('ml-hasta').value = ''; });
+    porId('ml-desde').addEventListener(tipo, () => { if (hastaDeMiEspacio(pagina.formulario?.tipo)) porId('ml-hasta').value = ''; });
+    porId('ml-parto').addEventListener(tipo, () => {
+      if (pagina.formulario?.tipo !== 'maternidad') return;
+      porId('ml-hasta').value = '';
+      programarCalculo();
+    });
   }
   // Unas horas a favor: los topes de los dos campos son los del mes de la fecha (spec 2026-11-03-mi-espacio-horas-acumuladas, 5)
   for (const tipo of ['input', 'change']) {
@@ -4919,20 +5003,32 @@ async function abrirLicencia({ fila = null, tipo = null, grupo = null, volverA =
     return;
   }
   const valores = valoresDeLicencia(fila, tipo, grupo);
-  // El tipo de la fila se ve elegido (opcionesDeLicencia); una corrección no ofrece los días restituidos de otro grupo
+  // El tipo de la fila se ve elegido (opcionesDeLicencia); una corrección no ofrece los días restituidos de otro grupo ni la
+  // maternidad. En una carga nueva, las extraordinarias van detrás del enlace (opcionesDeEntrada), que las suma al tocarlo
+  // (mostrarLasOtras); al corregir, todas a la vista y sin enlace
   const opciones = opcionesDeLicencia(pagina.resumen?.tipos, fila, valores);
+  const textoDelEnlace = comoTexto(pagina.resumen?.otras_licencias_texto);
+  const { visibles, otras } = opcionesDeEntrada(opciones, { nueva: !fila, elegido: valores.tipo, textoDelEnlace });
   // Siempre abre el formulario (el segundo paso se va al cerrar el modal: esto es por las dudas)
   quitarSegundoPaso();
   porId('modal-licencia-titulo').textContent = fila ? `Corregir la licencia del ${comoTexto(fila.fechas_texto)}` : 'Cargar licencia';
-  porId('ml-tipos-opciones').innerHTML = htmlDeTiposDeLicencia(opciones, valores.tipo, valores.grupo);
+  porId('ml-tipos-opciones').innerHTML = htmlDeTiposDeLicencia(visibles, valores.tipo, valores.grupo);
+  const enlace = porId('ml-otras');
+  enlace.textContent = otras.length > 0 ? textoDelEnlace : '';
+  enlace.hidden = otras.length === 0;
+  porId('ml-parto').value = valores.fecha_parto;
   porId('ml-desde').value = valores.desde;
   porId('ml-hasta').value = valores.hasta;
   porId('ml-horas').value = valores.horas;
   porId('ml-grupo-autorizado').hidden = true;
   iniciarFormulario('licencia', { fila, valores });
+  // Las extraordinarias que esperan detrás del enlace (sin enlace, ninguna)
+  pagina.formulario.otras = otras;
   // Una creada que ya empezó o que ya terminó: lo que se puede cambiar de sus fechas (lo controla el servidor; el desde no se
   // bloquea, así se puede volver a las fechas de Configuración). Lo escribe pintarCamposDelTipo, con la ayuda de unos días restituidos
+  // o la ventana de una maternidad (`ayudaDeMaternidad`, la `ayuda_desde` del último cálculo: vacía hasta que llega)
   pagina.formulario.ayudaDeLasFechas = ayudaDeLasFechasDe(fila);
+  pagina.formulario.ayudaDeMaternidad = '';
   // Unas horas a favor que ya usan acumuladas abren con los dos campos, con lo de la fila (spec 2026-11-03-mi-espacio-horas-acumuladas,
   // 5): la parte del mes es el total menos las acumuladas. Los topes, después
   pagina.formulario.dosHoras = valores.tipo === 'horas_a_favor' && conTexto(valores.horas_acumuladas);
@@ -4943,6 +5039,25 @@ async function abrirLicencia({ fila = null, tipo = null, grupo = null, volverA =
   pedirLosTopes(pagina.formulario);
   abrirModal('modal-licencia', { volverA, foco: () => controlDeFoco('ml-tipos'), alCerrar: cerrarFormulario });
   if (Object.keys(erroresDeLicencia(valores, { modalidad: modalidadActual() })).length === 0) programarCalculo();
+}
+
+// El enlace «Otras licencias: …» (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3): suma las extraordinarias al final de la
+// misma grilla, en el mismo grupo de radios, sin volver a dibujar las que ya estaban (con insertAdjacentHTML y no con innerHTML: lo
+// elegido queda elegido). El botón se va y el foco pasa a la primera de las nuevas, sin elegirla: el lector de pantalla la lee con su
+// nombre y el grupo, sin un anuncio en #me-anuncio. Con el error del tipo a la vista, las nuevas también lo llevan. No se vuelve a
+// cerrar: al abrir otra vez «Cargar licencia», el enlace vuelve
+function mostrarLasOtras() {
+  const formulario = pagina.formulario;
+  const otras = listaDe(formulario?.otras);
+  porId('ml-otras').hidden = true;
+  if (otras.length === 0) return;
+  formulario.otras = [];
+  const grilla = porId('ml-tipos-opciones');
+  const cuantas = grilla.querySelectorAll('input').length;
+  grilla.insertAdjacentHTML('beforeend', htmlDeTiposDeLicencia(otras, ''));
+  const error = porId('ml-tipos-error');
+  if (!error.hidden) ponerError('ml-tipos', error.textContent);
+  grilla.querySelectorAll('input')[cuantas]?.focus?.();
 }
 
 // Abre «Registrar un uso autorizado» (nuevo, o la corrección de una fila): la fecha y, en contrato, las horas
@@ -5003,29 +5118,17 @@ function cerrarFormulario() {
   pagina.formulario = null;
 }
 
-// Los campos del tipo elegido: «Desde» y «Hasta, inclusive», o «Fecha» en los de un día, y las horas en los que van por horas. En
-// unos días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 9), el «Hasta» lo pone Mi espacio: de solo lectura (con la
-// clase me-auto) y descripto por su ayuda («Lo pone Mi espacio: 2 días hábiles.», en #ml-hasta-ayuda), y la ayuda de «Desde» dice
-// desde cuándo se pueden empezar (las de la opción del grupo o, al corregir, las de la fila: ayudasDeRestituidos). La ayuda de las
-// fechas de una creada que ya empezó o que ya terminó gana
+// Los campos del tipo elegido: en una maternidad, la fecha probable de parto (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.1);
+// «Desde» y «Hasta, inclusive», o «Fecha» en los de un día, y las horas en los que van por horas; y las ayudas de las fechas
+// (pintarLasAyudasDeLasFechas)
 function pintarCamposDelTipo() {
   const formulario = pagina.formulario;
   const { tipo, valores } = formulario;
   const unDia = deUnDia(tipo);
+  porId('ml-grupo-parto').hidden = tipo !== 'maternidad';
   porId('ml-desde-rotulo').textContent = unDia ? 'Fecha' : 'Desde';
   porId('ml-grupo-hasta').hidden = unDia;
-  const restituidos = tipo === 'restituidos';
-  const ayudas = restituidos ? ayudasDeRestituidos(pagina.resumen?.tipos, formulario.fila, valores.grupo) : { desde: '', hasta: '' };
-  const hasta = porId('ml-hasta');
-  hasta.readOnly = restituidos;
-  hasta.classList.toggle('me-auto', restituidos);
-  hasta.setAttribute('aria-describedby', restituidos ? 'ml-hasta-ayuda ml-hasta-error' : 'ml-fechas-ayuda ml-hasta-error');
-  const ayudaDelHasta = porId('ml-hasta-ayuda');
-  ayudaDelHasta.textContent = ayudas.hasta;
-  ayudaDelHasta.hidden = ayudas.hasta === '';
-  const fechas = porId('ml-fechas-ayuda');
-  fechas.textContent = conTexto(formulario.ayudaDeLasFechas) ? formulario.ayudaDeLasFechas : ayudas.desde;
-  fechas.hidden = fechas.textContent === '';
+  pintarLasAyudasDeLasFechas(formulario);
   const enHoras = horasDelTipo(tipo, modalidadActual());
   porId('ml-grupo-horas').hidden = enHoras === null;
   if (enHoras !== null) {
@@ -5035,6 +5138,40 @@ function pintarCamposDelTipo() {
   }
   pintarLasDosHoras(formulario);
   pintarMostrar();
+}
+
+// Las ayudas de «Desde» y del «Hasta» del tipo elegido (`{ desde, hasta }`, textos del servidor): en unos días restituidos, las de su
+// grupo (ayudasDeRestituidos); en una maternidad, la ventana del último cálculo (`ayudaDeMaternidad`) y la ayuda del «Hasta» de su
+// opción entre los tipos del Resumen (ayudaDelHastaDe); en los demás tipos, ninguna
+function ayudasDelTipo(formulario) {
+  const { tipo, fila, valores } = formulario;
+  if (tipo === 'restituidos') return ayudasDeRestituidos(pagina.resumen?.tipos, fila, valores.grupo);
+  if (tipo === 'maternidad') {
+    return { desde: comoTexto(formulario.ayudaDeMaternidad), hasta: ayudaDelHastaDe(pagina.resumen?.tipos, 'maternidad') };
+  }
+  return { desde: '', hasta: '' };
+}
+
+// El «Hasta» y las ayudas de las fechas. En unos días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 9) y en una
+// maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.2), el «Hasta» lo pone Mi espacio (hastaDeMiEspacio): de solo
+// lectura (con la clase me-auto) y descripto por su ayuda («Lo pone Mi espacio: 2 días hábiles.» o «Mi espacio pone el «Hasta»:
+// son 180 días corridos.», en #ml-hasta-ayuda). Debajo de las fechas (#ml-fechas-ayuda, en el aria-describedby de «Desde»), en
+// este orden: la ayuda de una creada que ya empezó o que ya terminó, la ventana de una maternidad o desde cuándo se pueden empezar
+// unos días restituidos (ayudasDelTipo). Lo llaman pintarCamposDelTipo y, con la ventana nueva, pintarCalculo: la ventana vive en el
+// estado del formulario, así que sobrevive a cualquier repintado y se va al cambiar de tipo
+function pintarLasAyudasDeLasFechas(formulario) {
+  const lePoneElHasta = hastaDeMiEspacio(formulario.tipo);
+  const ayudas = ayudasDelTipo(formulario);
+  const hasta = porId('ml-hasta');
+  hasta.readOnly = lePoneElHasta;
+  hasta.classList.toggle('me-auto', lePoneElHasta);
+  hasta.setAttribute('aria-describedby', lePoneElHasta ? 'ml-hasta-ayuda ml-hasta-error' : 'ml-fechas-ayuda ml-hasta-error');
+  const ayudaDelHasta = porId('ml-hasta-ayuda');
+  ayudaDelHasta.textContent = ayudas.hasta;
+  ayudaDelHasta.hidden = ayudas.hasta === '';
+  const fechas = porId('ml-fechas-ayuda');
+  fechas.textContent = conTexto(formulario.ayudaDeLasFechas) ? formulario.ayudaDeLasFechas : ayudas.desde;
+  fechas.hidden = fechas.textContent === '';
 }
 
 // ---- Las horas a favor con horas acumuladas (spec 2026-11-03-mi-espacio-horas-acumuladas, 5) ----
@@ -5181,6 +5318,8 @@ function valoresDelFormulario(formulario) {
   const leidos = {
     ...valores, tipo, desde,
     hasta: nombre === 'licencia' && !deUnDia(tipo) ? porId('ml-hasta').value : desde,
+    // La fecha probable, solo en una maternidad (en otro tipo el campo está oculto y no viaja)
+    fecha_parto: nombre === 'licencia' && tipo === 'maternidad' ? porId('ml-parto').value : '',
     horas: grupoDeHoras.hidden ? '' : horasDelCampo(formulario),
     // Con los dos campos, la parte acumulada; si no, '' (el cuerpo va sin ella: todo del mes)
     horas_acumuladas: !grupoDeHoras.hidden && conLasDosHoras(formulario)
@@ -5216,17 +5355,17 @@ function calcularYa(formulario) {
 
 // El cálculo del servidor (POST /licencias/calculo, sin guardar nada): los días, de qué licencia salen, lo que queda, el error si
 // no se puede guardar (en su campo, sin llevarse el foco) y el paso a Configuración. Sin el tipo y las fechas (o las horas) no hay
-// nada que pedir. Una respuesta vieja (el formulario cambió o se cerró mientras) se descarta. Si no llega (un error del servidor
-// o sin conexión), el formulario lo dice y queda `sinCalculo`: sin él no se ve qué pasa con Configuración
+// nada que pedir; en una maternidad, alcanza con la fecha probable (sePideElCalculo). Una respuesta vieja (el formulario cambió o
+// se cerró mientras) se descarta. Si no llega (un error del servidor o sin conexión), el formulario lo dice y queda `sinCalculo`:
+// sin él no se ve qué pasa con Configuración
 async function pedirCalculo(formulario) {
   // Mientras llegan los topes de unas horas a favor, espera: al llegar, lo vuelven a pedir (con los campos de su mes)
   if (pagina.formulario !== formulario || formulario.cargandoTopes) return;
   const pedido = ++formulario.pedido;
   const valores = valoresDelFormulario(formulario);
-  const { tipo, desde, hasta, horas, horas_acumuladas: acumuladas } = erroresDeLicencia(valores, { modalidad: modalidadActual() });
   let data = null;
   let falla = null;
-  if (!tipo && !desde && !hasta && !horas && !acumuladas) {
+  if (sePideElCalculo(valores, erroresDeLicencia(valores, { modalidad: modalidadActual() }))) {
     const cuerpo = cuerpoDeLicencia(valores, { tipos: pagina.resumen?.tipos });
     if (valores.id !== null) cuerpo.id = valores.id;
     try {
@@ -5251,13 +5390,22 @@ async function pedirCalculo(formulario) {
 async function pintarCalculo(formulario, data, valores, falla = null) {
   const { nombre } = formulario;
   const { prefijo } = FORMULARIOS[nombre];
-  // Unos días restituidos: el «Hasta» es el que pone Mi espacio (`vista.hasta`); sin vista, o si el cálculo no llegó, vacío (nunca uno
-  // que no es del «Desde» de la pantalla)
+  // Unos días restituidos y una maternidad (hastaDeMiEspacio): el «Hasta» es el que pone Mi espacio (`vista.hasta`); sin vista, o si
+  // el cálculo no llegó, vacío (nunca uno que no es del «Desde» de la pantalla). Llega acá solo la respuesta del último pedido: una
+  // vieja ya se descartó (pedirCalculo)
   let conElHasta = valores;
-  if (nombre === 'licencia' && valores.tipo === 'restituidos') {
+  if (nombre === 'licencia' && hastaDeMiEspacio(valores.tipo)) {
     const hasta = falla === null && esObjeto(data?.vista) && esFechaDeTexto(data.vista.hasta) ? data.vista.hasta : '';
     porId('ml-hasta').value = hasta;
     conElHasta = { ...valores, hasta };
+  }
+  // La ventana de una maternidad (`ayuda_desde`, que llega también junto a un error, así se ve al lado del de «Desde»): la de este
+  // cálculo, el último. Sin ella, o si el cálculo no llegó (o no se pidió: sin la fecha probable), ninguna. Mientras viaja el de una
+  // fecha probable nueva, la de la anterior sigue a la vista (cambiar la fecha vacía el «Hasta», no la ventana: vaciarla la haría
+  // parpadear con cada tecla) hasta que este la reemplaza
+  if (nombre === 'licencia') {
+    formulario.ayudaDeMaternidad = valores.tipo === 'maternidad' && falla === null ? comoTexto(data?.ayuda_desde) : '';
+    pintarLasAyudasDeLasFechas(formulario);
   }
   formulario.paso = esObjeto(data?.paso) ? data.paso : null;
   limpiarErrores(nombre);

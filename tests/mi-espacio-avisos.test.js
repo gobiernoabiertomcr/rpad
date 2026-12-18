@@ -87,10 +87,13 @@ const conFrancoDeOctubre = async (opciones) => {
 const licenciaDeConfiguracion = (usuarioId, desde, hasta, anulada = 0) => query(
   'INSERT INTO usuarios_licencias (usuario_id, desde, hasta, anulada) VALUES (?, ?, ?, ?)', [usuarioId, desde, hasta, anulada]
 );
-const licenciaDeMiEspacio = (usuarioId, tipo, desde, hasta, { horas = null, activo = 1, mostrar = 1 } = {}) => query(
-  'INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, activo, mostrar) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  [usuarioId, tipo, desde, hasta, horas, activo, mostrar]
-);
+// `fecha_parto`: la fecha probable de parto de una maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 7); sin ella, NULL
+const licenciaDeMiEspacio = (usuarioId, tipo, desde, hasta, { horas = null, activo = 1, mostrar = 1, fecha_parto = null } = {}) =>
+  query(
+    `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, fecha_parto, activo, mostrar)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [usuarioId, tipo, desde, hasta, horas, fecha_parto, activo, mostrar]
+  );
 
 // El paso llamado directo, con el reloj en las 8:15 de Argentina de ese día (el momento que se anota en mi_espacio_avisos)
 const pasoDel = async (fecha) => {
@@ -224,6 +227,31 @@ describe('enviarAvisosDeVencimiento', () => {
       // El email no dice el tipo de ninguna licencia médica
       assert.ok(!/m[eé]dica/i.test(textoVisible(await mailpit.html(mensaje.ID))));
     }
+  });
+
+  // La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 12.1, camino 5), inventada: desde el lunes 26/10,
+  // 180 días corridos, con la fecha probable el domingo 15/11. Los dos días, al revés: primero uno de la licencia y después el
+  // anterior. Como el email sale una sola vez, en el orden de siempre el segundo no diría nada
+  it('de licencia por maternidad desde el 26/10: ese día no sale; el 23/10, sí, sin el tipo ni la fecha probable', async () => {
+    const PARTO = '2026-11-15';
+    const sinRastro = (texto, donde) => {
+      assert.doesNotMatch(texto, /maternidad/i, donde);
+      assert.doesNotMatch(texto, /\bparto\b/i, donde);
+      for (const nada of ['fecha_parto', PARTO, '15/11']) assert.ok(!texto.includes(nada), `${donde}: ${nada}`);
+    };
+    const laura = await conFrancoDeOctubre();
+    await licenciaDeMiEspacio(laura.id, 'maternidad', '2026-10-26', '2027-04-23', { fecha_parto: PARTO });
+
+    assert.deepEqual(await pasoDel('2026-10-26'), { dia_habil: true, enviados: 0, errores: [] });
+    assert.deepEqual(await anotados(laura.id), []);
+    assert.deepEqual(await recibidos(laura.email), []);
+
+    assert.deepEqual(await pasoDel('2026-10-23'), { dia_habil: true, enviados: 1, errores: [] });
+    const [mensaje] = await mailpit.esperar(paraCasilla(laura.email));
+    const html = await mailpit.html(mensaje.ID);
+    assert.ok(textoVisible(html).includes(FRANCO_DE_OCTUBRE), textoVisible(html));
+    sinRastro(mensaje.Subject, 'el asunto');
+    sinRastro(html, 'el HTML');
   });
 
   it('el que falla sale al siguiente: el 23/10, bloqueado, no sale ni se anota; el 26/10 sale', async () => {

@@ -186,6 +186,40 @@ describe('a las 14:00', () => {
     assert.equal((await esperarDe(graciela.email)).length, 1);
   });
 
+  // La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 12.1, camino 6), inventada: Micaela la cargó en
+  // Mi espacio desde el lunes 02/11, 180 días corridos (hasta el 30/04/2027), con la fecha probable el domingo 22/11, y pasó a
+  // Configuración solo con las fechas. Su Público, con el aviso por mail, les llega a sus superiores como siempre
+  it('de licencia por maternidad: a ella no le sale; a sus superiores, el nombre corto y el texto corto, sin rastro de la licencia',
+    async () => {
+      const PARTO = '2026-11-22';
+      const sinRastro = (texto, donde) => {
+        assert.doesNotMatch(texto, /maternidad/i, donde);
+        assert.doesNotMatch(texto, /\bparto\b/i, donde);
+        for (const nada of ['fecha_parto', PARTO, '22/11', 'Certificado']) assert.ok(!texto.includes(nada), `${donde}: ${nada}`);
+      };
+      const { graciela, federico, micaela } = await cadena();
+      const { insertId: oficial } = await query(
+        "INSERT INTO usuarios_licencias (usuario_id, desde, hasta) VALUES (?, '2026-11-02', '2027-04-30')", [micaela.id]
+      );
+      await query(
+        `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, fecha_parto, mostrar, nota, licencia_oficial_id, oficial)
+         VALUES (?, 'maternidad', '2026-11-02', '2027-04-30', ?, 1, 'Certificado entregado', ?, 'creada')`,
+        [micaela.id, PARTO, oficial]
+      );
+      await publico({ creador: micaela });
+
+      assert.deepEqual(await corrida('tarde', JUEVES_14), resultado({ enviados: 2 }));
+      for (const superior of [federico, graciela]) {
+        const [mensaje] = await esperarDe(superior.email);
+        assert.equal(mensaje.Subject, 'RPAD: agenda del viernes 06/11 de quienes dependen de vos');
+        const html = await mailpit.html(mensaje.ID);
+        const texto = await mailpit.texto(mensaje.ID);
+        assert.match(texto, /Test m[^\n]*: Fuera de la oficina/);
+        for (const [donde, cada] of [['el asunto', mensaje.Subject], ['el HTML', html], ['el texto', texto]]) sinRastro(cada, donde);
+      }
+      assert.deepEqual(await recibidos(micaela.email), []);
+    });
+
   it('una licencia anulada no frena el mail', async () => {
     const { federico, micaela } = await cadena();
     await publico({ creador: micaela });

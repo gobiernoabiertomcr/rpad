@@ -1018,7 +1018,8 @@ export const companerosPorDia = (ausentes) => {
 };
 
 // Cómo nombra la frase del mes cada licencia de Mi espacio, por tipo (los de `TIPOS_LICENCIA`), con su artículo: las
-// vacaciones, las horas a favor y los días restituidos, «tus»; las demás, «tu»
+// vacaciones, las horas a favor y los días restituidos, «tus»; las demás, «tu» (la maternidad: spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 6)
 export const FRASE_DE_LA_LICENCIA = Object.freeze({
   vacaciones: 'tus vacaciones',
   horas_a_favor: 'tus horas a favor',
@@ -1029,7 +1030,8 @@ export const FRASE_DE_LA_LICENCIA = Object.freeze({
   medica_extraordinaria: 'tu licencia médica extraordinaria',
   familiar: 'tu licencia por el grupo familiar',
   franco: 'tu franco compensatorio',
-  uso_autorizado: 'tu uso autorizado'
+  uso_autorizado: 'tu uso autorizado',
+  maternidad: 'tu licencia por maternidad'
 });
 
 // Un mes 'AAAA-MM' (el mes del 01 al 12)

@@ -18,7 +18,7 @@ import {
   mesDeLaFrase, fraseDelMes
 } from '../services/miEspacioEventosReglas.js';
 import { esAdmin } from '../services/usuariosReglas.js';
-import { TIPOS_LICENCIA } from '../services/miEspacioReglas.js';
+import { TIPOS_LICENCIA, NOMBRES_TIPO } from '../services/miEspacioReglas.js';
 
 const HOY = '2026-10-26';
 const RANGO = 'La fecha tiene que ser del 01/01/2025 al 26/10/2028.';
@@ -1823,21 +1823,29 @@ describe('itemDeLicencia', () => {
 
 describe('itemDeAusencia', () => {
   const NOVIEMBRE = { desde: '2026-11-01', hasta: '2026-11-30', feriados: new Set(['2026-11-03']) };
-  // Como la da ausentesPara (ausentesDelRango), con lo que nunca tiene que pasar
+  // Como la da ausentesPara (ausentesDelRango), con lo que nunca tiene que pasar (la fecha probable de una maternidad, un
+  // domingo: spec 2026-12-18-mi-espacio-licencia-maternidad, 12.1)
   const ausencia = (datos) => ({
     usuario_id: 9, nombre: 'Martín Ríos', desde: '2026-10-26', hasta: '2026-11-06', vuelve: '2026-11-09',
-    texto: 'Martín Ríos no está', vuelve_texto: 'Vuelve el lunes 09/11', tipo: 'medica', nota: 'Turno', id: 4, ...datos
+    texto: 'Martín Ríos no está', vuelve_texto: 'Vuelve el lunes 09/11', tipo: 'medica', nota: 'Turno', id: 4,
+    fecha_parto: '2026-11-15', ...datos
   });
 
-  it('exactamente sus seis claves: nunca el tipo, la nota ni un id', () => {
-    const item = itemDeAusencia(ausencia({}), NOVIEMBRE);
-    assert.deepEqual(item, {
-      nombre: 'Martín Ríos', desde: '2026-10-26', hasta: '2026-11-06', texto: 'Martín Ríos no está',
-      hasta_texto: 'Hasta el viernes 06/11', dias: ['2026-11-02', '2026-11-04', '2026-11-05', '2026-11-06']
-    });
-    assert.deepEqual(Object.keys(item), ['nombre', 'desde', 'hasta', 'texto', 'hasta_texto', 'dias']);
-    const texto = JSON.stringify(item);
-    for (const nada of ['medica', 'Turno', 'usuario_id', 'vuelve']) assert.ok(!texto.includes(nada), nada);
+  it('exactamente sus seis claves: nunca el tipo, la nota ni un id, de ningún tipo', () => {
+    // Cada tipo, por su clave y por su nombre: así el próximo tipo entra solo. En minúsculas, el texto y la palabra («atención
+    // médica» o «Familiar» también se ven)
+    const nada = [...TIPOS_LICENCIA, ...Object.values(NOMBRES_TIPO), 'Turno', 'usuario_id', 'vuelve', 'fecha_parto', '2026-11-15']
+      .map((palabra) => palabra.toLowerCase());
+    for (const tipo of TIPOS_LICENCIA) {
+      const item = itemDeAusencia(ausencia({ tipo }), NOVIEMBRE);
+      assert.deepEqual(item, {
+        nombre: 'Martín Ríos', desde: '2026-10-26', hasta: '2026-11-06', texto: 'Martín Ríos no está',
+        hasta_texto: 'Hasta el viernes 06/11', dias: ['2026-11-02', '2026-11-04', '2026-11-05', '2026-11-06']
+      }, tipo);
+      assert.deepEqual(Object.keys(item), ['nombre', 'desde', 'hasta', 'texto', 'hasta_texto', 'dias'], tipo);
+      const texto = JSON.stringify(item).toLowerCase();
+      for (const palabra of nada) assert.ok(!texto.includes(palabra), `${tipo}: ${palabra}`);
+    }
   });
 
   it('de un día, sin hasta_texto', () => {
@@ -2035,7 +2043,8 @@ describe('fraseDelMes', () => {
       vacaciones: 'tus vacaciones', horas_a_favor: 'tus horas a favor', franquicia: 'tu franquicia',
       estudios: 'tu licencia por estudios', medica: 'tu licencia médica',
       medica_extraordinaria: 'tu licencia médica extraordinaria', familiar: 'tu licencia por el grupo familiar',
-      franco: 'tu franco compensatorio', uso_autorizado: 'tu uso autorizado', restituidos: 'tus días restituidos'
+      franco: 'tu franco compensatorio', uso_autorizado: 'tu uso autorizado', restituidos: 'tus días restituidos',
+      maternidad: 'tu licencia por maternidad'
     });
     assert.ok(Object.isFrozen(FRASE_DE_LA_LICENCIA));
     for (const [tipo, frase] of Object.entries(FRASE_DE_LA_LICENCIA)) {
@@ -2048,6 +2057,13 @@ describe('fraseDelMes', () => {
   // Revisión final, 4: un tipo de licencia nuevo no se cae de la frase del mes sin que se note
   it('FRASE_DE_LA_LICENCIA tiene exactamente los tipos de licencia de Mi espacio (TIPOS_LICENCIA)', () => {
     assert.deepEqual(Object.keys(FRASE_DE_LA_LICENCIA).sort(), [...TIPOS_LICENCIA].sort());
+  });
+
+  // La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 6), del 01/03 al 27/08/2027 (inventada): en un
+  // mes que cubre entero, del 1 al último día
+  it('una maternidad que cubre el mes entero: «Tu licencia por maternidad del 1 al 31.»', () => {
+    assert.equal(fraseDelMes({ mes: '2027-05', eventos: [], feriados: [],
+      licencias: [licencia('maternidad', '2027-03-01', '2027-08-27')] }), 'Tu licencia por maternidad del 1 al 31.');
   });
 
   it('sin nada en el mes: «Nada cargado en diciembre. Tocá un día para agendar algo.»', () => {

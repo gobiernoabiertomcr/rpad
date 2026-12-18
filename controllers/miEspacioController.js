@@ -28,7 +28,8 @@ import {
   evaluarLicencia, validarHorasExtras, validarSalida, mesDeLaPlanilla, validarAnio, validarSaldoInicial, modalidadDe,
   topesDeHorasAFavor, ausenciasUnidas, ausentesDelRango, ausentesDeHoyYManana, nombreCorto, dejaPersonaACargo,
   grupoDeLosRestituidos, restituiblesDe, grupoDeLaRestitucion, plazoDeRestitucion, recuadroDeLaRestitucion,
-  mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, MENSAJE_RESTITUCION_BORRADA_SIN_DIAS
+  mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, MENSAJE_RESTITUCION_BORRADA_SIN_DIAS, ayudaDesdeDeMaternidad,
+  sinDesdeDeMaternidad
 } from '../services/miEspacioReglas.js';
 import {
   resumenDe, filasDeLicencias, filaDeUnaLicencia, tablaDeHorasExtras, planillaDelMes, proximoFeriadoDe, textoDeLaListaDe,
@@ -318,6 +319,10 @@ const parteAcumuladaDe = (datos) => datos.horas_acumuladas ?? null;
 // servidor (en una carga, el mes de hoy menos dos; en una corrección, el que tenía) y un `mes_horas` del cuerpo no se lee. Los
 // demás tipos no lo traen: quedan con NULL
 const mesHorasDeLaCarga = (datos) => datos.mes_horas ?? null;
+// La fecha probable de parto de una licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 7.3), la de
+// `validarMaternidad`. Los demás tipos no la traen (una `fecha_parto` del cuerpo no se lee): quedan con NULL, también al
+// corregir
+const fechaPartoDeLaCarga = (datos) => datos.fecha_parto ?? null;
 
 // Un id que no es un entero positivo, de otra persona, que no existe o dado de baja: el mismo 404
 const noEncontrada = () => [404, { success: false, error: MENSAJES_MI_ESPACIO.noEncontrada }];
@@ -330,10 +335,11 @@ const MENSAJE_AUTORIZADO_INVALIDO = 'La persona autorizada no es válida.';
 
 /**
  * La persona a cargo del pedido (`autorizado_id`): `{ autorizado }`, con undefined si no vino, null para «nadie» (null o '')
- * o el id; o `{ error }` con el 400 en `autorizado_id`. Solo las vacaciones dejan persona a cargo (corrección del usuario a
- * la spec, sección 6), y los días restituidos, que también lo son (`dejaPersonaACargo`; spec
- * 2026-10-31-mi-espacio-dias-restituidos, 7): un valor en otro tipo es `autorizadoSoloVacaciones`, antes de abrir la
- * transacción. Que la persona sea el firmante titular y que la autorizada sirva lo controla Configuración (rechazoDeLaBase).
+ * o el id; o `{ error }` con el 400 en `autorizado_id`. Dejan persona a cargo los tipos de `dejaPersonaACargo`: las
+ * vacaciones (corrección del usuario a la spec, sección 6), los días restituidos, que también lo son (spec
+ * 2026-10-31-mi-espacio-dias-restituidos, 7), y la maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5): un valor
+ * en otro tipo es `autorizadoSoloVacaciones`, antes de abrir la transacción. Que la persona sea el firmante titular y que la
+ * autorizada sirva lo controla Configuración (rechazoDeLaBase).
  */
 const autorizadoDelPedido = (entrada) => {
   if (!Object.hasOwn(entrada, 'autorizado_id')) return { autorizado: undefined };
@@ -371,7 +377,14 @@ const pedirLosRestituidos = async (conexion, { usuarioId, calculo, restitucion, 
  * terminó») va en `error` si la licencia no tiene otro. Lo que se anuncia de las Notas Digitales (la víspera, el límite para
  * cambiar el tipo) se cuenta con el calendario de las filas de los feriados que ya leyó `contextoDe` (spec
  * 2026-10-27-feriados-en-notas, 4): si no se pueden leer, Mi espacio no se calcula, como siempre. Con unos días restituidos
- * (spec 2026-10-31-mi-espacio-dias-restituidos, 8 y 9), la vista suma el «Hasta» que pone Mi espacio (`vista.hasta`)
+ * (spec 2026-10-31-mi-espacio-dias-restituidos, 8 y 9), la vista suma el «Hasta» que pone Mi espacio (`vista.hasta`).
+ * Con una maternidad (`tipo: 'maternidad'`, spec 2026-12-18-mi-espacio-licencia-maternidad, 7.2), la vista también suma el
+ * «Hasta» y `data` suma `ayuda_desde`, la ventana del inicio (`ayudaDesdeDeMaternidad`: '' si la fecha probable no sirve),
+ * también junto a un error de otro campo; las respuestas de los demás tipos no traen la clave. Sin «Desde» todavía
+ * (`sinDesdeDeMaternidad`: la clave que no está, null o ''), el error de «Desde» no es un error: la persona todavía no lo
+ * escribió, y la respuesta es `{ error: null, vista: null, paso: null, ayuda_desde }`. Cualquier otro error (sin modalidad,
+ * sin arranque, el tipo fijo, la fecha probable) sale como siempre. Es una regla del cálculo y solo de él: el alta y la
+ * corrección sin «Desde» dan el 400 de `validarMaternidad`
  */
 export const calcularLicencia = (req, res) => responder(res, 'Error al calcular la licencia', async () => {
   const hoy = hoyArgentina();
@@ -379,17 +392,25 @@ export const calcularLicencia = (req, res) => responder(res, 'Error al calcular 
   const editadaId = idPositivo(entrada.id);
   const { persona, estado, feriados, filasFeriados } = await contextoDe(req.user.userId, hoy);
   const { datos, error, vista } = evaluar(estado, entrada, { hoy, feriados, editadaId });
-  if (datos === null) return conDatos({ error, vista, paso: null });
+  const ayuda = entrada.tipo === 'maternidad' ? { ayuda_desde: ayudaDesdeDeMaternidad(entrada, hoy) } : {};
+  if (datos === null) {
+    if (sinDesdeDeMaternidad(entrada) && error?.campo === 'desde') {
+      return conDatos({ error: null, vista: null, paso: null, ...ayuda });
+    }
+    return conDatos({ error, vista, paso: null, ...ayuda });
+  }
   const anterior = estado.licencias.find((fila) => fila.id === editadaId) ?? null;
   const previsto = await pasoPrevisto(
     { persona, anterior, fila: { id: editadaId, ...datos }, hoy, calendario: calendarioCon(filasFeriados) }
   );
-  return conDatos({ error: previsto.error, vista, paso: previsto.paso });
+  return conDatos({ error: previsto.error, vista, paso: previsto.paso, ...ayuda });
 });
 
 // POST /api/mi-espacio/licencias: carga una licencia de la persona y, si es de día entero, la pasa a Configuración (con el
 // calendario de las filas de los feriados que ya leyó contextoDe). Unos días restituidos (`tipo: 'restituidos'`, con
-// `restitucion` y el «Desde»: el «Hasta» lo pone `evaluarLicencia`) guardan además su pedido, en la misma transacción
+// `restitucion` y el «Desde»: el «Hasta» lo pone `evaluarLicencia`) guardan además su pedido, en la misma transacción. Una
+// maternidad (con `fecha_parto` y el «Desde»: el «Hasta» también lo pone `evaluarLicencia`) guarda su fecha probable; los
+// demás tipos, NULL
 export const cargarLicenciaMia = (req, res) => responder(res, 'Error al cargar la licencia', async () => {
   const hoy = hoyArgentina();
   const usuarioId = req.user.userId;
@@ -405,11 +426,11 @@ export const cargarLicenciaMia = (req, res) => responder(res, 'Error al cargar l
       { persona, fila: datos, hoy, autorizadoId: autorizado ?? null, calendario: calendarioCon(filasFeriados) });
     if (paso.error) return rechazoDeLaCarga(paso.error);
     const [resultado] = await conexion.query(
-      `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas, mostrar, nota,
-         licencia_oficial_id, oficial, sin_pasar)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas, fecha_parto,
+         mostrar, nota, licencia_oficial_id, oficial, sin_pasar)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [usuarioId, datos.tipo, datos.desde, datos.hasta, datos.horas, parteAcumuladaDe(datos), mesHorasDeLaCarga(datos),
-        mostrarDe(persona, datos), datos.nota, ...valoresDelPaso(paso)]
+        fechaPartoDeLaCarga(datos), mostrarDe(persona, datos), datos.nota, ...valoresDelPaso(paso)]
     );
     if (datos.tipo === 'restituidos') {
       await pedirLosRestituidos(conexion,
@@ -422,7 +443,9 @@ export const cargarLicenciaMia = (req, res) => responder(res, 'Error al cargar l
 // PUT /api/mi-espacio/licencias/:id: corrige una licencia activa de la persona (la corregida no choca consigo misma) y
 // Configuración la sigue, si corresponde (con el calendario de las filas de los feriados que ya leyó contextoDe). De unos días
 // restituidos cambian el «Desde» (el «Hasta» lo vuelve a poner `evaluarLicencia`), la nota y «Mostrar»: su pedido no cambia
-// (el grupo es el de la carga; la `restitucion` que llegue no cuenta) y ninguna carga cambia de tipo desde o hacia ellos
+// (el grupo es el de la carga; la `restitucion` que llegue no cuenta) y ninguna carga cambia de tipo desde o hacia ellos. La
+// fecha probable de una maternidad se vuelve a escribir (como sus fechas: ninguna carga cambia de tipo desde o hacia ella), y
+// en los demás tipos queda NULL
 export const corregirLicenciaMia = (req, res) => responder(res, 'Error al corregir la licencia', async () => {
   const id = idPositivo(req.params.id);
   if (id === null) return noEncontrada();
@@ -444,10 +467,10 @@ export const corregirLicenciaMia = (req, res) => responder(res, 'Error al correg
     if (paso.error) return rechazoDeLaCarga(paso.error);
     await conexion.query(
       `UPDATE mi_espacio_licencias SET tipo = ?, desde = ?, hasta = ?, horas = ?, horas_acumuladas = ?, mes_horas = ?,
-         mostrar = ?, nota = ?, ${DEL_PASO}
+         fecha_parto = ?, mostrar = ?, nota = ?, ${DEL_PASO}
        WHERE id = ? AND usuario_id = ? AND activo = 1`,
       [datos.tipo, datos.desde, datos.hasta, datos.horas, parteAcumuladaDe(datos), mesHorasDeLaCarga(datos),
-        mostrarDe(persona, datos), datos.nota, ...valoresDelPaso(paso), id, usuarioId]
+        fechaPartoDeLaCarga(datos), mostrarDe(persona, datos), datos.nota, ...valoresDelPaso(paso), id, usuarioId]
     );
     return [200, { success: true, data: { id }, message: 'Licencia corregida.', avisos: paso.avisos }];
   });

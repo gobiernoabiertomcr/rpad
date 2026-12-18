@@ -47,6 +47,7 @@ Historia y motivos, en las specs:
   «nueve (9) días hábiles»).
   **«A partir del día» es el primer día hábil**, no `desde` (una licencia del sábado 31/10 al viernes 6/11 dice «a partir del día lunes 2 de noviembre»;
   `validarLicencia` deja empezar en un día que no es hábil), en los cinco tipos que cuentan días; con un solo día hábil, aunque `desde` y `hasta` sean distintos, «por un (1) día hábil, el día …» con ese día (en vacaciones, «un (1) día hábil correspondiente»).
+  La licencia por maternidad es la excepción: su cuerpo dice «licencia por maternidad por ciento ochenta (180) días corridos, a partir del día …, conforme al certificado médico que adjunto, con fecha probable de parto el día …», con el «Desde» aunque caiga un día no hábil y los días corridos de la fila (`docs/temas/mi-espacio-maternidad.md`).
   Los de un día (franquicia, franco y horas a favor) dicen su `desde` y no cuentan días (un franco en un día que pasó a feriado sigue teniendo nota).
   Las horas (`textoDeHoras`):
   «una (1) hora», «tres (3) horas», «media hora (0,5)», «una hora y media (1,5)» y «dos horas y media (2,5)»;
@@ -66,7 +67,7 @@ Historia y motivos, en las specs:
   El archivo:
   «Nota de licencia - <tipo> - <desde>.docx» (decisión del usuario;
   `NOMBRES_DEL_ARCHIVO`:
-  Licencia anual ordinaria, Franquicia, Estudios, Atención médica, Atención del grupo familiar, Médica extraordinaria, Franco compensatorio, Horas a favor y Días restituidos; con el `desde`, no con el primer día hábil).
+  Licencia anual ordinaria, Franquicia, Estudios, Atención médica, Atención del grupo familiar, Médica extraordinaria, Franco compensatorio, Horas a favor, Días restituidos y Maternidad; con el `desde`, no con el primer día hábil).
   `aclaracionDeLaNota(fecha)`:
   «Lleva la fecha del 27/10/2026, la última vez que guardaste un cambio en la licencia.
   Se baja en Word, para imprimir y firmar.».

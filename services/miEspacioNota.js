@@ -8,7 +8,9 @@
  * La nota se arma una sola vez como estructura (`notaDeLicencia`) y de ahí salen la vista del segundo paso (`htmlDeLaNota`,
  * escapada acá mismo) y el Word (`services/miEspacioNotaWord.js`): la vista y el Word no pueden decir cosas distintas.
  * Los días se cuentan en días hábiles con los feriados (`diasHabilesDe` de `services/feriadosReglas.js`, con el Set de
- * `contextoDe`), como la lista: «a partir del día» es el primer día hábil, y con uno solo va «el día», en singular.
+ * `contextoDe`), como la lista: «a partir del día» es el primer día hábil, y con uno solo va «el día», en singular. La
+ * licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 9) es la excepción: dice sus días corridos (los de
+ * la fila, del «Desde» al «Hasta») y «a partir del día» es su «Desde», aunque no sea hábil.
  *
  * `notaDeLicencia` da `{ nota }` o `{ error }`, con `error` una clave de `MENSAJES_NOTA`: 'sinNota' (el uso autorizado o un
  * tipo que no tiene nota), 'sinDiasHabiles' (una licencia de días sin ningún día hábil: un feriado cargado después cayó
@@ -25,7 +27,7 @@
  * final es del titular): ni un contratado ni la planta transitoria pueden quedar a cargo de una Dirección (decisión del usuario).
  */
 import { diasHabilesDe, diaDeLaSemana } from './feriadosReglas.js';
-import { esFechaIso, formatoCorto, formatoLargo } from './notasDigitalesCalendario.js';
+import { esFechaIso, formatoCorto, formatoLargo, diasEntre } from './notasDigitalesCalendario.js';
 import { RENGLON_FIRMA_CONTRATADO, cargoEnTexto, escapeHtml } from './notasDigitalesContenido.js';
 import {
   TIPOS_LICENCIA, MESES_HASTA_LAS_HORAS, mesMas, mesEnFrase, nombreDelMes, horasDeLaSalida, TIPOS_CON_RESTITUIBLES,
@@ -33,14 +35,15 @@ import {
 } from './miEspacioReglas.js';
 
 // Los tipos que tienen nota: todos menos el uso autorizado (decisión del usuario, «por ahora»), en el orden de TIPOS_LICENCIA
-// (con los días restituidos al final: spec 2026-10-31-mi-espacio-dias-restituidos, 12)
+// (con los días restituidos y la maternidad al final: spec 2026-10-31-mi-espacio-dias-restituidos, 12, y spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 9)
 export const TIPOS_CON_NOTA = Object.freeze(TIPOS_LICENCIA.filter((tipo) => tipo !== 'uso_autorizado'));
 
 // Cómo se nombra cada tipo en el archivo: «Nota de licencia - <tipo> - <desde>.docx»
 export const NOMBRES_DEL_ARCHIVO = Object.freeze({
   vacaciones: 'Licencia anual ordinaria', franquicia: 'Franquicia', estudios: 'Estudios', medica: 'Atención médica',
   familiar: 'Atención del grupo familiar', medica_extraordinaria: 'Médica extraordinaria', franco: 'Franco compensatorio',
-  horas_a_favor: 'Horas a favor', restituidos: 'Días restituidos'
+  horas_a_favor: 'Horas a favor', restituidos: 'Días restituidos', maternidad: 'Maternidad'
 });
 
 // Los mensajes de las rutas, por la clave del error de notaDeLicencia (sinNota es un 404, sinDiasHabiles un 409 y error un 500)
@@ -125,6 +128,14 @@ const textoDeDias = (n) => {
   return `${letras} (${n}) ${n === 1 ? 'día hábil' : 'días hábiles'}`;
 };
 
+// Una cantidad de días corridos, la de la licencia por maternidad: «un (1) día corrido», «ciento ochenta (180) días corridos»
+// ('' si pasa de 999)
+const textoDeDiasCorridos = (n) => {
+  const letras = enLetras(n, 'm');
+  if (!letras) return '';
+  return `${letras} (${n}) ${n === 1 ? 'día corrido' : 'días corridos'}`;
+};
+
 // «martes 3 de noviembre de 2026»
 const conElDia = (fecha) => `${diaDeLaSemana(fecha)} ${formatoLargo(fecha)}`;
 
@@ -194,7 +205,8 @@ const porDias = (licencia, dias) => {
 
 // Lo que sigue a PIDO en cada tipo. Los de días reciben los días hábiles de la licencia (al menos uno); los de un día (la
 // franquicia, el franco y las horas a favor) dicen su día, el desde, sin contar días. Las horas a favor reciben además las
-// salidas de la planilla y los feriados, para nombrar los días sumados al mes de sus horas. null si algo no se puede escribir
+// salidas de la planilla y los feriados, para nombrar los días sumados al mes de sus horas; la maternidad, el hasta y la fecha
+// probable de parto. null si algo no se puede escribir
 const CUERPOS = Object.freeze({
   vacaciones: ({ dias }) => {
     const cantidad = textoDeDias(dias.length);
@@ -260,9 +272,20 @@ const CUERPOS = Object.freeze({
       + `${dias.length === 1 ? 'restituido' : 'restituidos'} por ${unAsueto ? 'el asueto' : 'los asuetos'} `
       + `${textoDeLosAsuetos(restitucion.fechas)}, ${unAsueto ? 'declarado' : 'declarados'} durante ${durante}, `
       + `${cuandoEmpieza(dias)}.`;
+  },
+  // La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 9): sus días corridos, los de la fila (del
+  // «Desde» al «Hasta», los dos incluidos), y «a partir del día» con su «Desde», aunque caiga un sábado, un domingo o un
+  // feriado (no el primer día hábil: no cuenta días hábiles). Sin una fecha probable de parto que sea una fecha, null
+  maternidad: ({ desde, hasta, fechaParto }) => {
+    if (!esFechaIso(fechaParto)) return null;
+    const cantidad = textoDeDiasCorridos(diasEntre(desde, hasta) + 1);
+    if (!cantidad) return null;
+    return `licencia por maternidad por ${cantidad}, a partir del día ${conElDia(desde)}, conforme al certificado médico que `
+      + `adjunto, con fecha probable de parto el día ${conElDia(fechaParto)}.`;
   }
 });
-// Los tipos que cuentan días hábiles; el resto es de un día
+// Los tipos que cuentan días hábiles; el resto es de un día, salvo la maternidad, que dice sus días corridos (no está acá:
+// nunca da sinDiasHabiles)
 const TIPOS_DE_DIAS = Object.freeze(['vacaciones', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'restituidos']);
 
 // Los días de una licencia de días: sus días hábiles con los feriados y, en las vacaciones y los días restituidos
@@ -326,11 +349,13 @@ const notaCon = ({ fecha, persona, nombre, cuerpo, encargo = null, archivo }) =>
 });
 
 /**
- * La nota de una licencia: `licencia` = { tipo, desde, hasta, horas, horas_acumuladas } (las de `estado.licencias`, con las
- * horas como número; `horas_acumuladas`, solo en las horas a favor, la parte que sale de las acumuladas: spec
- * 2026-11-03-mi-espacio-horas-acumuladas, 9), y en las opciones, `fecha` = 'AAAA-MM-DD' (el día de la última vez que se guardó la licencia), `persona` =
- * { nombre, cargo, vinculo }, `feriados`, el Set de `contextoDe` (lo que no es un Set cuenta solo los 9 fijos), y `salidas`,
- * opcional, las de `estado.salidas` (sin ellas, ninguna): solo las usan las horas a favor, para nombrar los días tildados
+ * La nota de una licencia: `licencia` = { tipo, desde, hasta, horas, horas_acumuladas, fecha_parto } (las de
+ * `estado.licencias`, con las horas como número; `horas_acumuladas`, solo en las horas a favor, la parte que sale de las
+ * acumuladas: spec 2026-11-03-mi-espacio-horas-acumuladas, 9; `fecha_parto`, solo en la maternidad, la fecha probable de parto
+ * 'AAAA-MM-DD', sin la cual da `{ error: 'error' }`: spec 2026-12-18-mi-espacio-licencia-maternidad, 9), y en las opciones,
+ * `fecha` = 'AAAA-MM-DD' (el día de la última vez que se guardó la licencia), `persona` = { nombre, cargo, vinculo },
+ * `feriados`, el Set de `contextoDe` (lo que no es un Set cuenta solo los 9 fijos), y `salidas`, opcional, las de
+ * `estado.salidas` (sin ellas, ninguna): solo las usan las horas a favor, para nombrar los días tildados
  * «Sumar a {mes anterior}» (spec 2026-10-30-mi-espacio-horas-mes-anterior, 7). Los días restituidos por un asueto (spec
  * 2026-10-31-mi-espacio-dias-restituidos, 12) suman dos opciones: `restituibles`, opcional, los días restituibles de la
  * licencia (los de `restituiblesDe`; sin ellos, ninguno), que en las vacaciones y en los días restituidos cuentan como
@@ -364,7 +389,10 @@ export const notaDeLicencia = (licencia, opciones) => {
   const acumuladas = horasAcumuladasDe(licencia);
   // El mes de las horas de un franco (en los demás tipos, null): el mismo que descuenta la cuenta
   const mesHoras = mesHorasDe(licencia);
-  const cuerpo = CUERPOS[tipo]({ desde, horas, acumuladas, mesHoras, dias, salidas: listaDe(salidas), feriados, restitucion });
+  const cuerpo = CUERPOS[tipo]({
+    desde, hasta, horas, acumuladas, mesHoras, dias, salidas: listaDe(salidas), feriados, restitucion,
+    fechaParto: licencia.fecha_parto
+  });
   if (cuerpo === null) return { error: 'error' };
   const archivo = `Nota de licencia - ${NOMBRES_DEL_ARCHIVO[tipo]} - ${desde}.docx`;
   return notaCon({ fecha, persona, nombre, cuerpo, encargo: textoDelEncargo(encargo), archivo });

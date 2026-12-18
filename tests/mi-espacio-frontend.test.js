@@ -38,7 +38,9 @@ import {
   TIPOS_DE_UN_DIA, TIPOS_POR_HORAS, esDiaEntero, TEXTO_NO_SE_COPIA, SALIDA_DE_LA_JORNADA, TOLERANCIA_DIA_HABIL,
   TOLERANCIA_DIA_INHABIL, MAXIMO_DIAS_POR_GUARDADO, tipoDeDia, horasDeLaSalida, enDiasDeFranco, textoDeLaSumaDelMes, validarSalida,
   repartoDelMes, textoDeLoQueSeMueve, TIPOS_LICENCIA, TIPOS_CON_PERSONA_A_CARGO, dejaPersonaACargo, recuadroDeLaRestitucion,
-  mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, topesDeHorasAFavor, validarLicencia, MESES_HASTA_EL_FRANCO
+  mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, topesDeHorasAFavor, validarLicencia, MESES_HASTA_EL_FRANCO,
+  ayudaDesdeDeMaternidad, sinDesdeDeMaternidad, TEXTO_DEL_HASTA_DE_MATERNIDAD, textoDeLaVentanaDeMaternidad, textoMaternidadAntes,
+  textoMaternidadDespues, hastaDeMaternidad
 } from '../services/miEspacioReglas.js';
 import { HOY, SIN_FERIADOS, PLANTA, CONTRATO, JULIETA, ASUETOS } from './fixtures/mi-espacio-casos.js';
 
@@ -2393,6 +2395,12 @@ const crearDom = () => {
       set textContent(valor) { soltar(el); el.hijos = [String(valor ?? '')]; },
       get innerHTML() { return el.html; },
       set innerHTML(html) { soltar(el); el.hijos = []; el.html = String(html); parsear(el.html, el); },
+      // Como en el navegador, con 'beforeend': suma el HTML al final sin volver a armar lo que ya estaba (lo elegido queda elegido)
+      insertAdjacentHTML(donde, html) {
+        if (donde !== 'beforeend') throw new Error(`insertAdjacentHTML que el DOM falso no entiende: ${donde}`);
+        el.html += String(html);
+        parsear(String(html), el);
+      },
       appendChild(hijo) { if (typeof hijo !== 'string') hijo.parentNode = el; el.hijos.push(hijo); return hijo; },
       get isConnected() { let nodo = el; while (nodo.parentNode) nodo = nodo.parentNode; return nodo === raiz; },
       closest(selector) { for (let nodo = el; nodo?.esElemento && nodo !== raiz; nodo = nodo.parentNode) if (coincide(nodo, selector)) return nodo; return null; },
@@ -2469,6 +2477,10 @@ class BlobFalso {
 }
 // El Resumen de la persona de planta, el de verdad (resumenDe), con un compañero que no está
 const RESUMEN_DE_PLANTA = resumenDel(PLANTA, { ausencias: [AUSENCIA_DE_MARTIN] });
+// Las opciones que se ven de entrada en una carga nueva con un Resumen: las de `opcionesDeEntrada`, sin las extraordinarias, que
+// esperan detrás del enlace (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3)
+const visiblesDeEntrada = (resumen) =>
+  M.opcionesDeEntrada(resumen.tipos, { nueva: true, elegido: '', textoDelEnlace: resumen.otras_licencias_texto }).visibles;
 // Lo que contesta el servidor falso, de entrada (la persona de planta)
 const RESPUESTAS_DE_ENTRADA = (metodo, ruta) => {
   if (ruta === '/api/mi-espacio/resumen') return ok(RESUMEN_DE_PLANTA);
@@ -3433,6 +3445,9 @@ describe('los formularios: lo puro', () => {
     const radios = [...html.matchAll(/<input ([^>]*)>/g)]
       .map(([, atributos]) => ({ ...atributosDe(atributos), checked: /(^|\s)checked(\s|$)/.test(atributos) }));
     assert.deepEqual(radios.map((radio) => radio.value), tiposDePlanta.map(({ tipo }) => tipo));
+    // Las comunes y, al final, las dos extraordinarias (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3)
+    assert.deepEqual(radios.map((radio) => radio.value),
+      ['vacaciones', 'franquicia', 'estudios', 'medica', 'familiar', 'franco', 'medica_extraordinaria', 'maternidad']);
     assert.ok(radios.every((radio) => radio.type === 'radio' && radio.name === 'ml-tipo'));
     assert.deepEqual(radios.filter((radio) => radio.checked).map((radio) => radio.value), ['franquicia']);
     // Uno que llega con el uso autorizado no lo ofrece; un nombre con HTML se ve escapado
@@ -3447,12 +3462,13 @@ describe('los formularios: lo puro', () => {
     // `grupo`, el de unos días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 9): en los demás tipos, ''; y
     // `horas_acumuladas`, la parte acumulada de unas horas a favor (spec 2026-11-03-mi-espacio-horas-acumuladas, 5): en los demás, ''
     assert.deepEqual(plano(M.valoresDeLicencia(fila)), {
-      id: 6, tipo: 'vacaciones', grupo: '', desde: '2026-11-03', hasta: '2026-11-09', horas: '', horas_acumuladas: '', nota: 'Viaje',
-      mostrar: true,
+      id: 6, tipo: 'vacaciones', grupo: '', desde: '2026-11-03', hasta: '2026-11-09', fecha_parto: '', horas: '', horas_acumuladas: '',
+      nota: 'Viaje', mostrar: true,
       autorizado: '3', autorizado_inicial: '3', licencia_oficial: 40
     });
     assert.deepEqual(plano(M.valoresDeLicencia(null, 'franco')), {
-      id: null, tipo: 'franco', grupo: '', desde: '', hasta: '', horas: '', horas_acumuladas: '', nota: '', mostrar: true, autorizado: '',
+      id: null, tipo: 'franco', grupo: '', desde: '', hasta: '', fecha_parto: '', horas: '', horas_acumuladas: '', nota: '', mostrar: true,
+      autorizado: '',
       autorizado_inicial: '', licencia_oficial: null
     });
     assert.equal(M.valoresDeLicencia(null).tipo, '');
@@ -4865,7 +4881,10 @@ describe('los formularios en la página (DOM falso)', () => {
     await pagina.tocar(boton);
     assert.equal(pagina.abierto('modal-licencia'), true);
     assert.equal(pagina.el('modal-licencia-titulo').textContent, 'Cargar licencia');
-    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(RESUMEN_DE_PLANTA.tipos, ''));
+    // Las comunes; las extraordinarias, detrás del enlace
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(visiblesDeEntrada(RESUMEN_DE_PLANTA), ''));
+    assert.deepEqual(plano(visiblesDeEntrada(RESUMEN_DE_PLANTA)).map((opcion) => opcion.tipo),
+      ['vacaciones', 'franquicia', 'estudios', 'medica', 'familiar', 'franco']);
     await pagina.correr();
     assert.equal(pagina.documento.activeElement, pagina.el('ml-tipos').querySelector('input'));
     await pagina.tocar(pagina.el('modal-licencia').querySelector('.modal-footer [data-cerrar]'));
@@ -5782,7 +5801,7 @@ describe('los formularios en la página (DOM falso)', () => {
       await pagina.tocar(pagina.el('vista-licencias').querySelector('[data-cargar="licencia"]'));
       assert.equal(resumenes(), 3);
       assert.equal(pagina.abierto('modal-licencia'), true);
-      assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(RESUMEN_DE_PLANTA.tipos, ''));
+      assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(visiblesDeEntrada(RESUMEN_DE_PLANTA), ''));
     });
 
   it('un error del servidor en un campo oculto (el hasta de una franquicia) va al aviso del modal, no queda invisible', async () => {
@@ -5882,7 +5901,7 @@ describe('los formularios en la página (DOM falso)', () => {
       assert.equal(M.esDeDiaEntero(tipo, horas, modalidad), esperado, `${tipo} ${horas} ${modalidad}`);
     }
     // Lo mismo que esDiaEntero del servidor con las horas que guarda (el uso autorizado de planta, la jornada entera)
-    for (const tipo of ['vacaciones', 'medica', 'franco', 'franquicia', 'horas_a_favor', 'uso_autorizado']) {
+    for (const tipo of ['vacaciones', 'medica', 'franco', 'franquicia', 'horas_a_favor', 'uso_autorizado', 'maternidad']) {
       for (const modalidad of ['planta', 'contrato']) {
         for (const horas of ['', '0.5', '3', '6.5', '7']) {
           let guardadas = null;
@@ -12004,19 +12023,22 @@ const MAL_ESCAPADO = '<b>"x"</b>';
 const BIEN_ESCAPADO = '&lt;b&gt;&quot;x&quot;&lt;/b&gt;';
 
 describe('los días restituidos: las paridades y las constantes', () => {
-  it('TIPOS_CON_PERSONA_A_CARGO y dejaPersonaACargo son los del servidor (las vacaciones y los días restituidos)', () => {
-    assert.deepEqual(plano(M.TIPOS_CON_PERSONA_A_CARGO), [...TIPOS_CON_PERSONA_A_CARGO]);
-    assert.ok(Object.isFrozen(M.TIPOS_CON_PERSONA_A_CARGO));
-    for (const tipo of [...TIPOS_LICENCIA, '', null, undefined, 'Vacaciones', 3, {}]) {
-      assert.equal(M.dejaPersonaACargo(tipo), dejaPersonaACargo(tipo), String(tipo));
-    }
-  });
+  it('TIPOS_CON_PERSONA_A_CARGO y dejaPersonaACargo son los del servidor (las vacaciones, los días restituidos y la maternidad)',
+    () => {
+      assert.deepEqual(plano(M.TIPOS_CON_PERSONA_A_CARGO), [...TIPOS_CON_PERSONA_A_CARGO]);
+      assert.ok(Object.isFrozen(M.TIPOS_CON_PERSONA_A_CARGO));
+      assert.equal(M.dejaPersonaACargo('maternidad'), true);
+      for (const tipo of [...TIPOS_LICENCIA, '', null, undefined, 'Vacaciones', 3, {}]) {
+        assert.equal(M.dejaPersonaACargo(tipo), dejaPersonaACargo(tipo), String(tipo));
+      }
+    });
 
   it('la insignia de los días restituidos es azul, como la de las vacaciones; las demás no cambian', () => {
     assert.equal(M.CLASE_DEL_TIPO.restituidos, 'azul');
+    // La de la maternidad, violeta (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.4): la distingue el texto, no el color
     assert.deepEqual(plano(M.CLASE_DEL_TIPO), {
       vacaciones: 'azul', franquicia: 'violeta', estudios: 'ambar', medica: 'rojo', medica_extraordinaria: 'rojo', familiar: 'azul',
-      franco: 'verde', horas_a_favor: 'verde', uso_autorizado: 'gris', restituidos: 'azul'
+      franco: 'verde', horas_a_favor: 'verde', uso_autorizado: 'gris', restituidos: 'azul', maternidad: 'violeta'
     });
   });
 });
@@ -12263,7 +12285,7 @@ describe('los días restituidos: «Cargar licencia»', () => {
     const html = M.htmlDeTiposDeLicencia(tiposDeAbril, 'restituidos', '1-2024-0');
     const radios = radiosDe(html);
     assert.deepEqual(radios.map((radio) => radio.value),
-      ['vacaciones', 'restituidos', 'franquicia', 'medica', 'familiar', 'medica_extraordinaria', 'franco']);
+      ['vacaciones', 'restituidos', 'franquicia', 'medica', 'familiar', 'franco', 'medica_extraordinaria', 'maternidad']);
     assert.deepEqual(radios.filter((radio) => radio.checked).map((radio) => [radio.value, radio['data-grupo']]), [['restituidos', '1-2024-0']]);
     assert.ok(radios.every((radio) => (radio.value === 'restituidos') === Object.hasOwn(radio, 'data-grupo')));
     const opcion = conLaClase(html.replace('<label class="me-opcion">', '<label class="me-opcion-vacaciones">'), 'label', 'me-opcion');
@@ -12296,7 +12318,8 @@ describe('los días restituidos: «Cargar licencia»', () => {
   it('valoresDeLicencia suma el grupo: el elegido en una nueva de días restituidos y, de una fila, su grupo cargado', () => {
     assert.equal(M.valoresDeLicencia(null, 'restituidos', '1-2024-0').grupo, '1-2024-0');
     assert.deepEqual(plano(M.valoresDeLicencia(null, 'restituidos', '1-2024-0')), {
-      id: null, tipo: 'restituidos', grupo: '1-2024-0', desde: '', hasta: '', horas: '', horas_acumuladas: '', nota: '', mostrar: true,
+      id: null, tipo: 'restituidos', grupo: '1-2024-0', desde: '', hasta: '', fecha_parto: '', horas: '', horas_acumuladas: '', nota: '',
+      mostrar: true,
       autorizado: '',
       autorizado_inicial: '', licencia_oficial: null
     });
@@ -12374,9 +12397,11 @@ describe('los días restituidos: las opciones de «Cargar licencia»', () => {
     // Sin su grupo (una carga sin pedido), igual sola, con el grupo vacío
     assert.deepEqual(plano(M.opcionesDeLicencia(tipos, { ...restituidos, restituidos: null },
       M.valoresDeLicencia({ ...restituidos, restituidos: null }))), [{ tipo: 'restituidos', nombre: 'Días restituidos', queda_texto: '', grupo: '' }]);
+    // Corregir otra licencia: sin los de los grupos, y sin «Maternidad», que ninguna pasa a ser (spec
+    // 2026-12-18-mi-espacio-licencia-maternidad, 8.3)
     const vacaciones = filaDeJulieta(JULIETA.estado, VUELVE_JULIETA);
     assert.deepEqual(plano(M.opcionesDeLicencia(tipos, vacaciones, M.valoresDeLicencia(vacaciones))).map((opcion) => opcion.tipo),
-      tipos.filter((opcion) => opcion.tipo !== 'restituidos').map((opcion) => opcion.tipo));
+      tipos.filter((opcion) => opcion.tipo !== 'restituidos' && opcion.tipo !== 'maternidad').map((opcion) => opcion.tipo));
   });
 });
 
@@ -14215,5 +14240,959 @@ describe('la agenda: votar la principal del dato de la quincena', () => {
     assert.ok(enlace);
     await pagina.tocar(enlace);
     assert.equal(pagina.abierto('modal-evento'), false);
+  });
+});
+
+// =====================================================================================================================================
+// La licencia por maternidad: las dos extraordinarias, detrás de un enlace en «Cargar licencia» (spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 8.3). Cuáles son y el texto del enlace los manda el servidor (`extraordinaria: true` en
+// cada opción de `tipos` y `otras_licencias_texto` en el Resumen). Las opciones son las del Resumen de verdad de la persona de planta
+// (RESUMEN_DE_PLANTA): las comunes y, al final, la médica extraordinaria y «Maternidad», marcadas
+// =====================================================================================================================================
+
+const TEXTO_DE_LAS_OTRAS = 'Otras licencias: médica extraordinaria y maternidad';
+// Lo que la página esperaba antes de que el servidor lo mandara (la fixture inventada de la entrega del enlace): sobre un Resumen
+// sin marcas, la médica extraordinaria al final y marcada, más «Maternidad» con los textos de la spec, y el texto del enlace. Un
+// test de abajo comprueba que el Resumen de verdad es eso mismo
+const MATERNIDAD_INVENTADA = Object.freeze({
+  tipo: 'maternidad', nombre: 'Maternidad', queda_texto: '180 días corridos',
+  ayuda_hasta: 'Mi espacio pone el «Hasta»: son 180 días corridos.', extraordinaria: true
+});
+const conLasExtraordinarias = (resumen, texto = TEXTO_DE_LAS_OTRAS) => {
+  const medica = resumen.tipos.find((opcion) => opcion.tipo === 'medica_extraordinaria');
+  return {
+    ...resumen,
+    tipos: [...resumen.tipos.filter((opcion) => opcion !== medica), { ...medica, extraordinaria: true }, { ...MATERNIDAD_INVENTADA }],
+    otras_licencias_texto: texto
+  };
+};
+// El Resumen de un servidor anterior a las marcas (el que recibe una página con un servidor de antes): sin «Maternidad», sin
+// `extraordinaria` y sin el texto del enlace
+const RESUMEN_DE_ANTES = (() => {
+  const { otras_licencias_texto: _texto, ...resto } = RESUMEN_DE_PLANTA;
+  return {
+    ...resto,
+    tipos: RESUMEN_DE_PLANTA.tipos.filter((opcion) => opcion.tipo !== 'maternidad').map(({ extraordinaria: _marca, ...opcion }) => opcion)
+  };
+})();
+const TIPOS_CON_LAS_OTRAS = RESUMEN_DE_PLANTA.tipos;
+const LAS_COMUNES = TIPOS_CON_LAS_OTRAS.filter((opcion) => opcion.extraordinaria !== true);
+const LAS_OTRAS = TIPOS_CON_LAS_OTRAS.filter((opcion) => opcion.extraordinaria === true);
+// Una maternidad cargada, inventada y armada a mano (las fechas de la spec): para corregirla
+const FILA_DE_MATERNIDAD = Object.freeze({
+  id: 31, tipo: 'maternidad', tipo_nombre: 'Maternidad', desde: '2027-03-01', hasta: '2027-08-27', horas: null, nota: '', mostrar: true
+});
+
+describe('la licencia por maternidad: las extraordinarias de «Cargar licencia» (lo puro)', () => {
+  const entrada = (opciones, ajustes) => plano(M.opcionesDeEntrada(opciones, ajustes));
+  const TODAS = { visibles: TIPOS_CON_LAS_OTRAS, otras: [] };
+
+  it('la fixture: las comunes en el orden del servidor y, al final, las dos marcadas', () => {
+    assert.deepEqual(LAS_COMUNES.map((opcion) => opcion.tipo), ['vacaciones', 'franquicia', 'estudios', 'medica', 'familiar', 'franco']);
+    assert.deepEqual(LAS_OTRAS.map((opcion) => opcion.tipo), ['medica_extraordinaria', 'maternidad']);
+  });
+
+  it('el Resumen de verdad es el que la página esperaba: la fixture inventada de la entrega del enlace, sobre el Resumen de antes', () => {
+    assert.deepEqual(conLasExtraordinarias(RESUMEN_DE_ANTES), RESUMEN_DE_PLANTA);
+    assert.equal(RESUMEN_DE_PLANTA.otras_licencias_texto, TEXTO_DE_LAS_OTRAS);
+    assert.deepEqual(LAS_OTRAS, [
+      { tipo: 'medica_extraordinaria', nombre: 'Médica extraordinaria', queda_texto: 'Sin tope', extraordinaria: true },
+      { ...MATERNIDAD_INVENTADA }
+    ]);
+    assert.ok(LAS_COMUNES.every((opcion) => !Object.hasOwn(opcion, 'extraordinaria')));
+  });
+
+  it('opcionesDeEntrada: en una carga nueva con el texto del enlace, las comunes a la vista y las extraordinarias detrás, cada grupo en su orden', () => {
+    for (const elegido of ['', null, undefined, 'vacaciones', 'franco']) {
+      assert.deepEqual(entrada(TIPOS_CON_LAS_OTRAS, { nueva: true, elegido, textoDelEnlace: TEXTO_DE_LAS_OTRAS }),
+        { visibles: LAS_COMUNES, otras: LAS_OTRAS }, String(elegido));
+    }
+  });
+
+  it('opcionesDeEntrada: sin el texto del enlace, todas a la vista y ninguna detrás (nunca se esconde una opción sin un enlace que la traiga)', () => {
+    for (const texto of ['', '   ', null, 3, ['x']]) {
+      assert.deepEqual(entrada(TIPOS_CON_LAS_OTRAS, { nueva: true, elegido: '', textoDelEnlace: texto }), TODAS, String(texto));
+    }
+    assert.deepEqual(entrada(TIPOS_CON_LAS_OTRAS, { nueva: true, elegido: '' }), TODAS);
+  });
+
+  it('opcionesDeEntrada: sin ninguna marcada (el Resumen de antes), todas y ninguna detrás; la marca vale solo con el true literal', () => {
+    const sinMarcas = RESUMEN_DE_ANTES.tipos;
+    assert.deepEqual(entrada(sinMarcas, { nueva: true, elegido: '', textoDelEnlace: TEXTO_DE_LAS_OTRAS }), { visibles: sinMarcas, otras: [] });
+    for (const marca of ['true', 1, {}]) {
+      const raras = TIPOS_CON_LAS_OTRAS.map((opcion) => (opcion.extraordinaria === true ? { ...opcion, extraordinaria: marca } : opcion));
+      assert.deepEqual(entrada(raras, { nueva: true, elegido: '', textoDelEnlace: TEXTO_DE_LAS_OTRAS }), { visibles: raras, otras: [] },
+        JSON.stringify(marca));
+    }
+  });
+
+  it('opcionesDeEntrada: con una extraordinaria elegida o al corregir, todas a la vista y ninguna detrás', () => {
+    for (const elegido of ['maternidad', 'medica_extraordinaria']) {
+      assert.deepEqual(entrada(TIPOS_CON_LAS_OTRAS, { nueva: true, elegido, textoDelEnlace: TEXTO_DE_LAS_OTRAS }), TODAS, elegido);
+    }
+    for (const nueva of [false, undefined, 'true', 1]) {
+      assert.deepEqual(entrada(TIPOS_CON_LAS_OTRAS, { nueva, elegido: '', textoDelEnlace: TEXTO_DE_LAS_OTRAS }), TODAS, String(nueva));
+    }
+    assert.deepEqual(entrada(TIPOS_CON_LAS_OTRAS), TODAS);
+    for (const raro of [null, undefined, 'x', {}]) {
+      assert.deepEqual(entrada(raro, { nueva: true, elegido: '', textoDelEnlace: TEXTO_DE_LAS_OTRAS }), { visibles: [], otras: [] }, String(raro));
+    }
+  });
+
+  it('opcionesDeLicencia: al corregir una médica extraordinaria, las comunes y la suya, sin «Maternidad»', () => {
+    const estado = conLicencias(PLANTA.estado, licencia(30, 'medica_extraordinaria', '2026-11-23', '2026-11-27'));
+    const medica = licenciasDe(PLANTA, { estado }).licencias.find((fila) => fila.id === 30);
+    assert.deepEqual(plano(M.opcionesDeLicencia(TIPOS_CON_LAS_OTRAS, medica, M.valoresDeLicencia(medica))).map((opcion) => opcion.tipo),
+      ['vacaciones', 'franquicia', 'estudios', 'medica', 'familiar', 'franco', 'medica_extraordinaria']);
+  });
+
+  it('opcionesDeLicencia: al corregir una maternidad, solo la suya, con el nombre de la fila (su tipo es fijo), aunque no esté entre las opciones', () => {
+    const suya = [{ tipo: 'maternidad', nombre: 'Maternidad', queda_texto: '' }];
+    assert.deepEqual(plano(M.opcionesDeLicencia(TIPOS_CON_LAS_OTRAS, FILA_DE_MATERNIDAD, M.valoresDeLicencia(FILA_DE_MATERNIDAD))), suya);
+    assert.deepEqual(plano(M.opcionesDeLicencia(RESUMEN_DE_ANTES.tipos, FILA_DE_MATERNIDAD, M.valoresDeLicencia(FILA_DE_MATERNIDAD))), suya);
+    assert.deepEqual(plano(M.opcionesDeLicencia(TIPOS_CON_LAS_OTRAS, { ...FILA_DE_MATERNIDAD, tipo_nombre: MALICIOSO },
+      M.valoresDeLicencia(FILA_DE_MATERNIDAD))), [{ ...suya[0], nombre: MALICIOSO }]);
+  });
+
+  it('opcionesDeLicencia: al corregir unas vacaciones, todas sin «Maternidad» (ninguna licencia pasa a serlo); una nueva, todas', () => {
+    const vacaciones = licenciasDe(PLANTA).licencias.find((fila) => fila.id === 6);
+    assert.deepEqual(plano(M.opcionesDeLicencia(TIPOS_CON_LAS_OTRAS, vacaciones, M.valoresDeLicencia(vacaciones))),
+      TIPOS_CON_LAS_OTRAS.filter((opcion) => opcion.tipo !== 'maternidad'));
+    assert.deepEqual(plano(M.opcionesDeLicencia(TIPOS_CON_LAS_OTRAS, null, M.valoresDeLicencia(null))), TIPOS_CON_LAS_OTRAS);
+  });
+});
+
+describe('la licencia por maternidad: el enlace de las extraordinarias en la página (DOM falso)', () => {
+  // El servidor falso de los formularios, con el Resumen de la fixture (o el que se pase)
+  const conLasOtras = (resumen = RESUMEN_DE_PLANTA) => conFormularios({
+    extra: (metodo, ruta) => (ruta === '/api/mi-espacio/resumen' ? ok(resumen) : undefined)
+  });
+  const abrirNueva = async (pagina) => {
+    await pagina.tocar(pagina.el('btn-cargar-licencia'));
+    await pagina.correr();
+  };
+  const cancelar = (pagina) => pagina.el('modal-licencia').querySelector('.modal-footer [data-cerrar]');
+  const radiosDe = (pagina) => pagina.el('ml-tipos-opciones').querySelectorAll('input');
+
+  it('una carga nueva: las comunes y, debajo, el enlace con el texto del servidor; un botón sin aria-expanded, entre las opciones y su error', async () => {
+    const pagina = montarPagina({ responder: conLasOtras() });
+    await pagina.iniciar();
+    await abrirNueva(pagina);
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(LAS_COMUNES, ''));
+    const enlace = pagina.el('ml-otras');
+    assert.equal(enlace.hidden, false);
+    assert.equal(enlace.textContent, TEXTO_DE_LAS_OTRAS);
+    assert.equal(enlace.tagName, 'button');
+    assert.equal(enlace.getAttribute('type'), 'button');
+    assert.equal(enlace.getAttribute('aria-expanded'), null);
+    assert.ok(enlace.classList.contains('sg-link') && enlace.classList.contains('me-otras'));
+    assert.equal(enlace.parentNode, pagina.el('ml-tipos'));
+    const hijos = pagina.el('ml-tipos').hijos.filter((hijo) => typeof hijo !== 'string');
+    assert.deepEqual(hijos.map((hijo) => hijo.id || hijo.tagName), ['legend', 'ml-tipos-opciones', 'ml-otras', 'ml-tipos-error']);
+    // El foco, como siempre, en el primer tipo
+    assert.equal(pagina.documento.activeElement, radiosDe(pagina)[0]);
+  });
+
+  it('el texto del enlace va como texto: uno con HTML no arma marcado', async () => {
+    const conHtml = '<b>Otras</b> licencias <img src=x onerror=alert(1)>';
+    const pagina = montarPagina({ responder: conLasOtras({ ...RESUMEN_DE_PLANTA, otras_licencias_texto: conHtml }) });
+    await pagina.iniciar();
+    await abrirNueva(pagina);
+    const enlace = pagina.el('ml-otras');
+    assert.equal(enlace.textContent, conHtml);
+    assert.deepEqual(enlace.hijos, [conHtml]);
+    assert.equal(enlace.querySelector('b'), null);
+    assert.equal(enlace.querySelector('img'), null);
+  });
+
+  it('con el Resumen de un servidor de antes (sin marcas ni texto), todas las opciones y sin enlace', async () => {
+    const pagina = montarPagina({ responder: conLasOtras(RESUMEN_DE_ANTES) });
+    await pagina.iniciar();
+    await abrirNueva(pagina);
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(RESUMEN_DE_ANTES.tipos, ''));
+    assert.equal(pagina.el('ml-otras').hidden, true);
+    assert.equal(pagina.el('ml-otras').textContent, '');
+  });
+
+  it('al tocarlo, las extraordinarias se suman al final de la misma grilla sin volver a dibujar lo que estaba; el foco, en la primera nueva', async () => {
+    const pagina = montarPagina({ responder: conLasOtras() });
+    await pagina.iniciar();
+    await abrirNueva(pagina);
+    await pagina.elegir('ml-tipo', 'vacaciones');
+    const antes = radiosDe(pagina);
+    const anuncio = pagina.el('me-anuncio').textContent;
+    pagina.el('ml-otras').focus();
+    await pagina.tocar(pagina.el('ml-otras'));
+    const radios = radiosDe(pagina);
+    assert.deepEqual(radios.map((radio) => radio.getAttribute('value')), TIPOS_CON_LAS_OTRAS.map((opcion) => opcion.tipo));
+    assert.ok(radios.every((radio) => radio.getAttribute('type') === 'radio' && radio.getAttribute('name') === 'ml-tipo'));
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(LAS_COMUNES, '') + M.htmlDeTiposDeLicencia(LAS_OTRAS, ''));
+    // Las que ya estaban son las mismas: lo elegido sigue elegido
+    assert.ok(antes.every((radio, i) => radios[i] === radio));
+    assert.deepEqual(radios.filter((radio) => radio.checked).map((radio) => radio.getAttribute('value')), ['vacaciones']);
+    // El botón se va y el foco pasa a la primera de las nuevas, sin elegirla
+    assert.equal(pagina.el('ml-otras').hidden, true);
+    const primera = radios[antes.length];
+    assert.equal(primera.getAttribute('value'), 'medica_extraordinaria');
+    assert.equal(pagina.documento.activeElement, primera);
+    assert.equal(primera.checked, false);
+    // Nada se anuncia: el foco cae en el radio, que se lee con su nombre
+    assert.equal(pagina.el('me-anuncio').textContent, anuncio);
+    // Es el mismo grupo: elegir una de las nuevas cambia el tipo del formulario
+    await pagina.elegir('ml-tipo', 'medica_extraordinaria');
+    assert.equal(vm.runInContext('pagina.formulario.tipo', pagina.contexto), 'medica_extraordinaria');
+  });
+
+  it('con el error del tipo a la vista, las que se suman también lo llevan; al elegir, se va de todas', async () => {
+    const pagina = montarPagina({ responder: conLasOtras() });
+    await pagina.iniciar();
+    await abrirNueva(pagina);
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.equal(pagina.el('ml-tipos-error').textContent, MENSAJES_MI_ESPACIO.tipo);
+    await pagina.tocar(pagina.el('ml-otras'));
+    assert.equal(radiosDe(pagina).length, TIPOS_CON_LAS_OTRAS.length);
+    assert.ok(radiosDe(pagina).every((radio) => radio.getAttribute('aria-invalid') === 'true'));
+    assert.equal(pagina.el('ml-tipos-error').textContent, MENSAJES_MI_ESPACIO.tipo);
+    assert.equal(pagina.el('ml-tipos-error').hidden, false);
+    await pagina.elegir('ml-tipo', 'medica');
+    await pagina.correr();
+    assert.ok(radiosDe(pagina).every((radio) => radio.getAttribute('aria-invalid') === null));
+  });
+
+  it('al cerrar y abrir de nuevo «Cargar licencia», vuelve a estar el enlace, con las comunes solas', async () => {
+    const pagina = montarPagina({ responder: conLasOtras() });
+    await pagina.iniciar();
+    await abrirNueva(pagina);
+    await pagina.tocar(pagina.el('ml-otras'));
+    assert.equal(radiosDe(pagina).length, TIPOS_CON_LAS_OTRAS.length);
+    await pagina.tocar(cancelar(pagina));
+    assert.equal(pagina.abierto('modal-licencia'), false);
+    await abrirNueva(pagina);
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(LAS_COMUNES, ''));
+    assert.equal(pagina.el('ml-otras').hidden, false);
+    assert.equal(pagina.el('ml-otras').textContent, TEXTO_DE_LAS_OTRAS);
+  });
+
+  it('al corregir, todas las de opcionesDeLicencia y sin el enlace; una nueva después, otra vez con el enlace', async () => {
+    const pagina = montarPagina({ hash: '#licencias', responder: conLasOtras() });
+    await pagina.iniciar();
+    await pagina.tocar(pagina.el('vista-licencias').querySelector('[data-editar-licencia="6"]'));
+    await pagina.correr();
+    const fila = licenciasDe(PLANTA).licencias.find((una) => una.id === 6);
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML,
+      M.htmlDeTiposDeLicencia(M.opcionesDeLicencia(TIPOS_CON_LAS_OTRAS, fila, M.valoresDeLicencia(fila)), 'vacaciones'));
+    assert.deepEqual(radiosDe(pagina).map((radio) => radio.getAttribute('value')),
+      ['vacaciones', 'franquicia', 'estudios', 'medica', 'familiar', 'franco', 'medica_extraordinaria']);
+    assert.equal(pagina.el('ml-otras').hidden, true);
+    assert.equal(pagina.el('ml-otras').textContent, '');
+    await pagina.tocar(cancelar(pagina));
+    await abrirNueva(pagina);
+    assert.equal(pagina.el('ml-tipos-opciones').innerHTML, M.htmlDeTiposDeLicencia(LAS_COMUNES, ''));
+    assert.equal(pagina.el('ml-otras').hidden, false);
+  });
+});
+
+describe('mi-espacio.html: el estilo del enlace de las extraordinarias', () => {
+  it('.me-otras: el margen de arriba, sin tocar el display (lo oculta hidden)', () => {
+    const regla = reglaDe('.me-otras');
+    assert.ok(regla !== null);
+    assert.match(regla, /margin-top: \d+px;/);
+    assert.doesNotMatch(regla, /display/);
+  });
+});
+
+// =====================================================================================================================================
+// La licencia por maternidad: la fecha probable de parto, la ventana y el «Hasta» en «Cargar licencia» (spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 8.1, 8.2, 8.4 y 8.5). La ventana, el «Hasta» y los días los manda el servidor: el
+// cálculo es el de calcularLicencia (con `ayuda_desde` y, sin «Desde» todavía, solo ella), armado con las reglas de verdad sobre la
+// persona de planta. Las fechas son las inventadas de la spec: fecha probable 15/04/2027, inicio 01/03/2027 y fin 27/08/2027
+// =====================================================================================================================================
+
+const PARTO = '2027-04-15';
+const INICIO = '2027-03-01';
+const FIN = '2027-08-27';
+const VENTANA = 'Podés empezar del lunes 01/03/2027 al jueves 15/04/2027: desde 45 días antes de la fecha probable de parto hasta ese día.';
+const NOTA_DE_LAS_LICENCIAS = 'Los días se cuentan hábiles: sin sábados, domingos ni feriados.';
+const NOTA_CON_LA_MATERNIDAD = `${NOTA_DE_LAS_LICENCIAS} La licencia por maternidad, en días corridos.`;
+// La maternidad cargada (inventada), con su fecha probable, en el estado de la persona de planta
+const MATERNIDAD_CARGADA = Object.freeze({ id: 31, tipo: 'maternidad', desde: INICIO, hasta: FIN, horas: null, fecha_parto: PARTO });
+const CON_MATERNIDAD = conLicencias(PLANTA.estado, MATERNIDAD_CARGADA);
+// La lista de 2027 con la maternidad: su fila, como la manda la API (con `fecha_parto` y «180 días corridos»)
+const LISTA_CON_MATERNIDAD = licenciasDe(PLANTA, { estado: CON_MATERNIDAD, anio: 2027 });
+const FILA_CON_PARTO = LISTA_CON_MATERNIDAD.licencias.find((fila) => fila.id === 31);
+// Lo que se ve del «Hasta» de una maternidad: el que pone Mi espacio, como en los días restituidos, con la ayuda de su opción
+const HASTA_DE_LA_MATERNIDAD = Object.freeze({
+  soloLectura: true, auto: true, describe: 'ml-hasta-ayuda ml-hasta-error', ayuda: TEXTO_DEL_HASTA_DE_MATERNIDAD, ayudaOculta: false
+});
+
+// El cálculo como lo arma calcularLicencia (spec 2026-12-18-mi-espacio-licencia-maternidad, 7.2): en una maternidad suma
+// `ayuda_desde` (también junto a un error) y, sin «Desde» todavía, responde solo con ella; los demás tipos, como siempre
+const calculoConLaVentana = (entrada, opciones) => {
+  const respuesta = respuestaDelCalculo(entrada, opciones);
+  if (entrada.tipo !== 'maternidad') return respuesta;
+  const ayuda = { ayuda_desde: ayudaDesdeDeMaternidad(entrada, HOY) };
+  if (sinDesdeDeMaternidad(entrada) && respuesta.error?.campo === 'desde') return { error: null, vista: null, paso: null, ...ayuda };
+  return { ...respuesta, ...ayuda };
+};
+// El servidor falso de los formularios con el cálculo de calcularLicencia sobre `estado`, la lista de Licencias (`lista`), el alta (id
+// 9) y la corrección (id 31) con la nota de cada una, y lo que se pase en `extra` (que gana)
+const conMaternidad = ({ soyTitular = false, estado = PLANTA.estado, lista, resumen, extra = () => undefined } = {}) => conFormularios({
+  soyTitular,
+  extra: (metodo, ruta, cuerpo) => {
+    const propia = extra(metodo, ruta, cuerpo);
+    if (propia !== undefined) return propia;
+    if (resumen !== undefined && ruta === '/api/mi-espacio/resumen') return ok(resumen);
+    if (metodo === 'POST' && ruta === '/api/mi-espacio/licencias/calculo') {
+      const { id, ...entrada } = cuerpo;
+      return ok(calculoConLaVentana(entrada, { soyTitular, estado, editadaId: id ?? null }));
+    }
+    if (lista !== undefined && metodo === 'GET' && ruta === '/api/mi-espacio/licencias') return ok(lista);
+    if (metodo === 'POST' && ruta === '/api/mi-espacio/licencias') {
+      return respuesta(201, { success: true, data: { id: 9 }, message: 'Licencia cargada.' });
+    }
+    if (metodo === 'PUT' && ruta === '/api/mi-espacio/licencias/31') return ok({ id: 31 }, 'Licencia corregida.');
+    const nota = RUTA_DE_LA_NOTA.exec(ruta);
+    if (metodo === 'GET' && nota) {
+      const id = Number(nota[1]);
+      return ok(respuestaDeLaNota(conLicencias(PLANTA.estado, { ...MATERNIDAD_CARGADA, id }), id));
+    }
+    return undefined;
+  }
+});
+// Abre «Cargar licencia» nueva, toca el enlace de las extraordinarias y elige «Maternidad» (el cálculo programado, sin correr)
+const elegirMaternidad = async (pagina) => {
+  await pagina.tocar(pagina.el('btn-cargar-licencia'));
+  await pagina.correr();
+  await pagina.tocar(pagina.el('ml-otras'));
+  await pagina.elegir('ml-tipo', 'maternidad');
+};
+// …y escribe la fecha probable, con el cálculo que sale
+const conLaFechaProbable = async (pagina, fecha = PARTO) => {
+  await elegirMaternidad(pagina);
+  await pagina.correr();
+  await pagina.escribir('ml-parto', fecha);
+  await pagina.correr();
+};
+const ventanaDe = (pagina) => ({ texto: pagina.el('ml-fechas-ayuda').textContent, oculta: pagina.el('ml-fechas-ayuda').hidden });
+const CON_LA_VENTANA = Object.freeze({ texto: VENTANA, oculta: false });
+const SIN_LA_VENTANA = Object.freeze({ texto: '', oculta: true });
+const CUERPO_DEL_CALCULO = Object.freeze({ tipo: 'maternidad', fecha_parto: PARTO, desde: INICIO, mostrar: true, nota: '' });
+
+describe('la licencia por maternidad: la fecha probable, la ventana y el «Hasta» (lo puro)', () => {
+  const nueva = (valores = {}) => ({ ...M.valoresDeLicencia(null, 'maternidad'), ...valores });
+
+  it('los textos del servidor son los de la spec', () => {
+    assert.equal(textoDeLaVentanaDeMaternidad(PARTO), VENTANA);
+    assert.equal(TEXTO_DEL_HASTA_DE_MATERNIDAD, 'Mi espacio pone el «Hasta»: son 180 días corridos.');
+    assert.equal(hastaDeMaternidad(INICIO), FIN);
+    assert.deepEqual([FILA_CON_PARTO.tipo_nombre, FILA_CON_PARTO.fechas_texto, FILA_CON_PARTO.cantidad_texto, FILA_CON_PARTO.fecha_parto],
+      ['Maternidad', '01/03 al 27/08/2027', '180 días corridos', PARTO]);
+  });
+
+  it('valoresDeLicencia suma la fecha probable: la de la fila en una maternidad; si no, \'\'', () => {
+    assert.equal(M.valoresDeLicencia(FILA_CON_PARTO).fecha_parto, PARTO);
+    // Una fila sin fecha probable (NULL, o sin la clave) y una nueva: vacía
+    assert.equal(M.valoresDeLicencia({ ...FILA_CON_PARTO, fecha_parto: null }).fecha_parto, '');
+    assert.equal(M.valoresDeLicencia(FILA_DE_MATERNIDAD).fecha_parto, '');
+    assert.equal(M.valoresDeLicencia(null, 'maternidad').fecha_parto, '');
+    // Otra fila, aunque traiga la clave: vacía
+    const vacaciones = licenciasDe(PLANTA).licencias.find((fila) => fila.id === 6);
+    assert.equal(M.valoresDeLicencia({ ...vacaciones, fecha_parto: PARTO }).fecha_parto, '');
+    for (const raro of [3, {}, ['2027-04-15']]) assert.equal(M.valoresDeLicencia({ ...FILA_CON_PARTO, fecha_parto: raro }).fecha_parto, '');
+  });
+
+  it('erroresDeLicencia de una maternidad: la fecha probable y «Desde» tienen que ser fechas; no mira el «Hasta»', () => {
+    const errores = (valores) => plano(M.erroresDeLicencia(nueva(valores)));
+    assert.deepEqual(errores({ desde: INICIO }), { fecha_parto: MENSAJES_MI_ESPACIO.fecha });
+    assert.equal(MENSAJES_MI_ESPACIO.fecha, 'Elegí una fecha válida.');
+    // Sin ninguna de las dos, las dos, en el orden del formulario
+    assert.deepEqual(Object.entries(errores({})), [['fecha_parto', MENSAJES_MI_ESPACIO.fecha], ['desde', MENSAJES_MI_ESPACIO.fecha]]);
+    assert.deepEqual(errores({ fecha_parto: PARTO }), { desde: MENSAJES_MI_ESPACIO.fecha });
+    assert.deepEqual(errores({ fecha_parto: '2027-02-30', desde: INICIO }), { fecha_parto: MENSAJES_MI_ESPACIO.fecha });
+    // Con las dos fechas, nada: el «Hasta» lo pone Mi espacio (vacío, raro o anterior)
+    for (const hasta of ['', 'x', '2027-01-01', FIN]) assert.deepEqual(errores({ fecha_parto: PARTO, desde: INICIO, hasta }), {}, hasta);
+    assert.deepEqual(errores({ fecha_parto: PARTO, desde: INICIO, nota: 'a'.repeat(201) }), { nota: MENSAJES_MI_ESPACIO.nota });
+    // En otro tipo, la fecha probable no se mira
+    assert.deepEqual(plano(M.erroresDeLicencia({ ...M.valoresDeLicencia(null), ...VACACIONES, fecha_parto: 'x' })), {});
+  });
+
+  it('cuerpoDeLicencia de una maternidad: { tipo, fecha_parto, desde, mostrar, nota }, sin el «Hasta»; la persona a cargo, como siempre', () => {
+    const lista = nueva({ fecha_parto: PARTO, desde: INICIO, hasta: FIN, nota: ' Turno ' });
+    assert.deepEqual(plano(M.cuerpoDeLicencia(lista)), { tipo: 'maternidad', fecha_parto: PARTO, desde: INICIO, mostrar: true, nota: 'Turno' });
+    assert.deepEqual(Object.keys(M.cuerpoDeLicencia(lista)), ['tipo', 'fecha_parto', 'desde', 'mostrar', 'nota']);
+    // El del cálculo, con «Desde» vacío
+    assert.deepEqual(plano(M.cuerpoDeLicencia(nueva({ fecha_parto: PARTO }))),
+      { tipo: 'maternidad', fecha_parto: PARTO, desde: '', mostrar: true, nota: '' });
+    // La firmante titular: en el alta, siempre (nadie es null); al corregir, si cambió
+    assert.deepEqual(Object.keys(M.cuerpoDeLicencia(lista, { soyTitular: true })),
+      ['tipo', 'fecha_parto', 'desde', 'mostrar', 'nota', 'autorizado_id']);
+    assert.equal(M.cuerpoDeLicencia(lista, { soyTitular: true }).autorizado_id, null);
+    assert.equal(M.cuerpoDeLicencia({ ...lista, autorizado: '3' }, { soyTitular: true }).autorizado_id, 3);
+    assert.ok(!Object.hasOwn(M.cuerpoDeLicencia({ ...lista, autorizado: '3' }), 'autorizado_id'));
+    const corregida = { ...M.valoresDeLicencia({ ...FILA_CON_PARTO, en_configuracion: { licencia_id: 40, autorizado_id: 3 } }) };
+    assert.ok(!Object.hasOwn(M.cuerpoDeLicencia(corregida, { soyTitular: true }), 'autorizado_id'));
+    assert.equal(M.cuerpoDeLicencia({ ...corregida, autorizado: '5' }, { soyTitular: true }).autorizado_id, 5);
+    assert.deepEqual(plano(M.cuerpoDeLicencia(corregida)), { tipo: 'maternidad', fecha_parto: PARTO, desde: INICIO, mostrar: true, nota: '' });
+    // En otro tipo, sin la fecha probable aunque el valor esté
+    const vacaciones = M.cuerpoDeLicencia({ ...M.valoresDeLicencia(null), ...VACACIONES, fecha_parto: PARTO });
+    assert.ok(!Object.hasOwn(vacaciones, 'fecha_parto'));
+    assert.deepEqual(plano(vacaciones), { tipo: 'vacaciones', desde: '2026-11-16', hasta: '2026-11-20', mostrar: true, nota: '' });
+  });
+
+  it('sePideElCalculo: en una maternidad, con la fecha probable y «Desde» vacío o bien escrito; en los demás tipos, lo de siempre', () => {
+    const pide = (valores, opciones) => M.sePideElCalculo(valores, M.erroresDeLicencia(valores, opciones));
+    assert.equal(pide(nueva({ fecha_parto: PARTO })), true);
+    assert.equal(pide(nueva({ fecha_parto: PARTO, desde: INICIO })), true);
+    // Con un «Hasta» raro, igual: no lo mira; con la nota larga, igual (lo dice el servidor, como en los demás tipos)
+    assert.equal(pide(nueva({ fecha_parto: PARTO, desde: INICIO, hasta: 'x', nota: 'a'.repeat(201) })), true);
+    assert.equal(pide(nueva({})), false);
+    assert.equal(pide(nueva({ desde: INICIO })), false);
+    assert.equal(pide(nueva({ fecha_parto: '2027-02-30' })), false);
+    assert.equal(pide(nueva({ fecha_parto: PARTO, desde: '2027-02-30' })), false);
+    assert.equal(pide(nueva({ fecha_parto: PARTO, desde: ' ' })), false);
+    // Los demás tipos: ningún error del tipo, las fechas ni las horas
+    assert.equal(pide({ ...M.valoresDeLicencia(null, 'vacaciones'), desde: '' }), false);
+    assert.equal(pide({ ...M.valoresDeLicencia(null, 'vacaciones'), fecha_parto: PARTO, desde: '' }), false);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), ...VACACIONES }), true);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), ...VACACIONES, hasta: '' }), false);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), ...VACACIONES, nota: 'a'.repeat(201) }), true);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), tipo: 'franquicia', desde: '2026-11-10', horas: '' }), false);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), tipo: 'franquicia', desde: '2026-11-10', horas: '3' }), true);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), tipo: 'horas_a_favor', desde: '2026-11-10', horas: '2', horas_acumuladas: '3' }), false);
+    assert.equal(pide({ ...M.valoresDeLicencia(null), desde: '2026-11-10' }), false);
+    for (const raro of [null, undefined, 'x', 3]) assert.equal(M.sePideElCalculo(raro, raro), false, String(raro));
+  });
+
+  it('ayudaDeLasFechasDe: una maternidad que ya empezó en Configuración no se puede mover (maternidadEmpezada), no «solo hasta»', () => {
+    assert.equal(M.MENSAJES_FORMULARIOS.maternidadEmpezada, MENSAJES_MI_ESPACIO.maternidadEmpezada);
+    assert.equal(M.MENSAJES_FORMULARIOS.maternidadEmpezada, 'Ya empezó: la licencia por maternidad no se puede mover.');
+    assert.equal(M.ayudaDeLasFechasDe({ tipo: 'maternidad', solo_hasta: true }), MENSAJES_MI_ESPACIO.maternidadEmpezada);
+    assert.equal(M.ayudaDeLasFechasDe({ tipo: 'maternidad', solo_hasta: true, fechas_fijas: true }), MENSAJES_MI_ESPACIO.fechasFijas);
+    assert.equal(M.ayudaDeLasFechasDe({ tipo: 'maternidad', solo_hasta: 'true' }), '');
+    assert.equal(M.ayudaDeLasFechasDe({ tipo: 'maternidad' }), '');
+    // Los demás, como siempre
+    assert.equal(M.ayudaDeLasFechasDe({ tipo: 'restituidos', solo_hasta: true }), MENSAJES_MI_ESPACIO.restituidosEmpezados);
+    assert.equal(M.ayudaDeLasFechasDe({ tipo: 'vacaciones', solo_hasta: true }), MENSAJES_MI_ESPACIO.soloHasta);
+  });
+
+  it('ayudaDelHastaDe: la ayuda del «Hasta» de la opción de un tipo entre las del Resumen; sin ella, \'\'', () => {
+    assert.equal(M.ayudaDelHastaDe(RESUMEN_DE_PLANTA.tipos, 'maternidad'), TEXTO_DEL_HASTA_DE_MATERNIDAD);
+    assert.equal(M.ayudaDelHastaDe(RESUMEN_DE_ANTES.tipos, 'maternidad'), '');
+    assert.equal(M.ayudaDelHastaDe(RESUMEN_DE_PLANTA.tipos, 'vacaciones'), '');
+    for (const raro of [null, undefined, 'x', [3, null]]) assert.equal(M.ayudaDelHastaDe(raro, 'maternidad'), '', String(raro));
+    assert.equal(M.ayudaDelHastaDe([{ tipo: 'maternidad', ayuda_hasta: 7 }], 'maternidad'), '');
+  });
+
+  it('notaDeLasLicencias: la de siempre y, con una maternidad en la lista del año, la oración de los días corridos', () => {
+    assert.equal(M.notaDeLasLicencias(licenciasDe(PLANTA).licencias), NOTA_DE_LAS_LICENCIAS);
+    assert.equal(M.notaDeLasLicencias([]), NOTA_DE_LAS_LICENCIAS);
+    assert.equal(M.notaDeLasLicencias(LISTA_CON_MATERNIDAD.licencias), NOTA_CON_LA_MATERNIDAD);
+    for (const raro of [null, undefined, 'maternidad', [null, 'maternidad']]) assert.equal(M.notaDeLasLicencias(raro), NOTA_DE_LAS_LICENCIAS);
+  });
+
+  it('la lista: la fila de una maternidad con su insignia violeta y sus días corridos; el pie suma la oración, también con otro filtro', () => {
+    const estado = conLicencias(CON_MATERNIDAD, licencia(32, 'medica', '2027-01-04', '2027-01-05'));
+    const conOtra = licenciasDe(PLANTA, { estado, anio: 2027 });
+    const todas = M.htmlDeListaDeLicencias(conOtra, 'todas');
+    const fila = filasDeLicenciaDe(todas).find((una) => una.html.includes('data-editar-licencia="31"'));
+    assert.ok(fila.html.includes('<span class="me-insignia violeta">Maternidad</span>'), fila.html);
+    assert.ok(fila.html.includes('<span class="me-fila-fecha">01/03 al 27/08/2027<small>180 días corridos</small></span>'), fila.html);
+    assert.ok(fila.html.includes('<span class="me-insignia borde">Próxima</span>'));
+    assert.ok(todas.endsWith(`<p class="me-nota">${NOTA_CON_LA_MATERNIDAD}</p></div>`));
+    // Con otro filtro elegido, la maternidad no se ve, pero está en la lista del año: el pie, igual
+    const medica = M.htmlDeListaDeLicencias(conOtra, 'medica');
+    assert.equal(filasDeLicenciaDe(medica).length, 1);
+    assert.ok(medica.endsWith(`<p class="me-nota">${NOTA_CON_LA_MATERNIDAD}</p></div>`));
+    // Sin ninguna maternidad en el año, el de siempre
+    assert.ok(M.htmlDeListaDeLicencias(licenciasDe(PLANTA), 'todas').endsWith(`<p class="me-nota">${NOTA_DE_LAS_LICENCIAS}</p></div>`));
+  });
+
+  it('el segundo paso: la insignia violeta con «Maternidad», las fechas y «180 días corridos»', () => {
+    const html = M.htmlDelSegundoPaso({ fila: FILA_CON_PARTO, html: '', aclaracion: '' });
+    assert.ok(html.includes('<span class="me-insignia violeta">Maternidad</span><b class="me-paso-dos-fechas">01/03 al 27/08/2027</b>'
+      + '<span class="me-paso-dos-cantidad">180 días corridos</span>'), html);
+  });
+});
+
+describe('la licencia por maternidad: la fecha probable, la ventana y el «Hasta» en la página (DOM falso)', () => {
+  it('el campo: con «Maternidad» elegida, a la vista entre los tipos y las fechas; con otro tipo, oculto y fecha_parto no viaja', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await pagina.tocar(pagina.el('btn-cargar-licencia'));
+    await pagina.correr();
+    assert.equal(pagina.el('ml-grupo-parto').hidden, true);
+    await pagina.tocar(pagina.el('ml-otras'));
+    await pagina.elegir('ml-tipo', 'maternidad');
+    assert.equal(pagina.el('ml-grupo-parto').hidden, false);
+    const hijos = pagina.el('ml-cuerpo').hijos.filter((hijo) => typeof hijo !== 'string');
+    const lugar = (prueba) => hijos.findIndex(prueba);
+    assert.equal(lugar((hijo) => hijo.id === 'ml-grupo-parto'), lugar((hijo) => hijo.id === 'ml-tipos') + 1);
+    assert.equal(lugar((hijo) => hijo.classList.contains('me-fila-campos')), lugar((hijo) => hijo.id === 'ml-grupo-parto') + 1);
+    assert.equal(pagina.el('ml-parto').value, '');
+    await pagina.correr();
+    await pagina.escribir('ml-parto', PARTO);
+    await pagina.correr();
+    // Otro tipo: el campo se oculta (conserva lo escrito) y la fecha probable no viaja
+    await pagina.elegir('ml-tipo', 'medica');
+    assert.equal(pagina.el('ml-grupo-parto').hidden, true);
+    await pagina.escribir('ml-desde', '2026-11-16');
+    await pagina.escribir('ml-hasta', '2026-11-17');
+    await pagina.correr();
+    assert.deepEqual(calculos(pagina).at(-1).cuerpo, { tipo: 'medica', desde: '2026-11-16', hasta: '2026-11-17', mostrar: true, nota: '' });
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/licencias').map((pedido) => pedido.cuerpo),
+      [{ tipo: 'medica', desde: '2026-11-16', hasta: '2026-11-17', mostrar: true, nota: '' }]);
+  });
+
+  it('recién elegida: sin la fecha probable no se pide nada; el «Hasta», de solo lectura, con me-auto y descripto por su ayuda', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await elegirMaternidad(pagina);
+    await pagina.correr();
+    assert.equal(calculos(pagina).length, 0);
+    assert.deepEqual(delHasta(pagina), HASTA_DE_LA_MATERNIDAD);
+    assert.equal(pagina.el('ml-hasta').value, '');
+    assert.equal(pagina.el('ml-desde').value, '');
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    assert.equal(pagina.el('ml-calculo').hidden, true);
+    assert.equal(pagina.el('ml-error').hidden, true);
+    assert.equal(pagina.el('ml-grupo-horas').hidden, true);
+    assert.equal(pagina.el('ml-guardar').disabled, false);
+  });
+
+  it('con la fecha probable: 300 ms después, el cálculo con «Desde» vacío, y la ventana debajo de las fechas, sin anunciarla', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await elegirMaternidad(pagina);
+    await pagina.correr();
+    const anuncio = pagina.el('me-anuncio').textContent;
+    await pagina.escribir('ml-parto', PARTO);
+    // Espera el último cambio: «Guardar» espera la respuesta
+    assert.equal(calculos(pagina).length, 0);
+    assert.equal(pagina.el('ml-guardar').disabled, true);
+    await pagina.correr();
+    assert.deepEqual(calculos(pagina).map((pedido) => pedido.cuerpo),
+      [{ tipo: 'maternidad', fecha_parto: PARTO, desde: '', mostrar: true, nota: '' }]);
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    // «Desde» ya la tiene en su descripción: el lector la lee al llegar, sin un anuncio
+    assert.equal(pagina.el('ml-desde').getAttribute('aria-describedby'), 'ml-fechas-ayuda ml-desde-error');
+    assert.equal(pagina.el('me-anuncio').textContent, anuncio);
+    // Sin «Desde» no es un error: nada en rojo, ni «Hasta», ni el recuadro
+    assert.equal(pagina.el('ml-desde-error').hidden, true);
+    assert.equal(pagina.el('ml-error').hidden, true);
+    assert.equal(pagina.el('ml-hasta').value, '');
+    assert.equal(pagina.el('ml-calculo').hidden, true);
+    assert.equal(pagina.el('ml-guardar').disabled, false);
+  });
+
+  it('la ventana va como texto: una con HTML no arma marcado', async () => {
+    const conHtml = '<b>Podés</b> empezar <img src=x onerror=alert(1)>';
+    const pagina = montarPagina({
+      responder: conMaternidad({
+        extra: (metodo, ruta) => (metodo === 'POST' && ruta === '/api/mi-espacio/licencias/calculo'
+          ? ok({ error: null, vista: null, paso: null, ayuda_desde: conHtml }) : undefined)
+      })
+    });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    assert.equal(pagina.el('ml-fechas-ayuda').textContent, conHtml);
+    assert.deepEqual(pagina.el('ml-fechas-ayuda').hijos, [conHtml]);
+    assert.equal(pagina.el('ml-fechas-ayuda').querySelector('b'), null);
+    assert.equal(pagina.el('ml-fechas-ayuda').querySelector('img'), null);
+  });
+
+  it('con el inicio: el «Hasta» del servidor, y el recuadro con los días en negrita y con su punto; cada aviso, en ámbar', async () => {
+    const AVISO = 'Perdés <b>2</b> días de la licencia 2024 (vencen el 31/12/2026).';
+    let conAviso = false;
+    const pagina = montarPagina({
+      responder: conMaternidad({
+        extra: (metodo, ruta, cuerpo) => {
+          if (!conAviso || metodo !== 'POST' || ruta !== '/api/mi-espacio/licencias/calculo') return undefined;
+          const calculo = calculoConLaVentana(cuerpo);
+          return ok({ ...calculo, vista: { ...calculo.vista, avisos: [AVISO] } });
+        }
+      })
+    });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.deepEqual(calculos(pagina).at(-1).cuerpo, CUERPO_DEL_CALCULO);
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+    const { vista } = calculoConLaVentana(CUERPO_DEL_CALCULO);
+    assert.equal(vista.texto_dias, '180 días corridos: del lunes 01/03/2027 al viernes 27/08/2027');
+    assert.equal(pagina.el('ml-calculo').innerHTML, M.htmlDelCalculo({ vista }, 'maternidad'));
+    assert.equal(pagina.el('ml-calculo').innerHTML, '<b>180 días corridos: del lunes 01/03/2027 al viernes 27/08/2027.</b>');
+    assert.equal(pagina.el('ml-calculo').hidden, false);
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    assert.deepEqual(delHasta(pagina), HASTA_DE_LA_MATERNIDAD);
+    // Un aviso de la carga: en su párrafo ámbar, escapado, y «Guardar» sigue habilitado
+    conAviso = true;
+    await pagina.escribir('ml-nota', 'Turno');
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-calculo').innerHTML, '<b>180 días corridos: del lunes 01/03/2027 al viernes 27/08/2027.</b>'
+      + '<p class="me-calculo-aviso">Perdés &lt;b&gt;2&lt;/b&gt; días de la licencia 2024 (vencen el 31/12/2026).</p>');
+    assert.equal(pagina.el('ml-guardar').disabled, false);
+  });
+
+  it('el «Hasta» se vacía al cambiar la fecha probable o «Desde» hasta que llega el cálculo; sin vista, o si no llega, vacío; '
+    + 'al salir de «Maternidad», también', async () => {
+    let falla = false;
+    const pagina = montarPagina({
+      responder: conMaternidad({
+        extra: (metodo, ruta) => (falla && ruta === '/api/mi-espacio/licencias/calculo'
+          ? respuesta(500, { success: false, error: 'Error al calcular la licencia' }) : undefined)
+      })
+    });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+    // Otro «Desde»: el «Hasta» de antes no va con él
+    await pagina.escribir('ml-desde', '2027-03-08', 'change');
+    assert.equal(pagina.el('ml-hasta').value, '');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, hastaDeMaternidad('2027-03-08'));
+    // Otra fecha probable: tampoco
+    await pagina.escribir('ml-parto', '2027-04-20');
+    assert.equal(pagina.el('ml-hasta').value, '');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, hastaDeMaternidad('2027-03-08'));
+    assert.deepEqual(ventanaDe(pagina), { texto: textoDeLaVentanaDeMaternidad('2027-04-20'), oculta: false });
+    await pagina.escribir('ml-parto', '2027-04-15', 'change');
+    assert.equal(pagina.el('ml-hasta').value, '');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, hastaDeMaternidad('2027-03-08'));
+    // Un «Desde» fuera de la ventana: sin vista, vacío
+    await pagina.escribir('ml-desde', '2027-02-01');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, '');
+    // El cálculo no llega: vacío, el modal lo dice, y la ventana no se sabe
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+    falla = true;
+    await pagina.escribir('ml-desde', '2027-03-02');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, '');
+    assert.equal(pagina.el('ml-error').hidden, false);
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    falla = false;
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    // Sin la fecha probable: no se pide nada, y nada queda de la anterior
+    await pagina.escribir('ml-parto', '');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, '');
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    assert.equal(pagina.el('ml-calculo').hidden, true);
+    await pagina.escribir('ml-parto', PARTO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+    // Al salir de «Maternidad», el «Hasta» que puso Mi espacio no va con el otro tipo: vacío y de quien lo escribe
+    await pagina.elegir('ml-tipo', 'vacaciones');
+    assert.equal(pagina.el('ml-hasta').value, '');
+    assert.equal(pagina.el('ml-desde').value, INICIO);
+    assert.deepEqual(delHasta(pagina), HASTA_COMUN);
+  });
+
+  it('un inicio fuera de la ventana: el error del servidor debajo de «Desde», sin llevarse el foco, y la ventana sigue a la vista', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    for (const [desde, mensaje] of [['2027-02-28', textoMaternidadAntes(PARTO)], ['2027-04-16', textoMaternidadDespues(PARTO)]]) {
+      await pagina.escribir('ml-desde', desde);
+      pagina.el('ml-nota').focus();
+      await pagina.correr();
+      assert.equal(pagina.el('ml-desde-error').textContent, mensaje, desde);
+      assert.equal(pagina.el('ml-desde-error').hidden, false);
+      assert.equal(pagina.el('ml-desde').getAttribute('aria-invalid'), 'true');
+      assert.equal(pagina.documento.activeElement, pagina.el('ml-nota'));
+      assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA, desde);
+      assert.equal(pagina.el('ml-hasta').value, '');
+      assert.equal(pagina.el('ml-calculo').hidden, true);
+      assert.equal(pagina.el('ml-error').hidden, true);
+    }
+    assert.equal(textoMaternidadAntes(PARTO),
+      'La licencia por maternidad puede empezar desde el 01/03/2027: 45 días antes de la fecha probable de parto.');
+    // Adentro, el error se va
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-desde-error').hidden, true);
+    assert.equal(pagina.el('ml-desde').getAttribute('aria-invalid'), null);
+  });
+
+  it('un error del servidor en la fecha probable va debajo de su campo; sin ventana', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina, '2030-01-01');
+    assert.equal(calculos(pagina).at(-1).cuerpo.fecha_parto, '2030-01-01');
+    const { error } = calculoConLaVentana({ tipo: 'maternidad', fecha_parto: '2030-01-01', desde: '' });
+    assert.equal(error.campo, 'fecha_parto');
+    assert.equal(pagina.el('ml-parto-error').textContent, error.mensaje);
+    assert.equal(pagina.el('ml-parto-error').hidden, false);
+    assert.equal(pagina.el('ml-parto').getAttribute('aria-invalid'), 'true');
+    assert.equal(pagina.el('ml-error').hidden, true);
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+  });
+
+  it('la ventana sigue después de otro repintado de los campos (un cambio de «Mostrar» o de la nota, o elegir otra vez «Maternidad»)', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    await pagina.escribir('ml-nota', 'Turno');
+    await pagina.correr();
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    pagina.el('ml-mostrar').checked = false;
+    pagina.el('ml-mostrar').disparar('change');
+    await pagina.correr();
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    vm.runInContext('pintarCamposDelTipo()', pagina.contexto);
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    await pagina.elegir('ml-tipo', 'maternidad');
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    await pagina.correr();
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    assert.deepEqual(calculos(pagina).at(-1).cuerpo, { tipo: 'maternidad', fecha_parto: PARTO, desde: '', mostrar: false, nota: 'Turno' });
+  });
+
+  it('al pasar a otro tipo, la ventana se va; al volver, llega con el cálculo', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    await pagina.elegir('ml-tipo', 'medica');
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    assert.deepEqual(delHasta(pagina), HASTA_COMUN);
+    await pagina.correr();
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    vm.runInContext('pintarCamposDelTipo()', pagina.contexto);
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    await pagina.elegir('ml-tipo', 'maternidad');
+    assert.equal(pagina.el('ml-parto').value, PARTO);
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    await pagina.correr();
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+  });
+
+  it('una respuesta del cálculo que llega después de cambiar de tipo, o después de un pedido más nuevo, no escribe la ventana ni '
+    + 'el «Hasta»', async () => {
+    // Las respuestas que el test suelta cuando quiere: por la fecha probable y el «Desde» del pedido
+    const demoradas = new Map();
+    const pagina = montarPagina({
+      responder: conMaternidad({
+        extra: (metodo, ruta, cuerpo) => {
+          const clave = `${cuerpo?.fecha_parto} ${cuerpo?.desde}`;
+          if (metodo !== 'POST' || ruta !== '/api/mi-espacio/licencias/calculo' || !demoradas.has(clave)) return undefined;
+          return demoradas.get(clave).promesa.then(() => ok(calculoConLaVentana(cuerpo)));
+        }
+      })
+    });
+    await pagina.iniciar();
+    await elegirMaternidad(pagina);
+    await pagina.correr();
+    // Después de cambiar de tipo: la respuesta demorada trae la ventana y el «Hasta» (con el inicio escrito); sin el descarte, el
+    // 27/08/2027 quedaría en el «Hasta» de una médica
+    await pagina.escribir('ml-parto', PARTO);
+    await pagina.correr();
+    demoradas.set(`${PARTO} ${INICIO}`, demorada());
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    await pagina.elegir('ml-tipo', 'medica');
+    demoradas.get(`${PARTO} ${INICIO}`).soltar();
+    await pagina.esperar();
+    assert.equal(pagina.el('ml-hasta').value, '', 'después de cambiar de tipo');
+    assert.deepEqual(ventanaDe(pagina), SIN_LA_VENTANA);
+    assert.deepEqual(delHasta(pagina), HASTA_COMUN);
+    assert.equal(pagina.el('ml-calculo').hidden, true);
+    // Después de un pedido más nuevo, de otra fecha probable: la ventana y el «Hasta» son los del nuevo, en los dos órdenes
+    for (const viejaPrimero of [true, false]) {
+      demoradas.clear();
+      await pagina.elegir('ml-tipo', 'maternidad');
+      await pagina.escribir('ml-parto', PARTO);
+      await pagina.escribir('ml-desde', '2027-03-08');
+      await pagina.correr();
+      const vieja = demorada();
+      const nueva = demorada();
+      demoradas.set(`${PARTO} ${INICIO}`, vieja);
+      demoradas.set(`2027-04-20 2027-03-08`, nueva);
+      await pagina.escribir('ml-desde', INICIO);
+      await pagina.correr();
+      await pagina.escribir('ml-parto', '2027-04-20');
+      await pagina.escribir('ml-desde', '2027-03-08');
+      await pagina.correr();
+      for (const una of viejaPrimero ? [vieja, nueva] : [nueva, vieja]) {
+        una.soltar();
+        await pagina.esperar();
+        // La vieja, antes que la nueva: el «Hasta» sigue vacío (sin el descarte, sería el del inicio de la vieja)
+        if (una === vieja && viejaPrimero) assert.equal(pagina.el('ml-hasta').value, '', 'la vieja, antes que la nueva');
+      }
+      assert.deepEqual(ventanaDe(pagina), { texto: textoDeLaVentanaDeMaternidad('2027-04-20'), oculta: false }, String(viejaPrimero));
+      assert.equal(pagina.el('ml-hasta').value, hastaDeMaternidad('2027-03-08'), String(viejaPrimero));
+      assert.deepEqual(calculos(pagina).at(-1).cuerpo, { ...CUERPO_DEL_CALCULO, fecha_parto: '2027-04-20', desde: '2027-03-08' });
+      await pagina.elegir('ml-tipo', 'medica');
+    }
+  });
+
+  it('«Guardar»: con «Desde» vacío lo marca y no guarda; con todo bien, el POST va sin el «Hasta» y el segundo paso dice «Maternidad»', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.equal(pagina.el('ml-desde-error').textContent, M.MENSAJES_FORMULARIOS.fecha);
+    assert.equal(pagina.el('ml-desde').getAttribute('aria-invalid'), 'true');
+    assert.equal(pagina.documento.activeElement, pagina.el('ml-desde'));
+    assert.equal(pagina.el('ml-parto-error').hidden, true);
+    assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/licencias'), []);
+    // La ventana sigue
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/licencias').map((pedido) => pedido.cuerpo), [CUERPO_DEL_CALCULO]);
+    assert.deepEqual(delModal(pagina), EN_EL_SEGUNDO_PASO());
+    const insignia = pagina.el('ml-paso-dos').querySelector('.me-insignia');
+    assert.equal(insignia.textContent, 'Maternidad');
+    assert.ok(insignia.classList.contains('violeta'));
+    assert.equal(pagina.el('ml-paso-dos').querySelector('.me-paso-dos-cantidad').textContent, '180 días corridos');
+    assert.equal(pagina.el('ml-paso-dos').querySelector('.me-paso-dos-lista').textContent, 'Está en la lista de 2027.');
+  });
+
+  it('sin la fecha probable, «Guardar» la marca, con el foco en su campo', async () => {
+    const pagina = montarPagina({ responder: conMaternidad() });
+    await pagina.iniciar();
+    await elegirMaternidad(pagina);
+    await pagina.correr();
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(calculos(pagina).length, 0);
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.equal(pagina.el('ml-parto-error').textContent, M.MENSAJES_FORMULARIOS.fecha);
+    assert.equal(pagina.el('ml-parto').getAttribute('aria-invalid'), 'true');
+    assert.equal(pagina.documento.activeElement, pagina.el('ml-parto'));
+    assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/licencias'), []);
+  });
+
+  it('al corregir: el campo abre con la fecha probable de la fila; la ayuda del «Hasta», la de la opción del Resumen; el PUT sin '
+    + 'el «Hasta»', async () => {
+    const pagina = montarPagina({ hash: '#licencias', responder: conMaternidad({ estado: CON_MATERNIDAD, lista: LISTA_CON_MATERNIDAD }) });
+    await pagina.iniciar();
+    await pagina.tocar(pagina.el('vista-licencias').querySelector('[data-editar-licencia="31"]'));
+    await pagina.correr();
+    assert.equal(pagina.el('modal-licencia-titulo').textContent, 'Corregir la licencia del 01/03 al 27/08/2027');
+    // Solo su opción (su tipo es fijo), elegida
+    assert.deepEqual(pagina.el('ml-tipos').querySelectorAll('input').map((radio) => [radio.getAttribute('value'), radio.checked]),
+      [['maternidad', true]]);
+    assert.equal(pagina.el('ml-grupo-parto').hidden, false);
+    assert.equal(pagina.el('ml-parto').value, PARTO);
+    assert.equal(pagina.el('ml-desde').value, INICIO);
+    // La opción propia de opcionesDeLicencia no trae la ayuda: es la de la opción de los tipos del Resumen
+    assert.deepEqual(delHasta(pagina), HASTA_DE_LA_MATERNIDAD);
+    assert.deepEqual(calculos(pagina).at(-1).cuerpo, { ...CUERPO_DEL_CALCULO, id: 31 });
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+    assert.deepEqual(ventanaDe(pagina), CON_LA_VENTANA);
+    await pagina.escribir('ml-desde', '2027-03-08');
+    await pagina.correr();
+    assert.equal(pagina.el('ml-hasta').value, hastaDeMaternidad('2027-03-08'));
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.deepEqual(pagina.pedidosA('PUT', '/api/mi-espacio/licencias/31').map((pedido) => pedido.cuerpo),
+      [{ ...CUERPO_DEL_CALCULO, desde: '2027-03-08' }]);
+    // Una nueva después: el campo, vacío
+    await pagina.tocar(listo(pagina));
+    await elegirMaternidad(pagina);
+    assert.equal(pagina.el('ml-parto').value, '');
+  });
+
+  it('al corregir una que ya empezó en Configuración, la pista dice que no se puede mover y gana sobre la ventana; ya terminada, '
+    + 'fechasFijas', async () => {
+    for (const [marca, pista] of [[{ solo_hasta: true }, MENSAJES_MI_ESPACIO.maternidadEmpezada],
+      [{ fechas_fijas: true, solo_hasta: true }, MENSAJES_MI_ESPACIO.fechasFijas]]) {
+      const licencias = LISTA_CON_MATERNIDAD.licencias.map((fila) => (fila.id === 31 ? { ...fila, ...marca } : fila));
+      const lista = { ...LISTA_CON_MATERNIDAD, licencias };
+      const pagina = montarPagina({ hash: '#licencias', responder: conMaternidad({ estado: CON_MATERNIDAD, lista }) });
+      await pagina.iniciar();
+      await pagina.tocar(pagina.el('vista-licencias').querySelector('[data-editar-licencia="31"]'));
+      await pagina.correr();
+      // El cálculo trajo la ventana, pero la pista gana
+      assert.equal(calculos(pagina).length, 1);
+      assert.deepEqual(ventanaDe(pagina), { texto: pista, oculta: false });
+      await pagina.escribir('ml-parto', '2027-04-20');
+      await pagina.correr();
+      assert.deepEqual(ventanaDe(pagina), { texto: pista, oculta: false });
+    }
+  });
+
+  it('una fila sin fecha probable (NULL) abre con el campo vacío, sin pedir el cálculo; «Guardar» lo marca', async () => {
+    const sinParto = conLicencias(PLANTA.estado, { ...MATERNIDAD_CARGADA, fecha_parto: null });
+    const lista = licenciasDe(PLANTA, { estado: sinParto, anio: 2027 });
+    assert.equal(lista.licencias.find((fila) => fila.id === 31).fecha_parto, null);
+    const pagina = montarPagina({ hash: '#licencias', responder: conMaternidad({ estado: sinParto, lista }) });
+    await pagina.iniciar();
+    await pagina.tocar(pagina.el('vista-licencias').querySelector('[data-editar-licencia="31"]'));
+    await pagina.correr();
+    assert.equal(pagina.abierto('modal-licencia'), true);
+    assert.equal(pagina.el('ml-parto').value, '');
+    assert.equal(pagina.el('ml-grupo-parto').hidden, false);
+    assert.equal(calculos(pagina).length, 0);
+    assert.deepEqual(delHasta(pagina), HASTA_DE_LA_MATERNIDAD);
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.equal(pagina.el('ml-parto-error').textContent, M.MENSAJES_FORMULARIOS.fecha);
+    assert.equal(pagina.documento.activeElement, pagina.el('ml-parto'));
+    assert.deepEqual(pagina.pedidosA('PUT', '/api/mi-espacio/licencias/31'), []);
+    // Con la fecha probable, el cálculo sale
+    await pagina.escribir('ml-parto', PARTO);
+    await pagina.correr();
+    assert.deepEqual(calculos(pagina).at(-1).cuerpo, { ...CUERPO_DEL_CALCULO, id: 31 });
+    assert.equal(pagina.el('ml-hasta').value, FIN);
+  });
+
+  it('la firmante titular: «Autorizo a presentar las Notas Digitales a:» aparece con el paso, como en las vacaciones', async () => {
+    const pagina = montarPagina({ responder: conMaternidad({ soyTitular: true }) });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    // Sin el inicio no hay paso, ni persona a cargo
+    assert.equal(pagina.el('ml-grupo-autorizado').hidden, true);
+    await pagina.escribir('ml-desde', INICIO);
+    await pagina.correr();
+    assert.equal(pagina.el('ml-grupo-autorizado').hidden, false);
+    assert.equal(pagina.el('ml-paso').hidden, false);
+    // «Mostrar a mis compañeros», a administración: la maternidad es de día entero
+    assert.equal(pagina.el('ml-grupo-mostrar').hidden, false);
+    await pagina.escribir('ml-autorizado', '3', 'change');
+    await pagina.tocar(pagina.el('ml-guardar'));
+    assert.deepEqual(pagina.pedidosA('POST', '/api/mi-espacio/licencias').map((pedido) => pedido.cuerpo),
+      [{ ...CUERPO_DEL_CALCULO, autorizado_id: 3 }]);
+  });
+
+  it('«Mostrar a mis compañeros» no está para quien no es de administración', async () => {
+    const resumen = { ...RESUMEN_DE_PLANTA, persona: { ...RESUMEN_DE_PLANTA.persona, ve_companeros: false } };
+    const pagina = montarPagina({ responder: conMaternidad({ resumen }) });
+    await pagina.iniciar();
+    await conLaFechaProbable(pagina);
+    assert.equal(pagina.el('ml-grupo-mostrar').hidden, true);
+  });
+
+  it('la lista de 2027 en la página: la fila con su insignia violeta y el pie con la oración de los días corridos', async () => {
+    const pagina = montarPagina({ hash: '#licencias', responder: conMaternidad({ estado: CON_MATERNIDAD, lista: LISTA_CON_MATERNIDAD }) });
+    await pagina.iniciar();
+    const vista = pagina.el('vista-licencias');
+    assert.equal(vista.innerHTML, M.htmlDeListaDeLicencias(LISTA_CON_MATERNIDAD, 'todas'));
+    assert.equal(vista.querySelector('.me-insignia.violeta').textContent, 'Maternidad');
+    assert.equal(vista.querySelector('.me-nota').textContent, NOTA_CON_LA_MATERNIDAD);
+  });
+});
+
+describe('mi-espacio.html: el estilo de la fecha probable de parto', () => {
+  it('.me-parto: a media columna (la de las fechas, con su separación) y entera en pantallas angostas, sin tocar el display', () => {
+    const regla = reglaDe('.me-parto');
+    assert.ok(regla !== null);
+    assert.match(regla, /max-width: calc\(50% - 7px\);/);
+    assert.doesNotMatch(regla, /display/);
+    assert.match(estiloDeLaPagina(), /@media \(max-width: 520px\) \{ \.me-parto \{ max-width: none; \} \}/);
+    assert.match(reglaDe('.me-fila-campos'), /gap: 0 14px;/);
   });
 });

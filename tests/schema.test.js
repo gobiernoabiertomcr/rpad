@@ -131,9 +131,11 @@ const sinElCorreoDelDatoQuincena = (lista) => lista
   .filter(c => !esDelCorreoDelDatoQuincena(c))
   .map(c => (c === CAMPO_DEL_ADJUNTO ? CAMPO_DEL_ADJUNTO_ANTES : c));
 
-// El tipo de una licencia de Mi espacio: desde los días restituidos, con 'restituidos' al final (diez valores); antes, nueve
+// El tipo de una licencia de Mi espacio: desde la licencia por maternidad, con 'maternidad' al final (once valores); antes, diez,
+// con 'restituidos' al final (desde los días restituidos); y antes de los días restituidos, nueve
 const TIPO_DE_LICENCIA_ANTES = "mi_espacio_licencias.tipo enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado') null=NO default=null key=";
-const TIPO_DE_LICENCIA = "mi_espacio_licencias.tipo enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos') null=NO default=null key=";
+const TIPO_DE_LICENCIA_SIN_MATERNIDAD = "mi_espacio_licencias.tipo enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos') null=NO default=null key=";
+const TIPO_DE_LICENCIA = "mi_espacio_licencias.tipo enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos','maternidad') null=NO default=null key=";
 
 // La estructura de schema.sql sin lo de los días restituidos: sin sus dos tablas y con el tipo de licencia de nueve valores
 const sinLosDiasRestituidos = (lista) => lista
@@ -490,7 +492,8 @@ describe('database/schema.sql', () => {
       'mi_espacio_horas_extras.updated_at timestamp null=YES default=current_timestamp() key=',
       'mi_espacio_licencias.id int(11) null=NO default=null key=PRI',
       'mi_espacio_licencias.usuario_id int(11) null=NO default=null key=MUL',
-      // Desde los días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 6), con 'restituidos' al final
+      // Con 'restituidos' (spec 2026-10-31-mi-espacio-dias-restituidos, 6) y 'maternidad' (spec
+      // 2026-12-18-mi-espacio-licencia-maternidad, 11.1) al final
       TIPO_DE_LICENCIA,
       // Iguales en lo de un día
       'mi_espacio_licencias.desde date null=NO default=null key=',
@@ -501,6 +504,8 @@ describe('database/schema.sql', () => {
       'mi_espacio_licencias.horas_acumuladas decimal(3,1) null=YES default=NULL key=',
       // El mes de las horas extras de un franco, 'AAAA-MM' (spec 2026-12-14-mi-espacio-franco-plazo, 5)
       'mi_espacio_licencias.mes_horas char(7) null=YES default=NULL key=',
+      // La fecha probable de parto de una licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 3.2)
+      'mi_espacio_licencias.fecha_parto date null=YES default=NULL key=',
       // «Mostrar a mis compañeros»
       'mi_espacio_licencias.mostrar tinyint(1) null=NO default=1 key=',
       'mi_espacio_licencias.nota varchar(200) null=YES default=NULL key=',
@@ -2025,6 +2030,9 @@ describe('migracion-feriados.sql', () => {
   // feriados. Su migración va después de esta, y su vuelta atrás, antes que la de esta: la base lo exige
   const MIGRACION_RESTITUCIONES = 'migracion-mi-espacio-restituciones.sql';
   const ROLLBACK_RESTITUCIONES = 'rollback-mi-espacio-restituciones.sql';
+  // Y la de la licencia por maternidad, que va después: el MODIFY de los días restituidos deja el tipo en diez valores, y esta
+  // le vuelve a poner 'maternidad' al final
+  const MIGRACION_MATERNIDAD = 'migracion-mi-espacio-maternidad.sql';
   // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
   const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
   // Sin los comentarios: lo que de verdad se ejecuta
@@ -2096,8 +2104,9 @@ describe('migracion-feriados.sql', () => {
     assert.ok(!anterior.some(esDeLasTablas), 'la base de partida ya tiene las tablas');
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION));
-    // Y lo que se le sumó después: las tablas de los días restituidos
+    // Y lo que se le sumó después: las tablas de los días restituidos y, después, el tipo de la licencia por maternidad
     await root.query(sql(MIGRACION_RESTITUCIONES));
+    await root.query(sql(MIGRACION_MATERNIDAD));
     assert.deepEqual(await columnas(root, BASE_FERIADOS), await columnas(root, BASE_TEMPORAL));
     // Y también las claves foráneas y los índices, que las columnas no muestran del todo
     assert.deepEqual(await clavesAjenasDe(root, BASE_FERIADOS, TABLAS_FERIADOS), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_FERIADOS));
@@ -2117,9 +2126,10 @@ describe('migracion-feriados.sql', () => {
     assert.deepEqual(await columnas(root, BASE_FERIADOS), deMain);
     // El usuario que había cargado el feriado sigue ahí
     assert.equal(await contarEn('usuarios'), 1);
-    // Las dos migraciones vuelven a dejar exactamente la estructura de schema.sql
+    // Las migraciones vuelven a dejar exactamente la estructura de schema.sql
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION_RESTITUCIONES));
+    await root.query(sql(MIGRACION_MATERNIDAD));
     assert.deepEqual(await columnas(root, BASE_FERIADOS), await columnas(root, BASE_TEMPORAL));
     assert.deepEqual(await clavesAjenasDe(root, BASE_FERIADOS, TABLAS_FERIADOS), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_FERIADOS));
     assert.deepEqual(await indicesDe(root, BASE_FERIADOS, TABLAS_FERIADOS), await indicesDe(root, BASE_TEMPORAL, TABLAS_FERIADOS));
@@ -2378,6 +2388,8 @@ describe('migracion-mi-espacio.sql', () => {
   const ROLLBACK_RESTITUCIONES = 'rollback-mi-espacio-restituciones.sql';
   const MIGRACION_ACUMULADAS = 'migracion-mi-espacio-horas-acumuladas.sql';
   const MIGRACION_FRANCO_PLAZO = 'migracion-mi-espacio-franco-plazo.sql';
+  // Después de la del franco: su columna va después de mes_horas
+  const MIGRACION_MATERNIDAD = 'migracion-mi-espacio-maternidad.sql';
   // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
   const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
   // Sin los comentarios: lo que de verdad se ejecuta
@@ -2454,11 +2466,12 @@ describe('migracion-mi-espacio.sql', () => {
     assert.ok(!anterior.some(esDeLasTablas), 'la base de partida ya tiene las tablas');
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION));
-    // Y lo que se le sumó después: el tipo 'restituidos', las tablas de los días restituidos, las horas acumuladas y el mes de
-    // las horas de un franco
+    // Y lo que se le sumó después: el tipo 'restituidos', las tablas de los días restituidos, las horas acumuladas, el mes de
+    // las horas de un franco y la licencia por maternidad (el tipo y la fecha probable de parto)
     await root.query(sql(MIGRACION_RESTITUCIONES));
     await root.query(sql(MIGRACION_ACUMULADAS));
     await root.query(sql(MIGRACION_FRANCO_PLAZO));
+    await root.query(sql(MIGRACION_MATERNIDAD));
     assert.deepEqual(await columnas(root, BASE_MI_ESPACIO), await columnas(root, BASE_TEMPORAL));
     // Y también las claves foráneas, los índices, el motor y la colación, que las columnas no muestran
     assert.deepEqual(await clavesAjenasDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
@@ -2489,6 +2502,7 @@ describe('migracion-mi-espacio.sql', () => {
     await root.query(sql(MIGRACION_RESTITUCIONES));
     await root.query(sql(MIGRACION_ACUMULADAS));
     await root.query(sql(MIGRACION_FRANCO_PLAZO));
+    await root.query(sql(MIGRACION_MATERNIDAD));
     assert.deepEqual(await columnas(root, BASE_MI_ESPACIO), await columnas(root, BASE_TEMPORAL));
     assert.deepEqual(await clavesAjenasDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
     assert.deepEqual(await indicesDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await indicesDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
@@ -3452,6 +3466,218 @@ describe('migracion-mi-espacio-franco-plazo.sql', () => {
   });
 });
 
+// La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 3.2 y 11): el tipo 'maternidad', al final del
+// enum de mi_espacio_licencias, y la columna fecha_parto, la fecha probable de parto. La migración y su vuelta atrás, sobre una
+// base descartable creada con schema.sql. La persona y las fechas son las de la spec, inventadas
+describe('migracion-mi-espacio-maternidad.sql', () => {
+  const BASE_MATERNIDAD = 'rpad_schema_mi_espacio_maternidad_test';
+  const MIGRACION = 'migracion-mi-espacio-maternidad.sql';
+  const ROLLBACK = 'rollback-mi-espacio-maternidad.sql';
+  const COLUMNA = 'mi_espacio_licencias.fecha_parto';
+  const TABLAS = ['mi_espacio_licencias'];
+  // El tipo de licencia, como lo escriben la migración (once valores) y la vuelta atrás (diez)
+  const ENUM_ONCE = "enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos','maternidad')";
+  const ENUM_DIEZ = "enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos')";
+  const escapar = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
+  const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
+  // Sin los comentarios: lo que de verdad se ejecuta
+  const codigo = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('--')).join('\n');
+  const cabecera = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.startsWith('--')).join('\n');
+  const sentencias = (archivo) => codigo(archivo).split(';').map(s => s.trim()).filter(Boolean);
+  const enLaBase = (tabla) => `\`${BASE_MATERNIDAD}\`.\`${tabla}\``;
+  const esLoNuevo = (c) => c.startsWith(`${COLUMNA} `);
+  const tipoDeLicencia = async (base) => (await columnas(root, base)).filter(c => c.startsWith('mi_espacio_licencias.tipo '));
+  // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main): sin la columna y con el
+  // tipo de diez valores
+  const crearBase = async ({ conLoNuevo }) => {
+    await root.query(`DROP DATABASE IF EXISTS \`${BASE_MATERNIDAD}\``);
+    await root.query(`CREATE DATABASE \`${BASE_MATERNIDAD}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await root.query(`USE \`${BASE_MATERNIDAD}\``);
+    await root.query(fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8'));
+    if (!conLoNuevo) {
+      await root.query(`ALTER TABLE mi_espacio_licencias DROP COLUMN fecha_parto;
+        ALTER TABLE mi_espacio_licencias MODIFY tipo ${ENUM_DIEZ} NOT NULL;`);
+    }
+  };
+  // La estructura de main, leída de schema.sql: sin la columna y con el tipo de diez valores
+  const deMain = async () => (await columnas(root, BASE_TEMPORAL)).filter(c => !esLoNuevo(c))
+    .map(c => (c === TIPO_DE_LICENCIA ? TIPO_DE_LICENCIA_SIN_MATERNIDAD : c));
+  // Laura Gómez, de planta (inventada)
+  const cargarPersona = async () => {
+    const [{ insertId }] = await root.query(
+      `INSERT INTO ${enLaBase('usuarios')} (username, password_hash, nombre_completo, email, rol, vinculo) VALUES ('t_admin', 'x', 'Laura Gómez', 't_admin@rpad.test', 'admin', 'planta_permanente')`);
+    return insertId;
+  };
+  // Dos licencias, como las escribe el código de antes (sin nombrar la columna)
+  const cargarLicenciasDeAntes = (usuario) => root.query(
+    `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta) VALUES (?, 'vacaciones', '2027-01-04', '2027-01-15'), (?, 'medica_extraordinaria', '2027-02-01', '2027-02-12')`,
+    [usuario, usuario]);
+  const licencias = async () => (await root.query(
+    `SELECT DATE_FORMAT(desde, '%Y-%m-%d') AS desde, DATE_FORMAT(hasta, '%Y-%m-%d') AS hasta, tipo,
+            DATE_FORMAT(fecha_parto, '%Y-%m-%d') AS fecha_parto, activo
+     FROM ${enLaBase('mi_espacio_licencias')} ORDER BY desde`))[0].map(f => ({ ...f }));
+  // El tipo, las fechas y la fecha de guardado de cada una (la de las notas), que se leen también sin la columna
+  const guardadas = async () => (await root.query(
+    `SELECT DATE_FORMAT(desde, '%Y-%m-%d') AS desde, DATE_FORMAT(hasta, '%Y-%m-%d') AS hasta, tipo,
+            DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS guardada
+     FROM ${enLaBase('mi_espacio_licencias')} ORDER BY desde`))[0].map(f => ({ ...f }));
+  const contarEn = async (tabla) => {
+    const [[{ total }]] = await root.query(`SELECT COUNT(*) AS total FROM ${enLaBase(tabla)}`);
+    return total;
+  };
+  // La misma estructura que schema.sql: las columnas, en su orden, y también las claves foráneas, los índices, el motor y la
+  // colación de la tabla, que las columnas no muestran
+  const comoSchema = async () => {
+    assert.deepEqual(await columnas(root, BASE_MATERNIDAD), await columnas(root, BASE_TEMPORAL));
+    assert.deepEqual(await clavesAjenasDe(root, BASE_MATERNIDAD, TABLAS), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await indicesDe(root, BASE_MATERNIDAD, TABLAS), await indicesDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await motoresDe(root, BASE_MATERNIDAD, TABLAS), await motoresDe(root, BASE_TEMPORAL, TABLAS));
+  };
+
+  after(async () => {
+    await root?.query(`DROP DATABASE IF EXISTS \`${BASE_MATERNIDAD}\``);
+  });
+
+  it('se pega tal cual en phpMyAdmin: sin DELIMITER ni USE, y la migración solo agrega (nada de UPDATE, DROP, RENAME ni CHECK)', () => {
+    assert.doesNotMatch(codigo(MIGRACION), /\b(DELIMITER|USE|UPDATE|DROP|RENAME|CHECK)\b/i);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DELIMITER|USE|CHECK)\b/i);
+    // Los acentos de los comentarios llegan bien desde phpMyAdmin
+    assert.match(codigo(MIGRACION), /^SET NAMES utf8mb4;/);
+    assert.match(codigo(ROLLBACK), /^SET NAMES utf8mb4;/);
+    // Exactamente tres sentencias (spec, 11.1): SET NAMES, el tipo con 'maternidad' al final (la lista entera: se puede
+    // repetir) y la columna, si todavía no está, después de mes_horas
+    const lista = sentencias(MIGRACION);
+    assert.equal(lista.length, 3, lista.join('\n---\n'));
+    assert.match(lista[0], /^SET NAMES utf8mb4$/);
+    assert.match(lista[1], new RegExp(`^ALTER TABLE \`mi_espacio_licencias\` MODIFY \`tipo\` ${escapar(ENUM_ONCE)} NOT NULL$`));
+    assert.match(lista[2],
+      /^ALTER TABLE `mi_espacio_licencias` ADD COLUMN IF NOT EXISTS `fecha_parto` date DEFAULT NULL AFTER `mes_horas`$/);
+  });
+
+  it('las cabeceras dicen la spec, que es obligatoria, el orden, que se puede repetir, cómo se verifica y cómo se deshace; el rollback, qué se pierde, cuántas hay y qué va después', () => {
+    assert.match(cabecera(MIGRACION), /docs\/superpowers\/specs\/2026-12-18-mi-espacio-licencia-maternidad-design\.md/);
+    assert.match(cabecera(MIGRACION), /Solo agrega/);
+    // El código anterior anda con la estructura nueva: no conoce el tipo y nunca lo guarda
+    assert.match(cabecera(MIGRACION), /el código anterior sigue funcionando/);
+    assert.match(cabecera(MIGRACION), /nunca guarda 'maternidad'/);
+    assert.match(cabecera(MIGRACION), /al final de la lista/);
+    assert.match(cabecera(MIGRACION), /Lo valida la API, sin CHECK/);
+    // Sin UPDATE, para no mover la fecha de las notas
+    assert.match(cabecera(MIGRACION), /No carga datos/);
+    assert.match(cabecera(MIGRACION), /updated_at/);
+    assert.match(cabecera(MIGRACION), /ORDEN: correr ANTES de subir el código nuevo, después de migracion-mi-espacio-franco-plazo\.sql/);
+    // Por qué es obligatoria: estadosDe lee la columna
+    assert.match(cabecera(MIGRACION), /Es obligatoria/);
+    assert.match(cabecera(MIGRACION), /estadosDe/);
+    assert.match(cabecera(MIGRACION), /Se puede volver a correr/);
+    assert.match(cabecera(MIGRACION), /Para deshacer: rollback-mi-espacio-maternidad\.sql/);
+    // Las dos verificaciones, comentadas al final
+    assert.match(cabecera(MIGRACION), /SHOW COLUMNS FROM mi_espacio_licencias LIKE 'tipo';/);
+    assert.match(cabecera(MIGRACION), /tiene que terminar en 'maternidad'/);
+    assert.match(cabecera(MIGRACION), /SHOW COLUMNS FROM mi_espacio_licencias LIKE 'fecha_parto';/);
+    assert.match(cabecera(MIGRACION), /1 fila \(fecha_parto, date, YES, NULL\)/);
+    assert.match(cabecera(ROLLBACK), /migracion-mi-espacio-maternidad\.sql/);
+    assert.match(cabecera(ROLLBACK), /ORDEN: primero volver a subir los archivos anteriores y hacer Restart; después correr esto/);
+    // Lo que pasa, dicho con su nombre: las maternidades pasan a médica extraordinaria, sin cambiar la fecha de su nota, y se
+    // pierde la fecha probable de parto
+    assert.match(cabecera(ROLLBACK), /pasan a médica extraordinaria/);
+    assert.match(cabecera(ROLLBACK), /sin cambiar la fecha de su nota/);
+    assert.match(cabecera(ROLLBACK), /Se pierde la fecha probable de parto/);
+    assert.match(cabecera(ROLLBACK), /diez valores/);
+    // Una consulta que solo cuenta: ningún SELECT que liste personas o fechas
+    assert.deepEqual(cabecera(ROLLBACK).match(/SELECT[^;]*;/g), ["SELECT COUNT(*) FROM mi_espacio_licencias WHERE tipo = 'maternidad';"]);
+    assert.doesNotMatch(cabecera(ROLLBACK), /SELECT id\b/);
+    assert.doesNotMatch(cabecera(ROLLBACK), /usuario_id/);
+    // Y si también se deshacen los días restituidos, esto va antes: su vuelta atrás deja el tipo sin 'maternidad'
+    assert.match(cabecera(ROLLBACK), /rollback-mi-espacio-restituciones\.sql/);
+    assert.match(cabecera(ROLLBACK), /Se puede volver a correr/);
+  });
+
+  it('el rollback pasa las maternidades a médica extraordinaria sin mover updated_at, deja el tipo con diez valores y saca la columna', () => {
+    // Exactamente tres sentencias, además de SET NAMES, en este orden (spec, 11.2): las filas antes de achicar el tipo
+    const lista = sentencias(ROLLBACK);
+    assert.equal(lista.length, 4, lista.join('\n---\n'));
+    assert.match(lista[0], /^SET NAMES utf8mb4$/);
+    // Sin tocar la fecha de su nota (updated_at): la vuelta atrás no es un guardado de la persona
+    assert.match(lista[1],
+      /^UPDATE `mi_espacio_licencias` SET `tipo` = 'medica_extraordinaria', `updated_at` = `updated_at` WHERE `tipo` = 'maternidad'$/);
+    assert.match(lista[2], new RegExp(`^ALTER TABLE \`mi_espacio_licencias\` MODIFY \`tipo\` ${escapar(ENUM_DIEZ)} NOT NULL$`));
+    assert.match(lista[3], /^ALTER TABLE `mi_espacio_licencias` DROP COLUMN IF EXISTS `fecha_parto`$/);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DROP TABLE|DELETE|TRUNCATE|INSERT|RENAME)\b/i);
+  });
+
+  it('la columna está en schema.sql y en la base del .env, justo después de mes_horas, una sola vez, y el tipo de las dos termina en \'maternidad\'', async () => {
+    const esperada = `${COLUMNA} date null=YES default=NULL key=`;
+    assert.match(TIPO_DE_LICENCIA, /,'restituidos','maternidad'\) null=NO default=null key=$/);
+    for (const base of [BASE_TEMPORAL, process.env.DB_NAME]) {
+      assert.deepEqual(await tipoDeLicencia(base), [TIPO_DE_LICENCIA], base);
+      const deLaTabla = (await columnas(root, base)).filter(c => c.startsWith('mi_espacio_licencias.'));
+      assert.deepEqual(deLaTabla.filter(esLoNuevo), [esperada], `${base}\n${deLaTabla.join('\n')}`);
+      const posicion = (columna) => deLaTabla.findIndex(c => c.startsWith(`mi_espacio_licencias.${columna} `));
+      assert.equal(posicion('fecha_parto'), posicion('mes_horas') + 1, `${base}\n${deLaTabla.join('\n')}`);
+    }
+  });
+
+  it('desde la estructura de main deja la de schema.sql, se puede repetir y lo ya cargado queda con fecha_parto en NULL, con el mismo updated_at', async () => {
+    await crearBase({ conLoNuevo: false });
+    assert.deepEqual(await columnas(root, BASE_MATERNIDAD), await deMain(), 'la base de partida no es la de main');
+    assert.deepEqual(await tipoDeLicencia(BASE_MATERNIDAD), [TIPO_DE_LICENCIA_SIN_MATERNIDAD]);
+    const usuario = await cargarPersona();
+    await cargarLicenciasDeAntes(usuario);
+    // Una fecha de guardado vieja y conocida, para ver que la migración no la mueve (es la fecha de las notas)
+    await root.query(`UPDATE ${enLaBase('mi_espacio_licencias')} SET updated_at = '2026-12-01 10:00:00'`);
+    const antes = await guardadas();
+    assert.deepEqual(antes.map(f => f.guardada), ['2026-12-01 10:00:00', '2026-12-01 10:00:00']);
+    await root.query(sql(MIGRACION));
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.equal((await columnas(root, BASE_MATERNIDAD)).filter(esLoNuevo).length, 1);
+    // Lo que había, sin fecha probable de parto y con la misma fecha de guardado
+    assert.deepEqual(await guardadas(), antes);
+    assert.deepEqual((await licencias()).map(f => [f.desde, f.tipo, f.fecha_parto, f.activo]),
+      [['2027-01-04', 'vacaciones', null, 1], ['2027-02-01', 'medica_extraordinaria', null, 1]]);
+    // Lo que escribe el código de antes con la estructura nueva (sin nombrar la columna) entra igual y queda en NULL
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta) VALUES (?, 'franco', '2027-02-15', '2027-02-15')`,
+      [usuario]);
+    assert.deepEqual((await licencias()).at(-1), { desde: '2027-02-15', hasta: '2027-02-15', tipo: 'franco', fecha_parto: null, activo: 1 });
+    // El tipo nuevo entra, con su fecha probable de parto (la de la spec, inventada)
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta, fecha_parto) VALUES (?, 'maternidad', '2027-03-01', '2027-08-27', '2027-04-15')`,
+      [usuario]);
+    assert.deepEqual((await licencias()).at(-1),
+      { desde: '2027-03-01', hasta: '2027-08-27', tipo: 'maternidad', fecha_parto: '2027-04-15', activo: 1 });
+  });
+
+  it('el rollback se puede repetir: la maternidad pasa a médica extraordinaria con el mismo updated_at, el tipo queda en diez valores y sin la columna, y la migración vuelve a dejar la estructura de schema.sql', async () => {
+    await crearBase({ conLoNuevo: true });
+    const usuario = await cargarPersona();
+    // Una maternidad con su fecha probable de parto y unas vacaciones, con una fecha de guardado puesta a mano en el pasado
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_licencias')} (usuario_id, tipo, desde, hasta, fecha_parto, updated_at) VALUES (?, 'vacaciones', '2027-01-04', '2027-01-15', NULL, '2026-12-01 10:00:00'), (?, 'maternidad', '2027-03-01', '2027-08-27', '2027-04-15', '2026-12-02 11:30:00')`,
+      [usuario, usuario]);
+    assert.deepEqual((await licencias()).map(f => [f.tipo, f.fecha_parto]), [['vacaciones', null], ['maternidad', '2027-04-15']]);
+    await root.query(sql(ROLLBACK));
+    await root.query(sql(ROLLBACK));
+    // La estructura de main: la de schema.sql sin la columna y con el tipo de diez valores
+    assert.deepEqual(await columnas(root, BASE_MATERNIDAD), await deMain());
+    assert.deepEqual(await tipoDeLicencia(BASE_MATERNIDAD), [TIPO_DE_LICENCIA_SIN_MATERNIDAD]);
+    // Las dos siguen, con sus fechas y su fecha de guardado: la maternidad, como una médica extraordinaria
+    assert.deepEqual(await guardadas(), [
+      { desde: '2027-01-04', hasta: '2027-01-15', tipo: 'vacaciones', guardada: '2026-12-01 10:00:00' },
+      { desde: '2027-03-01', hasta: '2027-08-27', tipo: 'medica_extraordinaria', guardada: '2026-12-02 11:30:00' }
+    ]);
+    // La persona sigue
+    assert.equal(await contarEn('usuarios'), 1);
+    // La migración vuelve a dejar exactamente la estructura de schema.sql; la fecha probable de parto no vuelve: se perdió
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.deepEqual((await licencias()).map(f => [f.desde, f.tipo, f.fecha_parto]),
+      [['2027-01-04', 'vacaciones', null], ['2027-03-01', 'medica_extraordinaria', null]]);
+  });
+});
+
 // Los días de vacaciones que restituye un asueto (spec 2026-10-31-mi-espacio-dias-restituidos, 6 y 14): el tipo 'restituidos'
 // de mi_espacio_licencias, los pedidos de restitución (mi_espacio_restituciones) y la foto de los días por restituir
 // (mi_espacio_restituibles). La migración y su vuelta atrás, sobre una base descartable creada con schema.sql. La persona y las
@@ -3460,6 +3686,9 @@ describe('migracion-mi-espacio-restituciones.sql', () => {
   const BASE_RESTITUCIONES = 'rpad_schema_mi_espacio_restituciones_test';
   const MIGRACION = 'migracion-mi-espacio-restituciones.sql';
   const ROLLBACK = 'rollback-mi-espacio-restituciones.sql';
+  // Lo que se le sumó después, con la licencia por maternidad: su MODIFY le vuelve a poner 'maternidad' al final del tipo, que
+  // el de esta deja en diez valores. Va después de esta
+  const MIGRACION_MATERNIDAD = 'migracion-mi-espacio-maternidad.sql';
   // Las tablas que cambian, para comparar lo que las columnas no muestran
   const TABLAS_QUE_CAMBIAN = ['mi_espacio_licencias', ...TABLAS_MI_ESPACIO_RESTITUCIONES];
   // El tipo de licencia, como lo escriben la migración (diez valores) y la vuelta atrás (nueve)
@@ -3600,7 +3829,7 @@ describe('migracion-mi-espacio-restituciones.sql', () => {
     assert.doesNotMatch(codigo(ROLLBACK), /\b(DELETE|TRUNCATE|INSERT|RENAME)\b/i);
   });
 
-  it('el tipo con diez valores y las dos tablas están en schema.sql y en la base del .env', async () => {
+  it('el tipo con \'restituidos\' y las dos tablas están en schema.sql y en la base del .env', async () => {
     for (const base of [BASE_TEMPORAL, process.env.DB_NAME]) {
       assert.deepEqual(await tipoDeLicencia(base), [TIPO_DE_LICENCIA], base);
       const [tablas] = await root.query(
@@ -3619,6 +3848,8 @@ describe('migracion-mi-espacio-restituciones.sql', () => {
     const antes = await licencias();
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION));
+    // Y lo que se le sumó después: 'maternidad', al final del tipo
+    await root.query(sql(MIGRACION_MATERNIDAD));
     await comoSchema();
     // Las vacaciones siguen como estaban, también la fecha de su nota
     assert.deepEqual(await licencias(), antes);
@@ -3647,8 +3878,10 @@ describe('migracion-mi-espacio-restituciones.sql', () => {
     // La persona y los asuetos siguen
     assert.equal(await contarEn('usuarios'), 1);
     assert.equal(await contarEn('feriados'), 2);
-    // La migración vuelve a dejar exactamente la estructura de schema.sql, sin pedidos ni foto
+    // La migración (y después la de la licencia por maternidad) vuelve a dejar exactamente la estructura de schema.sql, sin
+    // pedidos ni foto
     await root.query(sql(MIGRACION));
+    await root.query(sql(MIGRACION_MATERNIDAD));
     await comoSchema();
     assert.equal(await contarEn('mi_espacio_restituciones'), 0);
     assert.equal(await contarEn('mi_espacio_restituibles'), 0);

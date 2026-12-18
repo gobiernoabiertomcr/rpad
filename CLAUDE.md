@@ -102,6 +102,7 @@ Si tocás esto, leé este documento de `docs/temas/`:
 | Mi espacio: el mes de la agenda, nombre corto | `mi-espacio-agenda-mes.md` |
 | Mi espacio: evento Personal (Público) | `mi-espacio-evento-publico.md` |
 | Mi espacio: nota de licencia en Word | `mi-espacio-nota-word.md` |
+| Mi espacio: licencia por maternidad, las extraordinarias de «Cargar licencia» | `mi-espacio-maternidad.md` |
 | Datito en Datasets: el panel público con IA, sus límites, los archivos que lee y la pestaña Configuración → Datito | `datito.md` |
 | El resumen público: `GET /api/resumen-publico`, la ruta sin sesión para una pantalla chica, su contrato, «se puso al día» y la agenda (feriados, eventos Laboral y el dato de la quincena) | `resumen-publico.md` |
 

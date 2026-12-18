@@ -34,7 +34,8 @@ import {
   repartoDelMes, textoDeLoQueSeMueve, diasDeLaCarga, fechasDeLosAsuetos, textoDelAvisoDeRestitucion,
   textoDelBotonDeRestitucion, textoDeLaFilaDeRestitucion, bajadaDeRestituciones, tituloDeRestitucionQueVence,
   DIAS_DEL_AVISO_DE_RESTITUCION, textoDeLaAyudaDeRestituidos, textoDelHastaDeRestituidos, TIPOS_CON_RESTITUIBLES,
-  horasAcumuladasDe, horasDelMesDe, nombreCorto, mesHorasDe, ventanaDelFranco, diasLibresDelFranco
+  horasAcumuladasDe, horasDelMesDe, nombreCorto, mesHorasDe, ventanaDelFranco, diasLibresDelFranco,
+  TIPOS_EXTRAORDINARIOS, DIAS_DE_MATERNIDAD, textoDeLosDiasCorridos, TEXTO_DEL_HASTA_DE_MATERNIDAD
 } from './miEspacioReglas.js';
 
 // Los dos formatos que ya estaban en las reglas: el panel los usa sin copiarlos
@@ -588,7 +589,8 @@ const textoDeLoQueSeHabilita = ({ hoy, anio, cuenta }) => {
 // Lo que queda de cada tipo, debajo de su opción: «33 disponibles» (con lo que se habilita después, «45 disponibles · 10
 // más el 1/1»), «Quedan 25 h de 42», «Quedan 9 de 15», «Sin tope», «1 de octubre · se usa hasta el 31/01» (los francos que se
 // cargan este mes, con el mes de sus horas y hasta cuándo se usan; sin ninguno, «Ninguno para cargar este mes») y «Quedan 1,5 h en octubre» (con horas acumuladas, «Quedan 1,5 h en octubre · 6,5 acumuladas»: spec
-// 2026-11-03-mi-espacio-horas-acumuladas, 5)
+// 2026-11-03-mi-espacio-horas-acumuladas, 5). La maternidad no tiene tope ni saldo: sus días, «180 días corridos» (spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 6)
 const quedaDelTipo = (tipo, panel, tanques) => {
   if (tipo === 'vacaciones') {
     const disponibles = conUnidad(tanques.vacaciones.numero, 'disponible', 'disponibles');
@@ -596,6 +598,7 @@ const quedaDelTipo = (tipo, panel, tanques) => {
     return despues === '' ? disponibles : `${disponibles} · ${despues}`;
   }
   if (tipo === 'medica_extraordinaria') return 'Sin tope';
+  if (tipo === 'maternidad') return textoDeLosDiasCorridos(DIAS_DE_MATERNIDAD);
   if (tipo === 'franco') {
     const conFrancos = delMesDeUso(panel.cuenta.francos, panel.mes);
     const quedan = cantidadDe(conFrancos?.disponibles);
@@ -654,14 +657,32 @@ const opcionesDeRestituidos = ({ hoy, feriados }, grupos) => {
 
 // Las opciones de «Cargar licencia»: los tipos de la modalidad, sin el uso autorizado (tiene su propio formulario), sin los
 // días restituidos como un tipo más (se ofrecen uno por cada grupo por restituir del caso A, justo después de las
-// vacaciones: `opcionesDeRestituidos`; spec 2026-10-31-mi-espacio-dias-restituidos, 7) ni, con «No estudio», los estudios
+// vacaciones: `opcionesDeRestituidos`; spec 2026-10-31-mi-espacio-dias-restituidos, 7) ni, con «No estudio», los estudios.
+// Primero las comunes, en el orden de `TIPOS_POR_MODALIDAD`, y al final las extraordinarias (`TIPOS_EXTRAORDINARIOS`), en ese
+// mismo orden y con `extraordinaria: true`: la página las deja detrás del enlace de `otras_licencias_texto` (spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 8.3). La de la maternidad suma la ayuda del «Hasta», que pone Mi espacio
+// (`ayuda_hasta`, como las de los días restituidos)
 const NO_SE_OFRECEN = Object.freeze(['uso_autorizado', 'restituidos']);
-const tiposDe = (panel, tanques, grupos) => TIPOS_POR_MODALIDAD[panel.modalidad]
-  .filter((tipo) => !NO_SE_OFRECEN.includes(tipo) && (tipo !== 'estudios' || estudiaEsteAnio(panel)))
-  .flatMap((tipo) => {
-    const opcion = { tipo, nombre: NOMBRES_DE_LAS_OPCIONES[tipo], queda_texto: quedaDelTipo(tipo, panel, tanques) };
-    return tipo === 'vacaciones' ? [opcion, ...opcionesDeRestituidos(panel, grupos)] : [opcion];
-  });
+const tiposDe = (panel, tanques, grupos) => {
+  const delTipo = (tipo) => ({ tipo, nombre: NOMBRES_DE_LAS_OPCIONES[tipo], queda_texto: quedaDelTipo(tipo, panel, tanques) });
+  const ofrecidos = TIPOS_POR_MODALIDAD[panel.modalidad]
+    .filter((tipo) => !NO_SE_OFRECEN.includes(tipo) && (tipo !== 'estudios' || estudiaEsteAnio(panel)));
+  const comunes = ofrecidos.filter((tipo) => !TIPOS_EXTRAORDINARIOS.includes(tipo)).flatMap((tipo) =>
+    (tipo === 'vacaciones' ? [delTipo(tipo), ...opcionesDeRestituidos(panel, grupos)] : [delTipo(tipo)]));
+  const extraordinarias = ofrecidos.filter((tipo) => TIPOS_EXTRAORDINARIOS.includes(tipo)).map((tipo) => (tipo === 'maternidad'
+    ? { ...delTipo(tipo), ayuda_hasta: TEXTO_DEL_HASTA_DE_MATERNIDAD, extraordinaria: true }
+    : { ...delTipo(tipo), extraordinaria: true }));
+  return [...comunes, ...extraordinarias];
+};
+
+// El texto del enlace que suma las extraordinarias a «Cargar licencia» (spec 2026-12-18-mi-espacio-licencia-maternidad, 6 y
+// 8.3): «Otras licencias: médica extraordinaria y maternidad», con los nombres de las opciones marcadas, con la inicial en
+// minúscula. Sin ninguna, '' (y la página no muestra el enlace)
+const textoDeLasOtrasLicencias = (tipos) => {
+  const nombres = tipos.filter((opcion) => opcion.extraordinaria === true)
+    .map(({ nombre }) => `${nombre.slice(0, 1).toLowerCase()}${nombre.slice(1)}`);
+  return nombres.length === 0 ? '' : `Otras licencias: ${enLista(nombres)}`;
+};
 
 /**
  * Los avisos de los días por restituir, entre la banda y «El resto de AAAA» (spec 2026-10-31-mi-espacio-dias-restituidos, 5
@@ -750,7 +771,7 @@ const bienvenidaDe = (hoy, persona, modalidad) => {
  * `vinculosDe` (services/miEspacioPaso.js: un Map del id de cada fila a lo que dice de Configuración, con su `revision`).
  * Devuelve `{ modalidad: { clave, texto } | null, anio, al_texto, mensaje, abrir_saldos, persona: { nombre, ve_companeros,
  * audita, es_superadmin }, marca, vence_pronto, faltantes, para_revisar, tanques: { vacaciones, otros } | null, titular,
- * restituciones, pastillas, extraordinaria, tipos, hoy_y_manana }`:
+ * restituciones, pastillas, extraordinaria, tipos, otras_licencias_texto, hoy_y_manana }`:
  * - sin modalidad, `mensaje` es `sinModalidad` y no hay nada que mostrar ni cargar;
  * - con modalidad y sin arranque, `mensaje` es `sinArranque` y `abrir_saldos` es true (no se puede cargar nada hasta completar
  *   «Mis vacaciones y saldos») y, con un hoy válido, llega además `sin_saldos`, la bienvenida del Resumen (`bienvenidaDe`, spec
@@ -762,8 +783,10 @@ const bienvenidaDe = (hoy, persona, modalidad) => {
  *   `avisosDeSalidas` (las salidas de la planilla de contrato que dejaron de cerrar), `para_revisar` lo que en Configuración
  *   quedó distinto (`paraRevisarDe`, con los vínculos; [] en los dos casos de arriba o sin vínculos: no es un faltante ni
  *   prende la marca), `titular` es la frase de la banda (`{ encabezado, antes, cifra, despues, bajada: [{ texto, vence }] }`,
- *   con `anio` en la oración de lo cargado; null sin tanques), `extraordinaria` la línea corta de la médica extraordinaria y
- *   `tipos`, las opciones de «Cargar licencia» con lo que queda de cada una.
+ *   con `anio` en la oración de lo cargado; null sin tanques), `extraordinaria` la línea corta de la médica extraordinaria,
+ *   `tipos`, las opciones de «Cargar licencia» con lo que queda de cada una (las comunes y, al final, las extraordinarias,
+ *   con `extraordinaria: true`), y `otras_licencias_texto`, el texto del enlace que las suma («Otras licencias: médica
+ *   extraordinaria y maternidad»; spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3; '' sin modalidad o sin arranque).
  * - Los días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 5, 7 y 9), de los grupos de `calculo.restituciones`
  *   (los de `restitucionesDe`; un cálculo de antes, sin ellos, se ve igual que antes): `restituciones` son los avisos de los
  *   grupos por restituir, `[{ clave, texto, accion: { texto, tipo: 'restituidos' | 'restitucion', grupo, restitucion: {
@@ -802,6 +825,7 @@ export const resumenDe = (entrada) => {
     pastillas: null,
     extraordinaria: null,
     tipos: [],
+    otras_licencias_texto: '',
     hoy_y_manana: esObjeto(hoyYManana) ? { ...hoyYManana } : { ausentes_hoy: [], ausentes_manana: [], proximo_feriado: null }
   };
   if (modalidad === null) return { ...resumen, mensaje: MENSAJES_MI_ESPACIO.sinModalidad };
@@ -818,6 +842,7 @@ export const resumenDe = (entrada) => {
   const grupos = gruposDeRestitucion(panel.cuenta);
   const vencePronto = venceProntoDe(panel, grupos);
   const tanques = { vacaciones: tanqueDeVacaciones(panel), otros: otrosTanques(panel) };
+  const tipos = tiposDe(panel, tanques, grupos);
   return {
     ...resumen,
     marca: vencePronto.length > 0,
@@ -830,7 +855,8 @@ export const resumenDe = (entrada) => {
     restituciones: avisosDeRestitucion(grupos, deHoy),
     pastillas: pastillasDe(panel),
     extraordinaria: textoDeLaExtraordinaria(panel),
-    tipos: tiposDe(panel, tanques, grupos)
+    tipos,
+    otras_licencias_texto: textoDeLasOtrasLicencias(tipos)
   };
 };
 
@@ -895,7 +921,8 @@ const textoDeLasFechas = (desde, hasta) => {
 // 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.9), '2 días hábiles', '1 día' (un franco o un uso autorizado de planta, que
 // es un franco), '2 horas' o '7 horas, el día entero'. Los días son los de la carga, con sus días restituibles (`diasDeLaCarga`:
 // unas vacaciones siguen diciendo los días que se pidieron; spec 2026-10-31-mi-espacio-dias-restituidos, 4). Un solo día que
-// no es hábil (un feriado cargado después, que no se restituye), como antes: '1 día corrido, 0 hábiles'
+// no es hábil (un feriado cargado después, que no se restituye), como antes: '1 día corrido, 0 hábiles'. La licencia por
+// maternidad, en días corridos, los de la fila: '180 días corridos' (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.6)
 const textoDeLaCantidad = (fila, horas, { datos, modalidad, fuera, feriados }) => {
   const { tipo, desde, hasta } = fila;
   const enHoras = tipo === 'franquicia' || tipo === 'horas_a_favor'
@@ -905,6 +932,7 @@ const textoDeLaCantidad = (fila, horas, { datos, modalidad, fuera, feriados }) =
     return horas === JORNADA ? `${numeroTexto(horas)} horas, el día entero` : conUnidad(horas, 'hora', 'horas');
   }
   if (tipo === 'franco' || tipo === 'uso_autorizado') return '1 día';
+  if (tipo === 'maternidad') return textoDeLosDiasCorridos(diasEntre(desde, hasta) + 1);
   const habiles = diasDeLaCarga(fila, datos, feriados).length;
   const corridos = diasEntre(desde, hasta) + 1;
   if (corridos === 1 && habiles !== 1) return `1 día corrido, ${conUnidad(habiles, 'hábil', 'hábiles')}`;
@@ -1004,6 +1032,9 @@ const textoDeLosRestituidos = (grupo) => {
  * Las horas a favor (spec 2026-11-03-mi-espacio-horas-acumuladas, 10): una carga de horas a favor suma `horas_acumuladas`, su
  * parte acumulada (0 sin ella: `horasAcumuladasDe`), para que el formulario la corrija con los dos campos, y, con una parte
  * acumulada, dice de dónde salen sus horas en `de_licencias_texto` (`textoDeLasAcumuladasDeLaCarga`). Solo esa clave de más.
+ * La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 7.4): su fila suma `fecha_parto`, la fecha
+ * probable de parto 'AAAA-MM-DD' (lo que no es una fecha, null), para que el formulario la corrija; `de_licencias_texto` va
+ * vacío (la fecha probable no se escribe en la fila). La lista es siempre la de su dueña: ninguna otra lectura la trae.
  */
 const filaDeLicencia = (fila, contexto) => {
   const { datos, cuenta, hoy, persona, vinculos, feriados, grupos } = contexto;
@@ -1058,6 +1089,7 @@ const filaDeLicencia = (fila, contexto) => {
     } : {}),
     ...(tipo === 'horas_a_favor' ? { horas_acumuladas: horasAcumuladasDe(fila) } : {}),
     ...(tipo === 'franco' ? { borrar_aviso: fuera ? '' : textoDeBorrarUnFranco(fila, hoy) } : {}),
+    ...(tipo === 'maternidad' ? { fecha_parto: esFechaIso(fila.fecha_parto) ? fila.fecha_parto : null } : {}),
     ...(tipo === 'restituidos' ? {
       restituidos: cargado === undefined ? null : {
         grupo: cargado.clave, ayuda_desde: textoDeLaAyudaDeRestituidos(cargado, feriados),

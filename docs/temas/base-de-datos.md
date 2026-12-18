@@ -118,8 +118,8 @@ Historia y motivos, en las specs:
   `mi_espacio_anios` (`usuario_id`, `anio` smallint, `dias_vacaciones` tinyint —10 a 30—, `estudios` enum('universitario','secundario') NULL —NULL: no estudia—;
   PK `(usuario_id, anio)`), `mi_espacio_arranque` (`usuario_id` PK y `fecha` DATE, el día en que cargó su saldo inicial; no cambia al corregirlo), `mi_espacio_saldos` (el saldo inicial:
   `usuario_id`, `concepto` enum('vacaciones','franquicias','estudios','medica','familiar','horas_no_utilizadas'), `anio` —en vacaciones, el de la licencia; en el resto, el del arranque— y `cantidad` DECIMAL(5,1);
-  PK `(usuario_id, concepto, anio)`), `mi_espacio_licencias` (`id`, `usuario_id`, `tipo` enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado') —también 'restituidos', al final:
-  ver abajo—, `desde` y `hasta` DATE —iguales en lo de un día—, `horas` DECIMAL(3,1) NULL —solo la franquicia, las horas a favor y el uso autorizado—, `horas_acumuladas` DECIMAL(3,1) NULL —ver abajo—, `mes_horas` char(7) NULL —ver abajo—, `mostrar` tinyint DEFAULT 1, `nota` varchar(200), `licencia_oficial_id` FK a `usuarios_licencias` ON DELETE SET NULL —nunca se dispara:
+  PK `(usuario_id, concepto, anio)`), `mi_espacio_licencias` (`id`, `usuario_id`, `tipo` enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado') —también 'restituidos' y 'maternidad', al final:
+  ver abajo—, `desde` y `hasta` DATE —iguales en lo de un día—, `horas` DECIMAL(3,1) NULL —solo la franquicia, las horas a favor y el uso autorizado—, `horas_acumuladas` DECIMAL(3,1) NULL —ver abajo—, `mes_horas` char(7) NULL —ver abajo—, `fecha_parto` date NULL —ver abajo—, `mostrar` tinyint DEFAULT 1, `nota` varchar(200), `licencia_oficial_id` FK a `usuarios_licencias` ON DELETE SET NULL —nunca se dispara:
   las de Configuración se anulan—, `oficial` enum('creada','unida') NULL, `sin_pasar` varchar(200) NULL —el motivo por el que no pasó—, `activo` —baja lógica—, `created_at` y `updated_at`; índice `(usuario_id, desde, hasta)`), `mi_espacio_horas_extras` (`id`, `usuario_id`, `fecha`, `desde` y `hasta` TIME, `nota`, `activo` y las fechas; índice `(usuario_id, fecha)`; solo las lee planta: ver abajo) y `mi_espacio_avisos` (los emails de vencimiento enviados:
   `usuario_id`, `clave` varchar(40) —'franco-2026-10', 'horas-2026-10' o 'licencia-2024'— y `enviado_at` DATETIME, en hora argentina;
   PK `(usuario_id, clave)`).
@@ -231,7 +231,7 @@ Historia y motivos, en las specs:
   Los grupos, el plazo, el caso y la situación no se guardan: los calculan las reglas con la foto, las fechas y los feriados de hoy (ver `docs/temas/mi-espacio-restituidos.md`).
   `estadosDe` lee las dos, de las cargas y los pedidos activos o no (las tandas cuentan los dos), con dos consultas más para todas las personas.
   Las claves de los emails de los días por restituir (`restitucion-<carga>-<anio>-<tanda>-1` y `-2`) entran en `mi_espacio_avisos.clave`, `varchar(40)`: sin SQL.
-  `migracion-mi-espacio-restituciones.sql` (aditiva y repetible: el `MODIFY` del enum, que deja lo mismo si se repite, y dos `CREATE TABLE IF NOT EXISTS`, primero los pedidos; con la verificación comentada al final, `SHOW TABLES LIKE 'mi_espacio_restitu%';`, 2 filas, y `SHOW COLUMNS FROM mi_espacio_licencias LIKE 'tipo';`, que termina en 'restituidos';
+  `migracion-mi-espacio-restituciones.sql` (aditiva y repetible hasta `migracion-mi-espacio-maternidad.sql`, después de la cual no se repite —ver «La licencia por maternidad»—: el `MODIFY` del enum, que deja lo mismo si se repite, y dos `CREATE TABLE IF NOT EXISTS`, primero los pedidos; con la verificación comentada al final, `SHOW TABLES LIKE 'mi_espacio_restitu%';`, 2 filas, y `SHOW COLUMNS FROM mi_espacio_licencias LIKE 'tipo';`, que termina en 'restituidos' (con la maternidad puesta, termina en 'maternidad');
   no carga datos: los feriados ya cargados no generan fotos) va después de `migracion-mi-espacio-horas-mes-anterior.sql` y **antes** del código, obligatoria:
   `estadosDe` lee las dos tablas, así que sin ellas da «Table doesn't exist» y todo lo de Mi espacio que lee el estado de una persona (el Resumen, las licencias, las horas extras, la planilla, la nota de licencia) da 500 para todos, el paso de Mi espacio de la corrida de la mañana anota el error y, como el feriado saca la foto en su misma transacción, Configuración → Feriados no puede corregir ningún feriado (la corrección siempre lee la foto)
   ni cargar uno, volver a hacer regir uno o cargar el día de «Se pasó al» cuando cae en unas vacaciones ya cargadas («no rige» y la baja siguen andando).
@@ -270,6 +270,15 @@ Historia y motivos, en las specs:
   No carga datos, a propósito: un UPDATE movería `updated_at`, que es la fecha de las notas de licencia.
   El código anterior anda con la columna (no la lee; un franco que cargue queda en NULL; si corrige uno que la tenía, su UPDATE no la toca y queda el mes de antes).
   `rollback-mi-espacio-franco-plazo.sql` va después de volver a los archivos anteriores y borra la columna (`DROP COLUMN IF EXISTS`): las licencias quedan, pero se pierde de qué mes son las horas de cada franco, y los que tienen el día en M+3 pasan a contarse contra las horas de M+1 y pueden dejar el faltante ámbar de los francos, que no frena nada (su cabecera trae la consulta para listarlos antes); si también se deshacen las horas acumuladas, va **antes** que `rollback-mi-espacio-horas-acumuladas.sql`.
+
+## La licencia por maternidad
+
+- `mi_espacio_licencias.tipo` lleva `'maternidad'` al final del enum (once valores) y la tabla suma `fecha_parto` date NULL después de `mes_horas`: la fecha probable de parto, solo en `maternidad`; en cualquier otro tipo, NULL.
+  La lee solo `COLUMNAS_LICENCIA_MIA` (`estadosDe` y `licenciaDe`) y la escriben el INSERT y el UPDATE del controlador (`datos.fecha_parto ?? null`).
+  Nunca sale de la dueña: la regla, la API y quién ve qué están en `docs/temas/mi-espacio-maternidad.md`.
+- `migracion-mi-espacio-maternidad.sql` (aditiva y repetible, sin `UPDATE`) va antes del código: sin ella, todo Mi espacio da 500.
+  `rollback-mi-espacio-maternidad.sql` pasa las maternidades a `medica_extraordinaria` sin mover `updated_at`, vuelve el enum a diez valores y borra la columna.
+  Después de la migración no se vuelve a correr `migracion-mi-espacio-restituciones.sql` (ver `docs/temas/despliegue.md`).
 
 ## La firma digital
 

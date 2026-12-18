@@ -502,6 +502,11 @@
         .me-modal-de { margin: 0 0 16px; color: var(--sg-texto); font-size: 0.92rem; }
         .me-opcional { font-weight: 400; color: var(--sg-suave); }
         .me-fila-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 14px; }
+        /* La fecha probable de parto de una maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.1): arriba de las fechas, a
+           media columna (la mitad de la fila de «Desde» y «Hasta», menos la mitad de su separación); entera en pantallas angostas. Sin
+           display: lo oculta hidden */
+        .me-parto { max-width: calc(50% - 7px); }
+        @media (max-width: 520px) { .me-parto { max-width: none; } }
         /* Las horas a favor con horas acumuladas (spec 2026-11-03-mi-espacio-horas-acumuladas, 5; la opción B de la maqueta): en lugar
            del campo «Horas», «De noviembre» y «Acumuladas» en la misma fila (en el teléfono, una debajo de la otra), con sus topes al
            lado del rótulo y, debajo, el total en negrita y la ayuda de la autorización */
@@ -512,6 +517,9 @@
         .me-grupo { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
         .me-grupo legend { padding: 0; margin-bottom: 8px; }
         .me-grupo .form-hint { margin: 8px 0 0; }
+        /* El enlace «Otras licencias: …» de «Cargar licencia», debajo de las opciones (spec
+           2026-12-18-mi-espacio-licencia-maternidad, 8.3; el texto lo pone mi-espacio.js). Sin display: lo oculta hidden */
+        .me-otras { margin-top: 10px; }
         /* Las opciones grandes (los tipos y los estudios): un radio con su nombre y, debajo, lo que queda */
         .me-opciones { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
         .me-opcion { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--sg-borde-control); border-radius: 12px; background: #fff; cursor: pointer; color: var(--sg-texto); }
@@ -1170,10 +1178,11 @@
          tiene su <id>-error en su aria-describedby, y el error sin campo va arriba del cuerpo, dentro del modal. Los textos no
          tienen maxlength: cuenta unidades de UTF-16 (un emoji, dos) y el servidor cuenta caracteres -->
 
-    <!-- «Cargar licencia» y «Corregir la licencia»: el tipo, sus campos, el cálculo del servidor, «Mostrar a mis compañeros» (solo
-         administración), la persona a cargo del firmante (solo en sus vacaciones), el aviso del paso a Configuración y el de los
-         días sin auditor. Al guardar, el segundo paso (spec 2026-10-27-mi-espacio-licencia-word, 6): mi-espacio.js oculta el cuerpo
-         y el pie del formulario y muestra los suyos, con la licencia guardada, la nota a la vista, «Listo» y «Descargar Word» -->
+    <!-- «Cargar licencia» y «Corregir la licencia»: el tipo (en una carga nueva, las extraordinarias detrás del enlace #ml-otras),
+         sus campos, el cálculo del servidor, «Mostrar a mis compañeros» (solo administración), la persona a cargo del firmante (en
+         sus vacaciones, los días restituidos y la maternidad), el aviso del paso a Configuración y el de los días sin auditor. Al guardar, el segundo paso (spec
+         2026-10-27-mi-espacio-licencia-word, 6): mi-espacio.js oculta el cuerpo y el pie del formulario y muestra los suyos, con la
+         licencia guardada, la nota a la vista, «Listo» y «Descargar Word» -->
     <div class="modal-overlay" id="modal-licencia">
         <div class="modal me-modal" role="dialog" aria-modal="true" aria-labelledby="modal-licencia-titulo">
             <div class="modal-header">
@@ -1185,8 +1194,15 @@
                 <fieldset class="me-grupo" id="ml-tipos" aria-describedby="ml-tipos-error">
                     <legend class="form-label">Tipo</legend>
                     <div class="me-opciones" id="ml-tipos-opciones"></div>
+                    <button type="button" class="sg-link me-otras" id="ml-otras" hidden></button>
                     <p class="form-error" id="ml-tipos-error" hidden></p>
                 </fieldset>
+                <div class="form-group me-parto" id="ml-grupo-parto" hidden>
+                    <label class="form-label" for="ml-parto">Fecha probable de parto</label>
+                    <input type="date" class="form-input" id="ml-parto" aria-describedby="ml-parto-ayuda ml-parto-error">
+                    <p class="form-hint" id="ml-parto-ayuda">La del certificado médico.</p>
+                    <p class="form-error" id="ml-parto-error" hidden></p>
+                </div>
                 <div class="me-fila-campos">
                     <div class="form-group">
                         <label class="form-label" for="ml-desde" id="ml-desde-rotulo">Desde</label>
@@ -1617,6 +1633,6 @@
     <script src="js/auth.js?v=20261204"></script>
     <script src="js/main.js?v=20261204"></script>
     <script src="js/api.js?v=20261204"></script>
-    <script src="js/mi-espacio.js?v=20261236"></script>
+    <script src="js/mi-espacio.js?v=20261237"></script>
 </body>
 </html>

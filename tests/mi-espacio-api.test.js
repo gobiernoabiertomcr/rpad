@@ -22,7 +22,8 @@ import {
   AVISO_SIN_PERSONA_A_CARGO, textoSuperpuestaConConfiguracion, textoNoPaso, textoYaNoCubierta, textoEnConfiguracion,
   textoUnida, textoSigueEnConfiguracion, TEXTO_TAMBIEN_EN_CONFIGURACION, TEXTO_NO_SE_COPIA,
   TEXTO_ANULADA_EN_CONFIGURACION, TEXTO_NO_DIA_ENTERO, textoRevisalaEnConfiguracion, textoDesdeDeLosRestituidos,
-  textoSinHorasAFavor, textoQuedanAcumuladas, nombreDelMes, textoSinFranco, textoVentanaDelFranco
+  textoSinHorasAFavor, textoQuedanAcumuladas, nombreDelMes, textoSinFranco, textoVentanaDelFranco,
+  textoDeLaVentanaDeMaternidad, textoMaternidadDespues, TIPOS_LICENCIA, NOMBRES_TIPO
 } from '../services/miEspacioReglas.js';
 import { MENSAJES_NOTA } from '../services/miEspacioNota.js';
 import { diaDeLaSemana } from '../services/feriadosReglas.js';
@@ -113,12 +114,16 @@ const conSaldo = (clave, concepto, anio, cantidad) => query(
   [usuarios[clave].id, concepto, anio, cantidad]
 );
 // `horas_acumuladas`: la parte de `horas` que sale de las horas acumuladas de contrato (spec
-// 2026-11-03-mi-espacio-horas-acumuladas, 6); sin ella, NULL
-const conLicencia = async (clave, { tipo, desde, hasta = desde, horas = null, horas_acumuladas = null, nota = null, activo = 1, mostrar = 1 }) =>
+// 2026-11-03-mi-espacio-horas-acumuladas, 6); sin ella, NULL. `fecha_parto`: la fecha probable de parto de una maternidad
+// (spec 2026-12-18-mi-espacio-licencia-maternidad, 7); sin ella, NULL
+const conLicencia = async (clave, {
+  tipo, desde, hasta = desde, horas = null, horas_acumuladas = null, nota = null, activo = 1, mostrar = 1, fecha_parto = null
+}) =>
   (await query(
-    `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, horas_acumuladas, nota, activo, mostrar)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [usuarios[clave].id, tipo, desde, hasta, horas, horas_acumuladas, nota, activo, mostrar]
+    `INSERT INTO mi_espacio_licencias (usuario_id, tipo, desde, hasta, horas, horas_acumuladas, fecha_parto, nota, activo,
+       mostrar)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [usuarios[clave].id, tipo, desde, hasta, horas, horas_acumuladas, fecha_parto, nota, activo, mostrar]
   )).insertId;
 const conHorasExtras = async (clave, { fecha, desde, hasta, nota = null, activo = 1 }) => (await query(
   'INSERT INTO mi_espacio_horas_extras (usuario_id, fecha, desde, hasta, nota, activo) VALUES (?, ?, ?, ?, ?, ?)',
@@ -2428,8 +2433,12 @@ describe('«Hoy no están»', () => {
       success: true, data: { puede_ver: true, ausentes: [ausente('Martín', q(0), q(8), q(9))] }
     });
     for (const cada of res.body.data.ausentes) assert.deepEqual(Object.keys(cada), CLAVES_DEL_AUSENTE);
-    const texto = JSON.stringify(res.body);
-    for (const nada of ['vacaciones', 'Vacaciones', 'medica', 'médica', 'Viaje', 'Turno']) assert.ok(!texto.includes(nada), nada);
+    // Ningún tipo, por su clave ni por su nombre (así el próximo tipo entra solo), ni «médica» suelta, ni las palabras de las
+    // notas; en minúsculas, el texto y la palabra («atención médica» o «Familiar» también se ven)
+    const texto = JSON.stringify(res.body).toLowerCase();
+    for (const nada of [...TIPOS_LICENCIA, ...Object.values(NOMBRES_TIPO), 'médica', 'Viaje', 'Turno']) {
+      assert.ok(!texto.includes(nada.toLowerCase()), nada);
+    }
 
     // Pedida solo por el último día, se ve entera: desde el primer día y con su vuelta
     const delFinal = await ausentes('adminA', q(8), q(8));
@@ -2716,8 +2725,8 @@ describe('la lectura (services/miEspacioDatos.js)', () => {
 
     const estado = await datos.estadoDe(usuarios.adminA.id);
     const licencia = (id, tipo, desde, hasta, horas, nota = null, horas_acumuladas = null) => ({
-      id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas: null, mostrar: 1, nota, licencia_oficial_id: null, oficial: null,
-      sin_pasar: null
+      id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas: null, fecha_parto: null, mostrar: 1, nota,
+      licencia_oficial_id: null, oficial: null, sin_pasar: null
     });
     assert.deepEqual(estado, {
       modalidad: 'planta',
@@ -4828,4 +4837,333 @@ describe('el plazo del franco: el mes de sus horas', () => {
       assert.deepEqual(await mesesGuardados(), [[id, 'franco', '2027-01-20', '2026-10']]);
     });
   });
+});
+
+// La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5, 7 y 9): la fecha probable de parto viaja
+// en el cuerpo del cálculo, del alta y de la corrección (nunca en una URL); el «Hasta» lo pone el servidor, 180 días corridos
+// con los dos incluidos, y el cálculo dice la ventana del inicio (`ayuda_desde`, solo en una maternidad). Con el reloj de
+// verdad: la fecha probable es q(13) y el inicio, q(0), dentro de su ventana (de 45 días antes a ese día). Las personas son
+// las inventadas del archivo
+describe('la licencia por maternidad', () => {
+  const PARTO = q(13);
+  const DESDE = q(0);
+  const HASTA = sumarDias(DESDE, 179);
+  const VENTANA = textoDeLaVentanaDeMaternidad(PARTO);
+  const ASIMISMO = 'Asimismo, con el objetivo de mantener el correcto flujo de trabajo, durante mi licencia ';
+  const LAS_TAREAS = 'se encargará de las tareas de la Dirección a mi cargo.';
+  // El cuerpo de una maternidad, como lo manda la página (sin «Hasta»)
+  const maternidad = (cambios = {}) => ({ tipo: 'maternidad', fecha_parto: PARTO, desde: DESDE, ...cambios });
+
+  beforeEach(async () => {
+    await query("DELETE FROM usuarios_auditoria WHERE accion IN ('licencia_cargada', 'licencia_editada', 'licencia_anulada')");
+    await query('DELETE FROM usuarios_firmas');
+    await query('UPDATE notas_digitales_config SET firmante_usuario_id = NULL');
+  });
+
+  const calcularMia = (clave, cuerpo) => api.post('/mi-espacio/licencias/calculo', cuerpo, como(clave));
+  const cargarMia = (clave, cuerpo) => api.post('/mi-espacio/licencias', cuerpo, como(clave));
+  const corregirMia = (clave, id, cuerpo) => api.put(`/mi-espacio/licencias/${id}`, cuerpo, como(clave));
+  const verNota = (clave, id) => api.get(`/mi-espacio/licencias/${id}/nota`, como(clave));
+  const bajarWord = (clave, id) => api.get(`/mi-espacio/licencias/${id}/word`, como(clave));
+  // Las licencias activas de una persona como quedaron en la base, con la fecha probable como texto
+  const guardadas = async (clave) => (await query(
+    `SELECT id, tipo, DATE_FORMAT(desde, '%Y-%m-%d') AS desde, DATE_FORMAT(hasta, '%Y-%m-%d') AS hasta,
+       DATE_FORMAT(fecha_parto, '%Y-%m-%d') AS fecha_parto, mostrar, nota
+     FROM mi_espacio_licencias WHERE usuario_id = ? AND activo = 1 ORDER BY id`,
+    [usuarios[clave].id]
+  )).map((fila) => ({ ...fila, mostrar: Number(fila.mostrar) }));
+  // Las licencias de Configuración de una persona: [desde, hasta, autorizado_id, anulada]
+  const deConfiguracion = async (clave) => (await query(
+    `SELECT DATE_FORMAT(desde, '%Y-%m-%d') AS desde, DATE_FORMAT(hasta, '%Y-%m-%d') AS hasta, autorizado_id, anulada
+     FROM usuarios_licencias WHERE usuario_id = ? ORDER BY desde, id`,
+    [usuarios[clave].id]
+  )).map((fila) => [fila.desde, fila.hasta, fila.autorizado_id, Number(fila.anulada)]);
+  // La fila de la lista de un año (sin año, el de DESDE)
+  const filaDeLaLista = async (clave, id, anio = ANIO_Q) => {
+    const res = await api.get(`/mi-espacio/licencias?anio=${anio}`, como(clave));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    sinFechasConHora(res.body.data);
+    return res.body.data.licencias.find((fila) => fila.id === id);
+  };
+
+  describe('el cálculo', () => {
+    it('solo con la fecha probable (sin «Desde»): ni error ni cuenta, solo la ventana', async () => {
+      assert.ok(VENTANA.startsWith('Podés empezar del '), VENTANA);
+      await listoParaCargar('adminA');
+      for (const cuerpo of [{ tipo: 'maternidad', fecha_parto: PARTO }, maternidad({ desde: '' }), maternidad({ desde: null })]) {
+        const res = await calcularMia('adminA', cuerpo);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.deepEqual(res.body, { success: true, data: { error: null, vista: null, paso: null, ayuda_desde: VENTANA } },
+          JSON.stringify(cuerpo));
+      }
+      assert.deepEqual(await guardadas('adminA'), []);
+    });
+
+    it('con el inicio: el «Hasta» de Mi espacio (el del cuerpo no cuenta), sus días corridos, el paso y la ventana', async () => {
+      await listoParaCargar('adminA');
+      for (const cuerpo of [maternidad(), maternidad({ hasta: q(3) })]) {
+        const res = await calcularMia('adminA', cuerpo);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        const { error, vista, paso, ayuda_desde: ayudaDesde } = res.body.data;
+        assert.equal(error, null);
+        assert.equal(vista.hasta, HASTA);
+        assert.equal(vista.texto_dias, `180 días corridos: del ${diaDeLaSemana(DESDE)} ${formatoCorto(DESDE)} al `
+          + `${diaDeLaSemana(HASTA)} ${formatoCorto(HASTA)}`);
+        assert.deepEqual([vista.texto_reparto, vista.queda_texto], ['', '']);
+        assert.equal(paso.pasa, true);
+        assert.equal(ayudaDesde, VENTANA);
+      }
+      assert.deepEqual(await guardadas('adminA'), []);
+    });
+
+    it('con el inicio después de la fecha probable: el error en «Desde», con la ventana al lado', async () => {
+      await listoParaCargar('adminA');
+      const res = await calcularMia('adminA', maternidad({ desde: sumarDias(PARTO, 1) }));
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.deepEqual(res.body.data, {
+        error: { campo: 'desde', mensaje: textoMaternidadDespues(PARTO) }, vista: null, paso: null, ayuda_desde: VENTANA
+      });
+    });
+
+    it('una fecha probable que no es un texto de una fecha: el error en fecha_parto, sin ventana, con o sin «Desde»', async () => {
+      await listoParaCargar('adminA');
+      for (const fecha_parto of [15, null, [], {}, '2027-02-30']) {
+        for (const cuerpo of [{ tipo: 'maternidad', fecha_parto }, { tipo: 'maternidad', fecha_parto, desde: DESDE }]) {
+          const res = await calcularMia('adminA', cuerpo);
+          assert.equal(res.status, 200, JSON.stringify(res.body));
+          assert.deepEqual(res.body.data, {
+            error: { campo: 'fecha_parto', mensaje: MENSAJES_MI_ESPACIO.fecha }, vista: null, paso: null, ayuda_desde: ''
+          }, JSON.stringify(cuerpo));
+        }
+      }
+    });
+
+    it('otro tipo, aunque traiga una fecha_parto en el cuerpo, responde sin ayuda_desde', async () => {
+      await listoParaCargar('adminA');
+      await conSaldo('adminA', 'vacaciones', ANIO - 1, '20.0');
+      const bien = await calcularMia('adminA', { tipo: 'vacaciones', desde: q(0), hasta: q(4), fecha_parto: PARTO });
+      assert.equal(bien.status, 200, JSON.stringify(bien.body));
+      assert.equal(bien.body.data.error, null);
+      const conError = await calcularMia('adminA', { tipo: 'otro', desde: q(0), fecha_parto: PARTO });
+      assert.equal(conError.status, 200, JSON.stringify(conError.body));
+      for (const res of [bien, conError]) {
+        assert.equal(Object.hasOwn(res.body.data, 'ayuda_desde'), false);
+        assert.deepEqual(Object.keys(res.body.data).sort(), ['error', 'paso', 'vista']);
+      }
+    });
+
+    it('sin «Desde», los otros errores salen igual: sin arranque y el tipo fijo (Review Focus 4)', async () => {
+      // adminB no cargó el saldo inicial: sin arranque
+      const sinArranque = await calcularMia('adminB', { tipo: 'maternidad', fecha_parto: PARTO });
+      assert.equal(sinArranque.status, 200, JSON.stringify(sinArranque.body));
+      assert.deepEqual(sinArranque.body.data, {
+        error: { campo: null, mensaje: MENSAJES_MI_ESPACIO.sinArranque }, vista: null, paso: null, ayuda_desde: VENTANA
+      });
+      // Una médica guardada no pasa a ser una maternidad
+      await listoParaCargar('adminA');
+      const medica = await conLicencia('adminA', { tipo: 'medica', desde: q(0), hasta: q(1) });
+      const fija = await calcularMia('adminA', { tipo: 'maternidad', fecha_parto: PARTO, id: medica });
+      assert.equal(fija.status, 200, JSON.stringify(fija.body));
+      assert.equal(fija.body.data.error.campo, 'tipo');
+      assert.equal(fija.body.data.error.mensaje, MENSAJES_MI_ESPACIO.maternidadFija);
+      assert.equal(fija.body.data.ayuda_desde, VENTANA);
+    });
+  });
+
+  describe('el alta', () => {
+    it('guarda la fecha probable y el «Hasta» de Mi espacio (el del cuerpo no cuenta), y la lista la devuelve', async () => {
+      await listoParaCargar('adminA');
+      const res = await cargarMia('adminA', maternidad({ hasta: q(3) }));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id } = res.body.data;
+      assert.deepEqual(res.body, { success: true, data: { id }, message: 'Licencia cargada.' });
+      assert.deepEqual(await guardadas('adminA'),
+        [{ id, tipo: 'maternidad', desde: DESDE, hasta: HASTA, fecha_parto: PARTO, mostrar: 1, nota: null }]);
+      const fila = await filaDeLaLista('adminA', id);
+      // El texto exacto, no una fecha con hora
+      assert.strictEqual(fila.fecha_parto, PARTO);
+      assert.deepEqual([fila.tipo, fila.desde, fila.hasta, fila.cantidad_texto, fila.de_licencias_texto],
+        ['maternidad', DESDE, HASTA, '180 días corridos', '']);
+    });
+
+    it('sin «Desde», sin fecha probable o encima de otra con la misma fecha probable: 400, y no se guarda', async () => {
+      await listoParaCargar('adminA');
+      for (const cuerpo of [{ tipo: 'maternidad', fecha_parto: PARTO }, maternidad({ desde: '' }), maternidad({ desde: null })]) {
+        const res = await cargarMia('adminA', cuerpo);
+        assert.equal(res.status, 400, JSON.stringify(cuerpo));
+        assert.deepEqual(res.body, rechazo(MENSAJES_MI_ESPACIO.fecha, 'desde'), JSON.stringify(cuerpo));
+      }
+      const sinParto = await cargarMia('adminA', { tipo: 'maternidad', desde: DESDE });
+      assert.equal(sinParto.status, 400);
+      assert.deepEqual(sinParto.body, rechazo(MENSAJES_MI_ESPACIO.fecha, 'fecha_parto'));
+      assert.deepEqual(await guardadas('adminA'), []);
+      // La primera entra; una segunda con la misma fecha probable se pisa con ella, con cualquier inicio de la ventana
+      assert.equal((await cargarMia('adminA', maternidad())).status, 201);
+      const segunda = await cargarMia('adminA', maternidad({ desde: q(1) }));
+      assert.equal(segunda.status, 400);
+      assert.deepEqual(segunda.body, rechazo(textoSuperpuesta(q(1)), 'desde'));
+      assert.equal((await guardadas('adminA')).length, 1);
+    });
+
+    it('otro tipo con una fecha_parto en el cuerpo la guarda en NULL', async () => {
+      await listoParaCargar('adminA');
+      const res = await cargarMia('adminA', { tipo: 'medica', desde: q(0), hasta: q(1), fecha_parto: PARTO });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual((await guardadas('adminA')).map((fila) => [fila.tipo, fila.fecha_parto]), [['medica', null]]);
+    });
+  });
+
+  describe('la corrección', () => {
+    it('cambia la fecha probable y el inicio a otro de su ventana, y el «Hasta» lo sigue', async () => {
+      await listoParaCargar('adminA');
+      const { body } = await cargarMia('adminA', maternidad());
+      const { id } = body.data;
+      const OTRO_PARTO = q(20);
+      const OTRO_DESDE = q(2);
+      const res = await corregirMia('adminA', id, { tipo: 'maternidad', fecha_parto: OTRO_PARTO, desde: OTRO_DESDE });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.message, 'Licencia corregida.');
+      assert.deepEqual((await guardadas('adminA')).map((fila) => [fila.id, fila.desde, fila.hasta, fila.fecha_parto]),
+        [[id, OTRO_DESDE, sumarDias(OTRO_DESDE, 179), OTRO_PARTO]]);
+    });
+
+    it('otro tipo queda con fecha_parto en NULL; ninguna cambia de tipo desde o hacia la maternidad', async () => {
+      await listoParaCargar('adminA');
+      await conSaldo('adminA', 'vacaciones', ANIO - 1, '20.0');
+      // Unas vacaciones con una fecha probable que no deberían tener (por SQL): la corrección la borra
+      const vacaciones = await conLicencia('adminA', { tipo: 'vacaciones', desde: q(0), hasta: q(4), fecha_parto: PARTO });
+      const corregida = await corregirMia('adminA', vacaciones,
+        { tipo: 'vacaciones', desde: q(0), hasta: q(4), fecha_parto: PARTO });
+      assert.equal(corregida.status, 200, JSON.stringify(corregida.body));
+      assert.deepEqual((await guardadas('adminA')).map((fila) => [fila.id, fila.fecha_parto]), [[vacaciones, null]]);
+
+      const { body } = await cargarMia('adminA', maternidad({ desde: q(7) }));
+      assert.equal(body.success, true, JSON.stringify(body));
+      const haciaOtro = await corregirMia('adminA', body.data.id, { tipo: 'medica', desde: q(7), hasta: q(8) });
+      assert.equal(haciaOtro.status, 400);
+      assert.deepEqual(haciaOtro.body, rechazo(MENSAJES_MI_ESPACIO.maternidadFija, 'tipo'));
+      const desdeOtro = await corregirMia('adminA', vacaciones, maternidad({ fecha_parto: q(20), desde: q(0) }));
+      assert.equal(desdeOtro.status, 400);
+      assert.deepEqual(desdeOtro.body, rechazo(MENSAJES_MI_ESPACIO.maternidadFija, 'tipo'));
+      assert.deepEqual((await guardadas('adminA')).map((fila) => [fila.tipo, fila.desde, fila.fecha_parto]),
+        [['vacaciones', q(0), null], ['maternidad', q(7), PARTO]]);
+    });
+  });
+
+  it('el paso: la de la administradora pasa a Configuración con sus fechas y sin ningún email; la de la colaboradora, no',
+    async () => {
+      await mailpit.vaciar();
+      await listoParaCargar('adminA');
+      const deLaAdministradora = await cargarMia('adminA', maternidad());
+      assert.equal(deLaAdministradora.status, 201, JSON.stringify(deLaAdministradora.body));
+      assert.deepEqual(await deConfiguracion('adminA'), [[DESDE, HASTA, null, 0]]);
+
+      await listoParaCargar('colab');
+      const deLaColaboradora = await cargarMia('colab', maternidad());
+      assert.equal(deLaColaboradora.status, 201, JSON.stringify(deLaColaboradora.body));
+      assert.deepEqual(await deConfiguracion('colab'), []);
+      assert.deepEqual((await guardadas('colab')).map((fila) => [fila.tipo, fila.hasta, fila.mostrar]),
+        [['maternidad', HASTA, 0]]);
+
+      await new Promise((listo) => setTimeout(listo, 500));
+      assert.deepEqual(await mailpit.mensajes(), []);
+    });
+
+  it('la firmante titular deja a alguien a cargo: el cálculo lo ofrece, la de Configuración lo lleva y la nota lo dice',
+    async () => {
+      await comoTitular('adminB');
+      await conFirma('adminA');
+      await listoParaCargar('adminB');
+      const calculo = await calcularMia('adminB', maternidad());
+      assert.equal(calculo.status, 200, JSON.stringify(calculo.body));
+      assert.equal(calculo.body.data.error, null);
+      assert.equal(calculo.body.data.paso.firmante.puede_autorizar, true);
+
+      const res = await cargarMia('adminB', maternidad({ autorizado_id: usuarios.adminA.id }));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual(await deConfiguracion('adminB'), [[DESDE, HASTA, usuarios.adminA.id, 0]]);
+
+      await query('UPDATE usuarios SET cargo = ? WHERE id = ?', ['Coordinadora de Sistemas', usuarios.adminA.id]);
+      try {
+        const nota = await verNota('adminB', res.body.data.id);
+        assert.equal(nota.status, 200, JSON.stringify(nota.body));
+        assert.ok(nota.body.data.html.includes(`${ASIMISMO}Laura Gómez, Coordinadora de Sistemas, ${LAS_TAREAS}`),
+          nota.body.data.html);
+      } finally {
+        await query('UPDATE usuarios SET cargo = NULL WHERE id = ?', [usuarios.adminA.id]);
+      }
+    });
+
+  it('la lectora de contrato: la carga, su fila de la lista y su nota, en la hoja y en el Word', async () => {
+    // El lector del archivo no tiene vínculo: en esta prueba es de contrato
+    await query('UPDATE usuarios SET vinculo = ? WHERE id = ?', ['contrato', usuarios.lector.id]);
+    try {
+      await listoParaCargar('lector');
+      const res = await cargarMia('lector', maternidad());
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id } = res.body.data;
+      assert.deepEqual(await deConfiguracion('lector'), []);
+
+      const fila = await filaDeLaLista('lector', id);
+      assert.deepEqual([fila.tipo_nombre, fila.cantidad_texto, fila.fecha_parto, fila.mostrar_texto],
+        ['Maternidad', '180 días corridos', PARTO, '']);
+
+      const nota = await verNota('lector', id);
+      assert.equal(nota.status, 200, JSON.stringify(nota.body));
+      const { html } = nota.body.data;
+      assert.ok(html.includes('licencia por maternidad por ciento ochenta (180) días corridos, a partir del día '
+        + `${diaDeLaSemana(DESDE)} ${formatoLargo(DESDE)}`), html);
+      assert.ok(html.includes(`con fecha probable de parto el día ${diaDeLaSemana(PARTO)} ${formatoLargo(PARTO)}.`), html);
+      assert.deepEqual(nota.body.data.fila, fila);
+
+      const word = await bajarWord('lector', id);
+      assert.equal(word.status, 200);
+      assert.ok(word.headers.get('content-disposition').includes(`filename="Nota de licencia - Maternidad - ${DESDE}.docx"`),
+        word.headers.get('content-disposition'));
+    } finally {
+      await query("UPDATE usuarios SET vinculo = NULL, rol = 'lector' WHERE id = ?", [usuarios.lector.id]);
+    }
+  });
+
+  it('la carga tardía (Review Focus 1): pasa a Configuración en curso, su inicio queda fijo y no se borra', async () => {
+    const INICIO = dia(-3);
+    const PARTO_CERCA = dia(10);
+    await listoParaCargar('adminA');
+    const res = await cargarMia('adminA', { tipo: 'maternidad', fecha_parto: PARTO_CERCA, desde: INICIO });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const { id } = res.body.data;
+    assert.deepEqual(await deConfiguracion('adminA'), [[INICIO, sumarDias(INICIO, 179), null, 0]]);
+
+    const otroInicio = await corregirMia('adminA', id, { tipo: 'maternidad', fecha_parto: PARTO_CERCA, desde: dia(-2) });
+    assert.equal(otroInicio.status, 400);
+    assert.deepEqual(otroInicio.body, rechazo(MENSAJES_MI_ESPACIO.maternidadEmpezada, 'desde'));
+
+    const otraNota = await corregirMia('adminA', id,
+      { tipo: 'maternidad', fecha_parto: PARTO_CERCA, desde: INICIO, nota: 'Con el certificado' });
+    assert.equal(otraNota.status, 200, JSON.stringify(otraNota.body));
+    assert.deepEqual((await guardadas('adminA')).map((fila) => [fila.desde, fila.hasta, fila.nota]),
+      [[INICIO, sumarDias(INICIO, 179), 'Con el certificado']]);
+
+    const borrar = await api.delete(`/mi-espacio/licencias/${id}`, como('adminA'));
+    assert.equal(borrar.status, 409);
+    assert.deepEqual(borrar.body, rechazo(MENSAJES_MI_ESPACIO.yaEmpezo, null));
+    assert.equal((await guardadas('adminA')).length, 1);
+    assert.deepEqual(await deConfiguracion('adminA'), [[INICIO, sumarDias(INICIO, 179), null, 0]]);
+  });
+
+  it('una sin fecha probable, puesta por SQL (Review Focus 3): la lista, el Resumen y la agenda andan; su nota da el 500 fijo',
+    async () => {
+      await listoParaCargar('adminA');
+      const id = await conLicencia('adminA', { tipo: 'maternidad', desde: DESDE, hasta: HASTA });
+      assert.equal((await filaDeLaLista('adminA', id)).fecha_parto, null);
+      const resumen = await api.get('/mi-espacio/resumen', como('adminA'));
+      assert.equal(resumen.status, 200, JSON.stringify(resumen.body));
+      const agenda = await api.get(`/mi-espacio/eventos?desde=${q(0)}&hasta=${q(4)}`, como('adminA'));
+      assert.equal(agenda.status, 200, JSON.stringify(agenda.body));
+      assert.deepEqual(agenda.body.data.licencias.map((licencia) => licencia.id), [id]);
+      for (const res of [await verNota('adminA', id), await bajarWord('adminA', id)]) {
+        assert.equal(res.status, 500);
+        assert.deepEqual(res.body, { success: false, error: MENSAJES_NOTA.error });
+      }
+    });
 });

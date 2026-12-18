@@ -34,8 +34,10 @@
  * tanda, con su plazo y su caso (`restitucionesDe`, `plazoDeRestitucion`, `casoDeRestitucion`: tomarlos o pedir que vuelvan);
  * lo que se pide en el caso B vuelve a su licencia (`ordinariasDe`) y lo del caso A se carga aparte, como «Días restituidos»,
  * con el «Hasta» que pone Mi espacio (`validarRestituidos`, `hastaDeLosRestituidos`); sus textos (el aviso del Resumen, la
- * fila, la banda, «Vence pronto», el email y el modal B) están al lado. Después, las demás licencias (3.2 a 3.4): lo que
- * suma cada una contra su tope del año (`usoDeLosTopes`), las horas de franquicia que
+ * fila, la banda, «Vence pronto», el email y el modal B) están al lado. Después, la licencia por maternidad (spec
+ * 2026-12-18-mi-espacio-licencia-maternidad, 5), la única en días corridos: su ventana, su «Hasta» y su validación
+ * (`ventanaDeMaternidad`, `hastaDeMaternidad`, `validarMaternidad`), con sus textos. Después, las demás licencias (3.2 a
+ * 3.4): lo que suma cada una contra su tope del año (`usoDeLosTopes`), las horas de franquicia que
  * vencen el 31/12 y las que ya no entran en los días libres que quedan (`franquiciaQueVence`, con `diasLibresEntre`; spec
  * 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.6) y la validación de una carga (`validarLicencia`, con la regla de 3.8:
  * dos licencias no comparten un día, y la ventana del día de un franco). Por último, las horas extras (3.5 a 3.7): la
@@ -80,33 +82,41 @@ export const TEXTO_MODALIDAD = Object.freeze({
 });
 
 // Los tipos, en el orden del enum de mi_espacio_licencias (los días restituidos, al final: spec
-// 2026-10-31-mi-espacio-dias-restituidos, 6)
+// 2026-10-31-mi-espacio-dias-restituidos, 6; y después, la maternidad: spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5)
 export const TIPOS_LICENCIA = Object.freeze([
   'vacaciones', 'franquicia', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'horas_a_favor',
-  'uso_autorizado', 'restituidos'
+  'uso_autorizado', 'restituidos', 'maternidad'
 ]);
 // Los de cada modalidad, en el orden de «Cargar licencia» (uso_autorizado no se ofrece ahí: tiene su propio formulario; los
-// días restituidos, justo después de las vacaciones, se ofrecen uno por cada grupo por restituir y se cargan por su camino)
+// días restituidos, justo después de las vacaciones, se ofrecen uno por cada grupo por restituir y se cargan por su camino;
+// la maternidad, justo después de la médica extraordinaria, en las dos: spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5).
+// Las extraordinarias (`TIPOS_EXTRAORDINARIOS`) se ofrecen al final, detrás del enlace (`tiposDe` de
+// services/miEspacioResumen.js)
 export const TIPOS_POR_MODALIDAD = Object.freeze({
   planta: Object.freeze([
-    'vacaciones', 'restituidos', 'franquicia', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'franco',
-    'uso_autorizado'
+    'vacaciones', 'restituidos', 'franquicia', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'maternidad',
+    'franco', 'uso_autorizado'
   ]),
   contrato: Object.freeze([
-    'vacaciones', 'restituidos', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'horas_a_favor', 'uso_autorizado'
+    'vacaciones', 'restituidos', 'estudios', 'medica', 'familiar', 'medica_extraordinaria', 'maternidad', 'horas_a_favor',
+    'uso_autorizado'
   ])
 });
+// Las dos extraordinarias (spec 2026-12-18-mi-espacio-licencia-maternidad, 8.3): en «Cargar licencia» no se ven de entrada;
+// las suma al final de la grilla el enlace «Otras licencias: …», que arma el Resumen con sus nombres
+export const TIPOS_EXTRAORDINARIOS = Object.freeze(['medica_extraordinaria', 'maternidad']);
 // Los tipos de una modalidad; sin una modalidad válida, ninguno
 const tiposDeLaModalidad = (modalidad) =>
   (typeof modalidad === 'string' && Object.hasOwn(TIPOS_POR_MODALIDAD, modalidad) ? TIPOS_POR_MODALIDAD[modalidad] : []);
 export const NOMBRES_TIPO = Object.freeze({
   vacaciones: 'Vacaciones', franquicia: 'Franquicia', estudios: 'Estudios', medica: 'Atención médica',
   medica_extraordinaria: 'Médica extraordinaria', familiar: 'Atención del grupo familiar', franco: 'Franco compensatorio',
-  horas_a_favor: 'Horas a favor', uso_autorizado: 'Uso autorizado', restituidos: 'Días restituidos'
+  horas_a_favor: 'Horas a favor', uso_autorizado: 'Uso autorizado', restituidos: 'Días restituidos', maternidad: 'Maternidad'
 });
-// Los tipos que dejan persona a cargo del firmante titular (corrección del usuario a la spec, sección 6): las vacaciones y los
-// días restituidos, que también lo son (spec 2026-10-31-mi-espacio-dias-restituidos, 7)
-export const TIPOS_CON_PERSONA_A_CARGO = Object.freeze(['vacaciones', 'restituidos']);
+// Los tipos que dejan persona a cargo del firmante titular (corrección del usuario a la spec, sección 6): las vacaciones, los
+// días restituidos, que también lo son (spec 2026-10-31-mi-espacio-dias-restituidos, 7), y la maternidad, como las vacaciones
+// (spec 2026-12-18-mi-espacio-licencia-maternidad, decisión 5)
+export const TIPOS_CON_PERSONA_A_CARGO = Object.freeze(['vacaciones', 'restituidos', 'maternidad']);
 export const dejaPersonaACargo = (tipo) => TIPOS_CON_PERSONA_A_CARGO.includes(tipo);
 
 // Los días de vacaciones que se eligen por año, según la antigüedad
@@ -114,6 +124,10 @@ export const DIAS_VACACIONES = Object.freeze([10, 15, 20, 25, 30]);
 // Los días de estudios del año, según la carrera, y los de cada examen
 export const DIAS_ESTUDIOS = Object.freeze({ universitario: 15, secundario: 10 });
 export const DIAS_POR_EXAMEN = 3;
+// La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5): 180 días corridos, que pueden empezar hasta
+// 45 días corridos antes de la fecha probable de parto
+export const DIAS_DE_MATERNIDAD = 180;
+export const DIAS_ANTES_DEL_PARTO = 45;
 // Los topes del año calendario: la franquicia en horas, el resto en días hábiles
 export const TOPES = Object.freeze({ franquicia: 42, medica: 25, familiar: 25 });
 // Las horas de un día entero, y las horas extras de un mes que dan un franco
@@ -184,7 +198,11 @@ export const MENSAJES_MI_ESPACIO = Object.freeze({
   restitucionVencida: 'Ya pasó el plazo: la restitución no se puede borrar.',
   // Mover el «Desde» de unos días restituidos que ya pasaron a Configuración y ya empezaron: su «Hasta» lo pone Mi espacio,
   // así que `soloHasta` («solo podés cambiar hasta cuándo») diría algo que no se puede hacer
-  restituidosEmpezados: 'Ya empezó: los días restituidos no se pueden mover.'
+  restituidosEmpezados: 'Ya empezó: los días restituidos no se pueden mover.',
+  // Los de la licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.3, 5.4 y 6): su tipo es fijo y, una
+  // vez empezada, su inicio no se mueve
+  maternidadFija: 'La licencia por maternidad no cambia de tipo.',
+  maternidadEmpezada: 'Ya empezó: la licencia por maternidad no se puede mover.'
 });
 
 const MESES = Object.freeze([
@@ -1148,11 +1166,12 @@ export const rangoDeFechas = (hoy) => {
 };
 
 // Las ausencias de día completo (spec, sección 6): las licencias de días enteros (también los días restituidos, que pasan a
-// Configuración y se ven en «Hoy no están» como unas vacaciones: spec 2026-10-31-mi-espacio-dias-restituidos, 7), y las de
+// Configuración y se ven en «Hoy no están» como unas vacaciones: spec 2026-10-31-mi-espacio-dias-restituidos, 7; y la
+// maternidad, que pasa a Configuración con solo las fechas: spec 2026-12-18-mi-espacio-licencia-maternidad, 5.5), y las de
 // horas con la jornada entera (de TIPOS_POR_HORAS, public/js/mi-espacio.js tiene una copia, TIPOS_CON_HORAS, atada por un test
 // de paridad)
 const TIPOS_DE_DIA_ENTERO = Object.freeze([
-  'vacaciones', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'restituidos'
+  'vacaciones', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'restituidos', 'maternidad'
 ]);
 export const TIPOS_POR_HORAS = Object.freeze(['franquicia', 'horas_a_favor', 'uso_autorizado']);
 export const esDiaEntero = (fila) => esObjeto(fila) && (TIPOS_DE_DIA_ENTERO.includes(fila.tipo)
@@ -1314,8 +1333,10 @@ const primeraFechaEnComun = (licencias, desde, hasta, editadaId) => {
  * `{ tipo, desde, hasta, horas, horas_acumuladas, mostrar, nota }` y, solo en un franco, `mes_horas` (en los demás tipos la
  * clave no está). Los controles, en este orden:
  * 1. el tipo, uno de la modalidad del estado; `uso_autorizado`, solo desde su formulario (`uso_autorizado: true`), y
- *    `restituidos`, nunca: se carga por su propio camino, con el grupo que restituye (spec
- *    2026-10-31-mi-espacio-dias-restituidos, 4);
+ *    `restituidos` y `maternidad`, nunca: se cargan por su propio camino, con el grupo que restituye (spec
+ *    2026-10-31-mi-espacio-dias-restituidos, 4) o con la fecha probable de parto y el «Hasta» de Mi espacio
+ *    (`validarMaternidad`; spec 2026-12-18-mi-espacio-licencia-maternidad, 5.2). Este es el validador por defecto de una
+ *    carga (también el de `alcanceDeLaCarga`): sin esto, aceptaría una maternidad sin fecha probable y con «Hasta» libre;
  * 2. las fechas: el formato (`fecha`, en su campo), el rango de `rangoDeFechas` (`textoRango`), que hasta no sea anterior
  *    a desde (`hastaAntes`) y, en los de un día, que sean el mismo (sin hasta, toma desde; otro, `unDia` en `hasta`). En un
  *    franco, después, el mes de sus horas (`mesHorasDeLaCarga`: en una carga nueva o en una corrección que lo pasa a franco,
@@ -1349,7 +1370,7 @@ export const validarLicencia = (entrada, contexto) => {
   const { tipo, desde } = fuente;
 
   if (!tiposDeLaModalidad(modalidad).includes(tipo) || (tipo === 'uso_autorizado' && desdeSuFormulario !== true)
-    || tipo === 'restituidos') {
+    || tipo === 'restituidos' || tipo === 'maternidad') {
     return rechazo('tipo', MENSAJES_MI_ESPACIO.tipo);
   }
 
@@ -1610,6 +1631,146 @@ export const validarRestituidos = (entrada, contexto) => {
     error: null
   };
 };
+
+// La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5 y 6): una sola carga de exactamente 180 días
+// corridos (`DIAS_DE_MATERNIDAD`), que empieza de 45 días antes de la fecha probable de parto (`DIAS_ANTES_DEL_PARTO`) a ese
+// mismo día; el «Hasta» lo pone Mi espacio y el tipo es fijo. No tiene tope ni saldo. Es el único tipo que se mide en días
+// corridos: sábados, domingos y feriados son días de la licencia, y las cuentas son con `sumarDias` y `diasEntre`, sin
+// feriados (un feriado nuevo no le cambia nada).
+
+/**
+ * La ventana del inicio de una licencia por maternidad: `{ desde, hasta }`, de `DIAS_ANTES_DEL_PARTO` días antes de la fecha
+ * probable de parto a ese mismo día, los dos incluidos (del primer día posible a la víspera de la fecha probable hay 45
+ * días). Lo que no es una fecha, null.
+ */
+export const ventanaDeMaternidad = (fechaParto) =>
+  (esFechaIso(fechaParto) ? { desde: sumarDias(fechaParto, -DIAS_ANTES_DEL_PARTO), hasta: fechaParto } : null);
+
+// El «Hasta» de una licencia por maternidad: el día número `DIAS_DE_MATERNIDAD` contando el inicio (la convención de
+// Configuración, `diasEntre(desde, hasta) + 1`). Puede caer después del fin del rango de fechas (decisión 13 de la spec). Lo
+// que no es una fecha, null
+export const hastaDeMaternidad = (desde) => (esFechaIso(desde) ? sumarDias(desde, DIAS_DE_MATERNIDAD - 1) : null);
+
+// «180 días corridos» («1 día corrido»): los días de la maternidad en el cálculo, la lista y el segundo paso
+export const textoDeLosDiasCorridos = (dias) => `${numeroTexto(dias)} ${esUna(dias) ? 'día corrido' : 'días corridos'}`;
+
+// La ayuda de «Desde» con la fecha probable: «Podés empezar del lunes 01/03/2027 al jueves 15/04/2027: desde 45 días antes
+// de la fecha probable de parto hasta ese día.». Lo que no es una fecha, ''
+export const textoDeLaVentanaDeMaternidad = (fechaParto) => {
+  const ventana = ventanaDeMaternidad(fechaParto);
+  return ventana === null ? '' : `Podés empezar del ${diaYFecha(ventana.desde)} al ${diaYFecha(ventana.hasta)}: desde `
+    + `${diasTexto(DIAS_ANTES_DEL_PARTO)} antes de la fecha probable de parto hasta ese día.`;
+};
+
+// El error de un inicio antes de la ventana: «La licencia por maternidad puede empezar desde el 01/03/2027: 45 días antes de
+// la fecha probable de parto.». Lo que no es una fecha, ''
+export const textoMaternidadAntes = (fechaParto) => {
+  const ventana = ventanaDeMaternidad(fechaParto);
+  return ventana === null ? '' : `La licencia por maternidad puede empezar desde el ${fechaCorta(ventana.desde)}: `
+    + `${diasTexto(DIAS_ANTES_DEL_PARTO)} antes de la fecha probable de parto.`;
+};
+
+// El error de un inicio después de la ventana: «La licencia por maternidad puede empezar hasta el 15/04/2027: la fecha
+// probable de parto.». Lo que no es una fecha, ''
+export const textoMaternidadDespues = (fechaParto) => (esFechaIso(fechaParto)
+  ? `La licencia por maternidad puede empezar hasta el ${fechaCorta(fechaParto)}: la fecha probable de parto.` : '');
+
+// La ayuda del «Hasta», de solo lectura: «Mi espacio pone el «Hasta»: son 180 días corridos.»
+export const TEXTO_DEL_HASTA_DE_MATERNIDAD = `Mi espacio pone el «Hasta»: son ${textoDeLosDiasCorridos(DIAS_DE_MATERNIDAD)}.`;
+
+// La fecha probable de parto de una carga (el control 2 de `validarMaternidad`, que usa también `ayudaDesdeDeMaternidad`):
+// `{ fecha }` si es un texto 'AAAA-MM-DD' de un día que existe, del primer día del rango de `rangoDeFechas(hoy)` a 45 días
+// después del último (hasta ahí, la ventana todavía tiene un inicio adentro; decisión de la sesión: sin el control, una fecha
+// de otro siglo daría una ventana sin sentido); si no, `{ mensaje }`: `fecha` (también sin un hoy válido) o `textoRango` con
+// esas dos fechas
+const fechaDelParto = (valor, hoy) => {
+  const rango = rangoDeFechas(hoy);
+  if (!esFechaIso(valor) || rango === null) return { mensaje: MENSAJES_MI_ESPACIO.fecha };
+  const ultimo = sumarDias(rango.hasta, DIAS_ANTES_DEL_PARTO);
+  return valor < rango.desde || valor > ultimo ? { mensaje: textoRango(rango.desde, ultimo) } : { fecha: valor };
+};
+
+/**
+ * Valida una licencia por maternidad, el cuerpo de un alta o de una corrección (spec 2026-12-18-mi-espacio-licencia-maternidad,
+ * 5.2 y 5.3). El contexto es `{ hoy, estado, editadaId }` (`editadaId`, el id de la que se corrige, como número o como
+ * texto). Devuelve `{ datos, error }`, como `validarLicencia`: `error` es null, o `{ campo, mensaje }` del primero que no
+ * sirve, y entonces `datos` es null; si no, `datos` es `{ tipo: 'maternidad', desde, hasta, horas: null, mostrar, nota,
+ * fecha_parto }`. Los controles, en este orden:
+ * 1. el tipo, 'maternidad' y entre los de la modalidad del estado (`tipo`, en `tipo`);
+ * 2. la fecha probable, en `fecha_parto`: un texto 'AAAA-MM-DD' de un día que existe (`fecha`; también sin un hoy válido),
+ *    del primer día del rango de `rangoDeFechas` a 45 días después del último (`textoRango` con esas dos fechas);
+ * 3. «Desde», en `desde`: una fecha (`fecha`); si la que se corrige es una maternidad que ya empezó (su inicio guardado es
+ *    hoy o anterior: decisión 15, para todas, pasen o no a Configuración) y el «Desde» es otro, `maternidadEmpezada`, antes
+ *    que el rango y la ventana, así dice lo mismo con cualquier «Desde» nuevo (decisión del plan); del rango (`textoRango`); y
+ *    de la ventana de la fecha probable (`textoMaternidadAntes` o `textoMaternidadDespues`). La ventana se mira siempre, en el
+ *    alta y en cada corrección: no depende de hoy ni de los feriados, así que lo guardado da lo mismo; por eso la fecha
+ *    probable de una empezada se corrige solo mientras su ventana contenga el inicio guardado;
+ * 4. el «Hasta», que lo pone Mi espacio (`hastaDeMaternidad`): el que llegue no se lee y no se controla contra el rango
+ *    (decisión 13);
+ * 5. la nota: recortada, de hasta 200 caracteres contados con Array.from (`nota`);
+ * 6. que no comparta un día con otra licencia cargada (`textoSuperpuesta` con la primera fecha en común, en `desde`): dos con
+ *    la misma fecha probable se pisan siempre, así que no se puede partir.
+ * `mostrar` es 1 salvo con false, 0 o '0'. No lleva horas ni tope. La modalidad y el arranque los controla antes quien la
+ * llama (`evaluarLicencia`). Una entrada o un contexto que no son objetos cuentan como `{}`. Nunca tira.
+ */
+export const validarMaternidad = (entrada, contexto) => {
+  const fuente = esObjeto(entrada) ? entrada : {};
+  const { hoy, estado, editadaId } = esObjeto(contexto) ? contexto : {};
+  const datos = esObjeto(estado) ? estado : {};
+  if (fuente.tipo !== 'maternidad' || !tiposDeLaModalidad(datos.modalidad).includes('maternidad')) {
+    return rechazo('tipo', MENSAJES_MI_ESPACIO.tipo);
+  }
+
+  const { fecha: fechaParto, mensaje } = fechaDelParto(fuente.fecha_parto, hoy);
+  if (mensaje !== undefined) return rechazo('fecha_parto', mensaje);
+
+  // Con la fecha probable bien, hoy es una fecha y el rango existe
+  const { desde } = fuente;
+  if (!esFechaIso(desde)) return rechazo('desde', MENSAJES_MI_ESPACIO.fecha);
+  const editada = idPositivoONulo(editadaId);
+  const guardada = editada === null ? undefined : listaDe(datos.licencias).find((fila) => esObjeto(fila)
+    && fila.tipo === 'maternidad' && idDe(fila.id) === editada && esFechaIso(fila.desde));
+  if (guardada !== undefined && guardada.desde <= hoy && desde !== guardada.desde) {
+    return rechazo('desde', MENSAJES_MI_ESPACIO.maternidadEmpezada);
+  }
+  const rango = rangoDeFechas(hoy);
+  if (desde < rango.desde || desde > rango.hasta) return rechazo('desde', textoRango(rango.desde, rango.hasta));
+  const ventana = ventanaDeMaternidad(fechaParto);
+  if (desde < ventana.desde) return rechazo('desde', textoMaternidadAntes(fechaParto));
+  if (desde > ventana.hasta) return rechazo('desde', textoMaternidadDespues(fechaParto));
+
+  const hasta = hastaDeMaternidad(desde);
+
+  const nota = typeof fuente.nota === 'string' ? fuente.nota.trim() : '';
+  if (Array.from(nota).length > LARGO_NOTA) return rechazo('nota', MENSAJES_MI_ESPACIO.nota);
+
+  const enComun = primeraFechaEnComun(datos.licencias, desde, hasta, editadaId);
+  if (enComun !== null) return rechazo('desde', textoSuperpuesta(enComun));
+
+  const mostrar = [false, 0, '0'].includes(fuente.mostrar) ? 0 : 1;
+  return {
+    datos: { tipo: 'maternidad', desde, hasta, horas: null, mostrar, nota: nota === '' ? null : nota, fecha_parto: fechaParto },
+    error: null
+  };
+};
+
+/**
+ * La ayuda de «Desde» que suma el cálculo de «Cargar licencia» en una maternidad (`ayuda_desde`, spec
+ * 2026-12-18-mi-espacio-licencia-maternidad, 7.2): el texto de la ventana (`textoDeLaVentanaDeMaternidad`) si `entrada.tipo`
+ * es 'maternidad' y su `fecha_parto` pasa el control 2 de `validarMaternidad` con ese hoy, aunque otro campo tenga un error
+ * (la ventana se sigue viendo al lado del error de «Desde»); si no, ''. Nunca tira.
+ */
+export const ayudaDesdeDeMaternidad = (entrada, hoy) => {
+  if (!esObjeto(entrada) || entrada.tipo !== 'maternidad') return '';
+  const { fecha } = fechaDelParto(entrada.fecha_parto, hoy);
+  return fecha === undefined ? '' : textoDeLaVentanaDeMaternidad(fecha);
+};
+
+// Si el cálculo de una maternidad llega sin «Desde» (la clave que no está, null o ''; un texto de espacios no): la persona
+// todavía no lo escribió y el cálculo responde solo con la ayuda, sin error (spec 2026-12-18-mi-espacio-licencia-maternidad,
+// 7.2). Es una regla del cálculo y solo de él: el alta y la corrección sin «Desde» dan `fecha` en `desde`
+export const sinDesdeDeMaternidad = (entrada) => esObjeto(entrada) && entrada.tipo === 'maternidad'
+  && (entrada.desde === undefined || entrada.desde === null || entrada.desde === '');
 
 // Los textos de los días por restituir (spec 2026-10-31-mi-espacio-dias-restituidos, 5, 9 y 10; los redactó la maqueta,
 // decisión 8 de la sección 17): el aviso del Resumen y su botón, la línea de la fila, la oración de la banda, el título de
@@ -3137,21 +3298,30 @@ const validarComoLicencia = (estado, entrada, { hoy, feriados, editadaId, uso_au
 };
 const validarComoRestituidos = (estado, entrada, { hoy, feriados, editadaId }, loCargado) =>
   validarRestituidos(entrada, { hoy, estado, feriados, editadaId, grupos: loCargado().restituciones });
+const validarComoMaternidad = (estado, entrada, { hoy, editadaId }) => validarMaternidad(entrada, { hoy, estado, editadaId });
 
-// El validador de una carga (spec 2026-10-31-mi-espacio-dias-restituidos, 4 y 7): una de días restituidos (una nueva de ese
-// tipo, o la corrección de una) va por `validarRestituidos`; la corrección que cambiaría el tipo desde o hacia «Días
-// restituidos» da `restituidosFijo` en `tipo` (la carga del caso A no cambia de tipo, y ninguna otra pasa a serlo); el resto,
-// por `validarLicencia`. La carga que se corrige es la de `editadaId` entre las licencias del estado
+// Los tipos fijos, con el mensaje de cada uno: los días restituidos (spec 2026-10-31-mi-espacio-dias-restituidos, 4 y 7) y
+// la maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.4)
+const TIPOS_FIJOS = Object.freeze({ restituidos: 'restituidosFijo', maternidad: 'maternidadFija' });
+
+// El validador de una carga: una de días restituidos (una nueva de ese tipo, o la corrección de una) va por
+// `validarRestituidos`; una maternidad, por `validarMaternidad`; el resto, por `validarLicencia`. La corrección que cambiaría
+// el tipo desde o hacia uno fijo (`TIPOS_FIJOS`: ninguno cambia de tipo, y ninguna otra licencia pasa a serlo) da el mensaje
+// del tipo guardado en `tipo` si es fijo (`restituidosFijo` o `maternidadFija`) y, si no, el del tipo que llega. La carga
+// que se corrige es la de `editadaId` entre las licencias del estado
 const validadorDe = (estado, entrada, opciones) => {
   const { editadaId } = opciones;
   const editada = editadaId === undefined || editadaId === null ? NaN : idDe(editadaId);
   const guardada = listaDe(esObjeto(estado) ? estado.licencias : null)
     .find((fila) => esObjeto(fila) && idDe(fila.id) === editada);
-  const esDeRestituidos = esObjeto(entrada) && entrada.tipo === 'restituidos';
-  if (guardada !== undefined && (guardada.tipo === 'restituidos') !== esDeRestituidos) {
-    return () => rechazo('tipo', MENSAJES_MI_ESPACIO.restituidosFijo);
+  const tipo = esObjeto(entrada) ? entrada.tipo : undefined;
+  const fijoDe = (cual) => (typeof cual === 'string' && Object.hasOwn(TIPOS_FIJOS, cual) ? TIPOS_FIJOS[cual] : null);
+  if (guardada !== undefined && guardada.tipo !== tipo) {
+    const fijo = fijoDe(guardada.tipo) ?? fijoDe(tipo);
+    if (fijo !== null) return () => rechazo('tipo', MENSAJES_MI_ESPACIO[fijo]);
   }
-  return esDeRestituidos ? validarComoRestituidos : validarComoLicencia;
+  if (tipo === 'restituidos') return validarComoRestituidos;
+  return tipo === 'maternidad' ? validarComoMaternidad : validarComoLicencia;
 };
 
 /**
@@ -3451,6 +3621,28 @@ const vistaDeRestituidos = (fila, conLaFila, calculo, contexto) => {
   };
 };
 
+// Lo que muestra el cálculo de «Cargar licencia» con una licencia por maternidad (spec
+// 2026-12-18-mi-espacio-licencia-maternidad, 5.6, 5.7 y 7.2), con los mismos parámetros que `vistaDe`: sus días hábiles
+// (`dias_habiles`, la cuenta de siempre, que la página no usa en este tipo), sus días corridos con las dos fechas
+// (`texto_dias`: «180 días corridos: del lunes 01/03/2027 al viernes 27/08/2027», sin punto: la página se lo pone), lo que
+// la carga le hace a lo demás (`avisos`, como en cualquier carga: avisan y no frenan; con un error, vacía) y el «Hasta» que
+// pone Mi espacio (`hasta`, como en `vistaDeRestituidos`). No sale de ninguna licencia ni tiene tope: no hay reparto, ni lo
+// que queda, ni nada anterior al arranque
+const vistaDeMaternidad = (fila, conLaFila, calculo, contexto) => {
+  const { feriados } = contexto.opciones;
+  return {
+    dias_habiles: diasDeLaCarga(fila, conLaFila, feriados).length,
+    texto_dias: `${textoDeLosDiasCorridos(diasEntre(fila.desde, fila.hasta) + 1)}: del ${diaYFecha(fila.desde)} al `
+      + diaYFecha(fila.hasta),
+    texto_reparto: '',
+    queda_texto: '',
+    antes_del_arranque: false,
+    texto_antes_del_arranque: '',
+    avisos: contexto.conError ? [] : avisosDeLaCarga(fila, conLaFila, calculo, contexto),
+    hasta: fila.hasta
+  };
+};
+
 /**
  * Evalúa una licencia antes de guardarla (el alta, la corrección y el cálculo previo de «Cargar licencia»): `{ datos, error,
  * vista }`. Las opciones son las de `validarLicencia`: `{ hoy, feriados, editadaId, uso_autorizado }`. Los controles, en
@@ -3458,8 +3650,10 @@ const vistaDeRestituidos = (fila, conLaFila, calculo, contexto) => {
  * 1. la modalidad (`sinModalidad`) y el arranque (`sinArranque`), los dos con `campo: null` (sin arranque, `validarLicencia`
  *    no puede controlar «No estudio»);
  * 2. `validarLicencia` o, con `tipo: 'restituidos'` (una carga del caso A, o la corrección de una: spec
- *    2026-10-31-mi-espacio-dias-restituidos, 4), `validarRestituidos`, con los grupos de lo cargado. Una corrección que
- *    cambiaría el tipo desde o hacia «Días restituidos» da `restituidosFijo` en `tipo`;
+ *    2026-10-31-mi-espacio-dias-restituidos, 4), `validarRestituidos`, con los grupos de lo cargado, o, con `tipo:
+ *    'maternidad'`, `validarMaternidad` (spec 2026-12-18-mi-espacio-licencia-maternidad, 5.2). Una corrección que cambiaría
+ *    el tipo desde o hacia «Días restituidos» da `restituidosFijo` en `tipo`, y desde o hacia «Maternidad», `maternidadFija`
+ *    (manda el tipo guardado: unos días restituidos que pasarían a maternidad dan `restituidosFijo`);
  * 3. `problemaDeLaCarga`, entre el `Calculo` de lo cargado y el de lo cargado con esta licencia (la corregida, `editadaId`,
  *    reemplaza a la guardada): un faltante nuevo, o más grande, frena la carga. Si son días de vacaciones sin cubrir, el
  *    error dice hasta dónde alcanza (`errorDeDias`, spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.3): en «Hasta»,
@@ -3498,6 +3692,9 @@ const vistaDeRestituidos = (fila, conLaFila, calculo, contexto) => {
  * false, texto_antes_del_arranque: '', avisos, hasta }` (`vistaDeRestituidos`): `texto_dias`, «2 días hábiles»;
  * `texto_reparto`, el de `textoDelCalculoDeRestituidos` («Son los días restituidos de la licencia 2024, por los asuetos del
  * 24/12 y el 31/12/2026.»); los `avisos`, como en cualquier carga; y `hasta`, el «Hasta» que puso Mi espacio.
+ * Con una maternidad, la misma forma (`vistaDeMaternidad`): `texto_dias`, «180 días corridos: del lunes 01/03/2027 al viernes
+ * 27/08/2027»; `texto_reparto`, ''; los `avisos`, como en cualquier carga (sin tope ni saldo, no agrega faltantes: lo que
+ * hace perder avisa y no frena); y `hasta`, el «Hasta» que puso Mi espacio.
  */
 export const evaluarLicencia = (estado, entrada, opciones) => {
   const lasOpciones = esObjeto(opciones) ? opciones : {};
@@ -3507,7 +3704,9 @@ export const evaluarLicencia = (estado, entrada, opciones) => {
   const error = errorDeDias(faltante, { estado, fila, conLaFila, despues, opciones: lasOpciones })
     ?? errorDeLasHoras(faltante, { fila, estado, opciones: lasOpciones, error: carga.error }) ?? carga.error;
   const contexto = { estado, antes, opciones: lasOpciones, conError: error !== null };
-  const vista = fila.tipo === 'restituidos' ? vistaDeRestituidos : vistaDe;
+  let vista = vistaDe;
+  if (fila.tipo === 'restituidos') vista = vistaDeRestituidos;
+  else if (fila.tipo === 'maternidad') vista = vistaDeMaternidad;
   return { datos, error, vista: vista(fila, conLaFila, despues, contexto) };
 };
 
@@ -3692,6 +3891,11 @@ export const pasoDeLaCarga = (entrada) => {
 
 const ESTADOS_CON_OFICIAL = Object.freeze(['creada', 'creada_cambiada', 'creada_anulada', 'unida', 'unida_sin_cubrir']);
 
+// El «ya empezó» de una creada cuyo «Desde» se mueve cuando en Configuración ya empezó, por el tipo de la fila: en los tipos
+// cuyo «Hasta» lo pone Mi espacio, `soloHasta` («solo podés cambiar hasta cuándo») diría algo que no se puede hacer (spec
+// 2026-10-31-mi-espacio-dias-restituidos, 9, y spec 2026-12-18-mi-espacio-licencia-maternidad, 5.3); los demás, `soloHasta`
+const YA_EMPEZO_POR_TIPO = Object.freeze({ restituidos: 'restituidosEmpezados', maternidad: 'maternidadEmpezada' });
+
 /**
  * Qué pasa con Configuración al corregir una fila (`anterior`, la guardada; `fila`, la corregida, ya validada; `vinculo`, el
  * de `vinculoDe`). `autorizadoCambia`: el pedido cambia la persona a cargo; `personaACargo`: la persona es el firmante
@@ -3701,7 +3905,7 @@ const ESTADOS_CON_OFICIAL = Object.freeze(['creada', 'creada_cambiada', 'creada_
  * - una creada sigue a la de Configuración. Si la corrección cambia las fechas se mira contra la fila guardada (`anterior`);
  *   hasta dónde se pueden cambiar, con las fechas de Configuración (son las mismas, salvo que una copia anterior no haya
  *   pasado):
- *   - unas vacaciones (o unos días restituidos: `dejaPersonaACargo`) con persona a cargo que pasan a un tipo que no la deja:
+ *   - unas vacaciones (o los otros tipos de `dejaPersonaACargo`) con persona a cargo que pasan a un tipo que no la deja:
  *     después de `limiteParaCambiarTipo`, el error `tipoFijo` en `tipo`; hasta ese día, el cambio le saca la persona a cargo
  *     (`sin_persona_a_cargo: true` en `'cambiar'`);
  *   - si no es de día entero, `'anular'` si todavía se puede anular (`puedeAnularse`: empieza hoy o después); si no,
@@ -3709,7 +3913,9 @@ const ESTADOS_CON_OFICIAL = Object.freeze(['creada', 'creada_cambiada', 'creada_
  *   - con otras fechas, que no son las de Configuración: si la corregida termina antes de hoy y la de Configuración todavía
  *     se puede anular, `'anular'`; si la de Configuración terminó antes de hoy, `fechasFijas` (en el campo que cambia); si
  *     empieza hoy o antes y se mueve el desde, `soloHasta` en `desde` (como `validarEdicion`, que con el desde de hoy ya la
- *     da en curso; en unos días restituidos, cuyo «Hasta» lo pone Mi espacio, `restituidosEmpezados`); si no, `'cambiar'`;
+ *     da en curso; en los tipos cuyo «Hasta» lo pone Mi espacio, su «ya empezó»: `restituidosEmpezados` en unos días
+ *     restituidos y `maternidadEmpezada` en una maternidad, que en Mi espacio puede no haber empezado todavía); si no,
+ *     `'cambiar'`;
  *   - sin cambiar las fechas nunca hay un error de fechas: si cambia la persona a cargo (o la pierde), `'cambiar'`; si no,
  *     `'nada'` (el tipo, la nota y «Mostrar» se cambian siempre, sin tocar Configuración);
  * - una creada que administración cambió o anuló: `'nada'`;
@@ -3747,7 +3953,7 @@ export const pasoDeLaCorreccion = (entrada) => {
       return { error: { campo: otroDesde ? 'desde' : 'hasta', mensaje: MENSAJES_MI_ESPACIO.fechasFijas } };
     }
     if (oficial.desde <= hoy && otroDesde && fila.desde !== oficial.desde) {
-      const clave = fila.tipo === 'restituidos' ? 'restituidosEmpezados' : 'soloHasta';
+      const clave = Object.hasOwn(YA_EMPEZO_POR_TIPO, fila.tipo) ? YA_EMPEZO_POR_TIPO[fila.tipo] : 'soloHasta';
       return { error: { campo: 'desde', mensaje: MENSAJES_MI_ESPACIO[clave] } };
     }
     return cambiar;
@@ -3813,7 +4019,7 @@ export const vinculosDeLaLista = (licencias, opciones) => {
  * - `avisos` (solo si pasa): `AVISO_DEL_PASO`; al superadmin, `AVISO_DEL_PASO_SUPERADMIN`; al titular, `AVISO_NOTAS_DE_HOY`
  *   si empieza hoy o antes y hoy ya salió alguna nota con su firma (`notasDeHoy`, solo el `true` literal: spec
  *   2026-10-27-feriados-en-notas, 4), y `AVISO_SIN_PERSONA_A_CARGO` si no deja persona a cargo (`dejaPersonaACargo`: solo las
- *   vacaciones y los días restituidos);
+ *   vacaciones, los días restituidos y la maternidad);
  *   a la persona autorizada del firmante, `textoAutorizadaDelFirmante` por cada una de `comoAutorizada` (las licencias del
  *   firmante en las que es la autorizada, `[{ desde, hasta }]`) que se pisa con la fila y no terminó antes de hoy, por fecha
  *   (decisión del usuario, 27/10/2026: no la frena);

@@ -19,10 +19,11 @@ const cuerpo = (licencia) => armar(licencia).nota.cuerpo;
 const VACACIONES = Object.freeze({ tipo: 'vacaciones', desde: '2026-11-16', hasta: '2026-11-27', horas: null });
 
 describe('las constantes', () => {
-  it('los nueve tipos con nota, en el orden de TIPOS_LICENCIA: todos menos el uso autorizado (también los días restituidos)', () => {
+  it('los diez tipos con nota, en el orden de TIPOS_LICENCIA: todos menos el uso autorizado (también los días restituidos y la '
+    + 'maternidad)', () => {
     assert.deepEqual([...TIPOS_CON_NOTA], [
       'vacaciones', 'franquicia', 'estudios', 'medica', 'medica_extraordinaria', 'familiar', 'franco', 'horas_a_favor',
-      'restituidos'
+      'restituidos', 'maternidad'
     ]);
     assert.deepEqual([...TIPOS_CON_NOTA], TIPOS_LICENCIA.filter((tipo) => tipo !== 'uso_autorizado'));
     assert.ok(Object.isFrozen(TIPOS_CON_NOTA));
@@ -32,7 +33,7 @@ describe('las constantes', () => {
     assert.deepEqual(NOMBRES_DEL_ARCHIVO, {
       vacaciones: 'Licencia anual ordinaria', franquicia: 'Franquicia', estudios: 'Estudios', medica: 'Atención médica',
       familiar: 'Atención del grupo familiar', medica_extraordinaria: 'Médica extraordinaria', franco: 'Franco compensatorio',
-      horas_a_favor: 'Horas a favor', restituidos: 'Días restituidos'
+      horas_a_favor: 'Horas a favor', restituidos: 'Días restituidos', maternidad: 'Maternidad'
     });
     assert.deepEqual(Object.keys(NOMBRES_DEL_ARCHIVO).sort(), [...TIPOS_CON_NOTA].sort());
     assert.ok(Object.isFrozen(NOMBRES_DEL_ARCHIVO));
@@ -429,10 +430,11 @@ describe('notaDeLicencia: las partes fijas, la firma y el nombre', () => {
   });
 
   it('cada tipo con nota arma su nota y su nombre', () => {
-    // Los días restituidos necesitan además los asuetos que restituyen (sin ellos, error: ver su describe)
+    // Los días restituidos necesitan además los asuetos que restituyen, y la maternidad su fecha probable de parto (sin ellos,
+    // error: ver sus describe); los demás tipos no la leen
     const restitucion = { anio: 2024, fechas: ['2026-11-04'] };
     for (const tipo of TIPOS_CON_NOTA) {
-      const resultado = notaDeLicencia({ tipo, desde: '2026-11-16', hasta: '2026-11-16', horas: 2 },
+      const resultado = notaDeLicencia({ tipo, desde: '2026-11-16', hasta: '2026-11-16', horas: 2, fecha_parto: '2026-11-16' },
         { fecha: FECHA, persona: PERSONA, feriados: FERIADOS, restitucion });
       assert.ok(resultado.nota, tipo);
       assert.ok(resultado.nota.cuerpo.startsWith(PIDO), tipo);
@@ -793,6 +795,67 @@ describe('notaDeLicencia: los días restituibles cuentan en la carga (las vacaci
     const estudios = { tipo: 'estudios', desde: '2026-12-23', hasta: '2026-12-24', horas: null };
     assert.deepEqual(notaDeLicencia(estudios, { fecha: FECHA, persona: JULIETA, feriados: ASUETOS, restituibles: ['2026-12-24'] }),
       notaDeLicencia(estudios, { fecha: FECHA, persona: JULIETA, feriados: ASUETOS }));
+  });
+});
+
+// La licencia por maternidad (spec 2026-12-18-mi-espacio-licencia-maternidad, 9): la única que dice el «Desde» y días corridos.
+// La fecha probable de parto, el inicio y el fin son los de la spec, inventados
+describe('notaDeLicencia: la licencia por maternidad', () => {
+  const MATERNIDAD = Object.freeze({ tipo: 'maternidad', desde: '2027-03-01', hasta: '2027-08-27', horas: null, fecha_parto: '2027-04-15' });
+  const CONFORME = 'conforme al certificado médico que adjunto, con fecha probable de parto el día jueves 15 de abril de 2027.';
+
+  it('el cuerpo al pie de la letra y el nombre del archivo, con el «Desde»', () => {
+    const { nota } = armar(MATERNIDAD);
+    assert.equal(nota.cuerpo, 'Me dirijo a Ud. a fin de solicitarle tenga a bien autorizar licencia por maternidad por ciento ochenta (180) días corridos, a partir del día lunes 1 de marzo de 2027, conforme al certificado médico que adjunto, con fecha probable de parto el día jueves 15 de abril de 2027.');
+    assert.equal(nota.nombre, 'Nota de licencia - Maternidad - 2027-03-01.docx');
+    assert.equal(nota.encargo, null);
+  });
+
+  it('«a partir del día» es el «Desde» aunque caiga un sábado o un feriado de la tabla, no el primer día hábil; nunca '
+    + 'sinDiasHabiles', () => {
+    // El primer sábado de la ventana, con su «Hasta» 179 días después
+    assert.equal(cuerpo({ ...MATERNIDAD, desde: '2027-03-06', hasta: '2027-09-01' }),
+      `${PIDO}licencia por maternidad por ciento ochenta (180) días corridos, a partir del día sábado 6 de marzo de 2027, ${CONFORME}`);
+    // Un feriado de la tabla en el «Desde» (el lunes 08/03, inventado): lo mismo
+    const conFeriado = (licencia) => notaDeLicencia(licencia, { fecha: FECHA, persona: PERSONA, feriados: new Set(['2027-03-08']) });
+    assert.equal(conFeriado({ ...MATERNIDAD, desde: '2027-03-08', hasta: '2027-09-03' }).nota.cuerpo,
+      `${PIDO}licencia por maternidad por ciento ochenta (180) días corridos, a partir del día lunes 8 de marzo de 2027, ${CONFORME}`);
+    // Sin ningún día hábil (un sábado solo, o el feriado solo), tiene nota igual
+    assert.equal(cuerpo({ ...MATERNIDAD, desde: '2027-03-06', hasta: '2027-03-06' }),
+      `${PIDO}licencia por maternidad por un (1) día corrido, a partir del día sábado 6 de marzo de 2027, ${CONFORME}`);
+    assert.ok(conFeriado({ ...MATERNIDAD, desde: '2027-03-08', hasta: '2027-03-08' }).nota);
+  });
+
+  it('los días son los de la fila: con «Hasta» igual a «Desde», «por un (1) día corrido»', () => {
+    assert.equal(cuerpo({ ...MATERNIDAD, hasta: '2027-03-01' }),
+      `${PIDO}licencia por maternidad por un (1) día corrido, a partir del día lunes 1 de marzo de 2027, ${CONFORME}`);
+    assert.match(cuerpo({ ...MATERNIDAD, hasta: '2027-03-03' }),
+      /licencia por maternidad por tres \(3\) días corridos, a partir del día lunes 1 de marzo de 2027, conforme/);
+  });
+
+  it('sin una fecha probable de parto que sirva, o con unos días que no se pueden escribir: error, sin tirar', () => {
+    const sinLaClave = { ...MATERNIDAD };
+    delete sinLaClave.fecha_parto;
+    assert.deepEqual(armar(sinLaClave), { error: 'error' });
+    for (const fechaParto of [null, undefined, '', '2027-02-30', 7, '15/04/2027']) {
+      assert.deepEqual(armar({ ...MATERNIDAD, fecha_parto: fechaParto }), { error: 'error' }, JSON.stringify(fechaParto));
+    }
+    // Más de 999 días: enLetras no llega
+    assert.deepEqual(armar({ ...MATERNIDAD, hasta: '2030-01-01' }), { error: 'error' });
+  });
+
+  it('el párrafo de quien se encarga de las tareas, como en cualquier tipo', () => {
+    const { nota } = notaDeLicencia(MATERNIDAD, {
+      fecha: FECHA, persona: PERSONA, feriados: FERIADOS,
+      encargo: { nombre: 'Carla Inés Benítez', cargo: 'Coordinadora de Estadística', vinculo: 'planta_permanente' }
+    });
+    assert.equal(nota.encargo,
+      'Asimismo, con el objetivo de mantener el correcto flujo de trabajo, durante mi licencia Carla Inés Benítez, Coordinadora de Estadística, se encargará de las tareas de la Dirección a mi cargo.');
+  });
+
+  it('los demás tipos no leen la fecha probable de parto', () => {
+    const extraordinaria = { tipo: 'medica_extraordinaria', desde: '2027-03-01', hasta: '2027-03-12', horas: null };
+    assert.deepEqual(armar({ ...extraordinaria, fecha_parto: '2027-04-15' }), armar(extraordinaria));
   });
 });
 
