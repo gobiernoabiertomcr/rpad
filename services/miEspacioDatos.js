@@ -70,7 +70,7 @@ export const personaDe = async (usuarioId, conexion = pool) => {
 /**
  * El `Estado` de varias personas: un Map de cada id (número) que existe en `usuarios` a lo que cargó, con nueve consultas para
  * todas. La modalidad sale del vínculo (`modalidadDe`); de cada tabla, solo lo activo (salvo los días restituidos, abajo):
- * - `anios`: `[{ anio, dias_vacaciones, estudios }]`, por año;
+ * - `anios`: `[{ anio, dias_vacaciones, estudios, horas_franquicia }]`, por año (`horas_franquicia`, número o null);
  * - `saldos`: `[{ concepto, anio, cantidad }]`, por año y concepto;
  * - `licencias`: `[{ id, tipo, desde, hasta, horas, horas_acumuladas, mes_horas, fecha_parto, mostrar, nota,
  *   licencia_oficial_id, oficial, sin_pasar }]`, por fecha (`horas` es null en las que no son por horas; `horas_acumuladas`, la
@@ -114,14 +114,16 @@ export const estadosDe = async (usuarioIds, conexion = pool) => {
   );
   for (const fila of arranques) deLaPersona(fila.usuario_id).arranque = fila.fecha;
 
+  // `horas_franquicia`: las horas de franquicia de ese año, o null (las 42 de `topeDe`; spec 2026-12-18-planta-transitoria)
   const [anios] = await conexion.query(
-    `SELECT usuario_id, anio, dias_vacaciones, estudios FROM mi_espacio_anios
+    `SELECT usuario_id, anio, dias_vacaciones, estudios, horas_franquicia FROM mi_espacio_anios
      WHERE usuario_id IN (?) ORDER BY usuario_id, anio`,
     [encontrados]
   );
   for (const fila of anios) {
     deLaPersona(fila.usuario_id).anios.push({
-      anio: Number(fila.anio), dias_vacaciones: Number(fila.dias_vacaciones), estudios: fila.estudios ?? null
+      anio: Number(fila.anio), dias_vacaciones: Number(fila.dias_vacaciones), estudios: fila.estudios ?? null,
+      horas_franquicia: numeroONulo(fila.horas_franquicia)
     });
   }
 

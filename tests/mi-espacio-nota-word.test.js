@@ -14,6 +14,7 @@ import { LINEA_DE_LA_FIRMA, notaDeLicencia, notaDeRestitucion, htmlDeLaNota } fr
 
 const PLANTA = Object.freeze({ nombre: 'Lucía Fernández', cargo: 'Jefa de División Datos Abiertos', vinculo: 'planta_permanente' });
 const CONTRATADA = Object.freeze({ nombre: 'Paula Benítez', cargo: 'Analista de Datos', vinculo: 'contrato' });
+const TRANSITORIA = Object.freeze({ nombre: 'Rocío Ibarra', cargo: 'Analista de Datos', vinculo: 'planta_transitoria' });
 const SIN_CARGO = Object.freeze({ nombre: 'Marta Ríos', cargo: null, vinculo: 'contrato' });
 const SIN_VINCULO = Object.freeze({ nombre: 'Elena Suárez', cargo: 'Administrativa', vinculo: null });
 // El lunes 23/11/2026, feriado de la tabla (los 9 fijos ya los saca esDiaHabil)
@@ -227,6 +228,22 @@ describe('renderNotaDocx: los bloques, en orden', () => {
     for (const p of [firma[0], firma[1], firma[3]]) assert.equal(p.letra, null);
   });
 
+  it('en la planta transitoria, su renglón en un solo párrafo, como el del contratado: cambia solo el texto', async () => {
+    const parrafos = parrafosDelWord((await wordDe(notaDe(LICENCIAS.vacaciones, TRANSITORIA))).documento);
+    const firma = parrafos.slice(-4);
+    assert.deepEqual(firma.map((p) => p.texto), [
+      '______________________________', 'Rocío Ibarra', 'Personal de planta transitoria, cumpliendo funciones de', 'Analista de Datos'
+    ]);
+    assert.equal(parrafos.filter((p) => p.texto.includes('cumpliendo funciones de')).length, 1);
+    assert.match(firma[2].xml, /<w:sz w:val="18"\/>/);
+    // Las propiedades del párrafo y de la letra, las mismas que en el renglón del contratado (Word lo parte solo en dos líneas)
+    const delContratado = parrafosDelWord((await wordDe(notaDe(LICENCIAS.vacaciones, CONTRATADA))).documento).slice(-2)[0];
+    assert.equal(delContratado.texto, 'Personal contratado, cumpliendo funciones de');
+    assert.deepEqual(sinXml({ ...firma[2], texto: null }), sinXml({ ...delContratado, texto: null }));
+    assert.equal(firma[2].xml.replace(firma[2].texto, 'RENGLON'), delContratado.xml.replace(delContratado.texto, 'RENGLON'));
+    for (const p of [firma[0], firma[1], firma[3]]) assert.equal(p.letra, null);
+  });
+
   it('sin cargo, la firma es la línea y el nombre', async () => {
     const parrafos = parrafosDelWord((await wordDe(notaDe(LICENCIAS.vacaciones, SIN_CARGO))).documento);
     assert.deepEqual(parrafos.slice(-2).map((p) => p.texto), ['______________________________', 'Marta Ríos']);
@@ -299,7 +316,7 @@ describe('renderNotaDocx: los mismos renglones que la vista (htmlDeLaNota)', () 
   }
 
   for (const [tipo, licencia] of Object.entries(LICENCIAS)) {
-    for (const [quien, persona] of Object.entries({ PLANTA, CONTRATADA, SIN_CARGO, SIN_VINCULO })) {
+    for (const [quien, persona] of Object.entries({ PLANTA, CONTRATADA, TRANSITORIA, SIN_CARGO, SIN_VINCULO })) {
       it(`${tipo}, ${quien}: el mismo texto, en el mismo orden y con la misma diagramación`, async () => {
         const nota = notaDe(licencia, persona);
         const word = parrafosDelWord((await wordDe(nota)).documento).map(sinXml);
@@ -353,12 +370,15 @@ describe('renderNotaDocx: el párrafo de quien se encarga de las tareas', () => 
     assert.deepEqual(deSiempre.slice(suyo, suyo + 3), [sinNadie.cuerpo, '', 'Sin otro particular, saludo a Ud. atentamente.']);
   });
 
-  for (const [quien, encargo] of Object.entries({ PLANTA, CONTRATADA, SIN_CARGO, SIN_VINCULO })) {
+  for (const [quien, encargo] of Object.entries({ PLANTA, CONTRATADA, TRANSITORIA, SIN_CARGO, SIN_VINCULO })) {
     it(`${quien}: el mismo texto que la vista, en el mismo orden y con la misma diagramación`, async () => {
       const nota = conEncargo(encargo);
       const word = parrafosDelWord((await wordDe(nota)).documento).map(sinXml);
       assert.deepEqual(word, renglonesDeLaVista(htmlDeLaNota(nota)));
       assert.ok(word.some((p) => p.texto === nota.encargo));
+      if (quien === 'TRANSITORIA') {
+        assert.ok(nota.encargo.includes('Rocío Ibarra, personal de planta transitoria, cumpliendo funciones de Analista de Datos, '));
+      }
     });
   }
 
@@ -413,7 +433,7 @@ describe('renderNotaDocx: los días restituidos (A) y la restitución (B)', () =
   }
 
   for (const [quien, persona] of Object.entries({
-    JULIETA, CONTRATADA, SIN_CARGO, SIN_VINCULO, CON_HTML: { nombre: 'Ana "Anita" & <Cía>', cargo: 'Jefa <de> & "Datos"', vinculo: 'contrato' }
+    JULIETA, CONTRATADA, TRANSITORIA, SIN_CARGO, SIN_VINCULO, CON_HTML: { nombre: 'Ana "Anita" & <Cía>', cargo: 'Jefa <de> & "Datos"', vinculo: 'contrato' }
   })) {
     for (const [cual, armar] of Object.entries({ A: notaA, B: notaB })) {
       it(`nota ${cual}, ${quien}: el mismo texto que la vista, en el mismo orden y con la misma diagramación`, async () => {

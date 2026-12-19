@@ -700,7 +700,10 @@ const Utils = {
   },
 
   textoVinculo(vinculo) {
-    return { planta_permanente: 'Planta permanente', planta_politica: 'Planta política', contrato: 'Contrato' }[vinculo] || '';
+    return {
+      planta_permanente: 'Planta permanente', planta_politica: 'Planta política', contrato: 'Contrato',
+      planta_transitoria: 'Planta transitoria'
+    }[vinculo] || '';
   },
 
   // Escapar HTML (también comillas, así sirve dentro de atributos)

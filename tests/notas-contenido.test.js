@@ -2,7 +2,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  construirNota, construirNotaDeAutorizacion, construirNotaDeAuditoria, textoLeyendaAutorizacion, textoAdelanto, renderHtml, renderTexto, cargoEnTexto
+  construirNota, construirNotaDeAutorizacion, construirNotaDeAuditoria, textoLeyendaAutorizacion, textoAdelanto, renderHtml, renderTexto, cargoEnTexto,
+  renglonesDeFirma, marcasDelVinculo, renglonDeFirmaDe, RENGLON_FIRMA_CONTRATADO, RENGLON_FIRMA_TRANSITORIA
 } from '../services/notasDigitalesContenido.js';
 import { RPAD_URL } from '../services/emailTemplates.js';
 import { CAMPOS_DE_LA_FICHA } from '../services/registroReglas.js';
@@ -913,12 +914,12 @@ describe('firma con autorización (spec 2026-10-15-dias-habiles-licencias-audito
   });
 
   it('sin firma usa la de la configuración, sin presentante ni leyenda', () => {
-    assert.deepEqual(nota().firma, { nombre: 'Nombre de Firma', cargo: 'Cargo de Firma', contratado: false, presentante: null, leyenda: null });
+    assert.deepEqual(nota().firma, { nombre: 'Nombre de Firma', cargo: 'Cargo de Firma', contratado: false, transitoria: false, presentante: null, leyenda: null });
   });
 
   it('con la firma del titular sola, la nota firma con sus datos', () => {
     const n = nota({ firma: { titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular' }, presentante: null, leyenda: null } });
-    assert.deepEqual(n.firma, { nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: false, presentante: null, leyenda: null });
+    assert.deepEqual(n.firma, { nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: false, transitoria: false, presentante: null, leyenda: null });
   });
 
   it('HTML: las dos firmas lado a lado (quien presenta a la izquierda), escapadas, y la leyenda', () => {
@@ -1132,7 +1133,7 @@ describe('nota de autorización (spec 7.2)', () => {
     assert.equal(autorizacion.tipo, 'autorizacion');
     assert.equal(autorizacion.gestion, null);
     assert.equal(autorizacion.parrafoInicial, 'Por medio de la presente autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.');
-    assert.deepEqual(autorizacion.firma, { nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: false, presentante: null, leyenda: null });
+    assert.deepEqual(autorizacion.firma, { nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: false, transitoria: false, presentante: null, leyenda: null });
   });
 
   it('HTML y texto sin "Justificación:" y con el párrafo', () => {
@@ -1265,6 +1266,18 @@ describe('nota de auditoría (spec 2026-10-15-dias-habiles-licencias-auditoria, 
     assert.equal(contratada.detalles.secciones[0].introduccion, 'Propuesta por Persona Editora el 16/10/2026. Campos que cambian, con el valor anterior y el nuevo:');
     assert.ok(renderHtml(contratada).includes('>Persona Editora, personal contratado, cumpliendo funciones de Cargo de Prueba</td>'));
     assert.ok(renderTexto(contratada).includes('    Propuesto por: Persona Editora, personal contratado, cumpliendo funciones de Cargo de Prueba\n'));
+  });
+
+  // Personal de planta transitoria (spec 2026-12-18-planta-transitoria): "Propuesto por" dice "personal de planta transitoria,
+  // cumpliendo funciones de" antes del cargo; sin cargo, solo el nombre
+  it('"Propuesto por" de una persona de planta transitoria; sin cargo, solo el nombre', () => {
+    const transitoria = auditoria({ nuevos: [modificacion({ usuario_transitoria: true }), { ...ALTA, usuario_transitoria: true }], reiterados: [{ ...BAJA, usuario_transitoria: false }] });
+    assert.deepEqual(transitoria.secciones.map(s => s.filas.map(f => f.valores[2])), [
+      ['Persona Editora, personal de planta transitoria, cumpliendo funciones de Cargo de Prueba', 'Persona Auditora'],
+      ['Persona Titular, Director']
+    ]);
+    assert.ok(renderHtml(transitoria).includes('>Persona Editora, personal de planta transitoria, cumpliendo funciones de Cargo de Prueba</td>'));
+    assert.ok(renderTexto(transitoria).includes('    Propuesto por: Persona Editora, personal de planta transitoria, cumpliendo funciones de Cargo de Prueba\n'));
   });
 
   it('"Solicitado en" cuenta las reiteraciones: 1 vez, 2 veces', () => {
@@ -1639,8 +1652,8 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
 
   it('cada firma de la nota dice si es de una persona contratada; la de Correos, nunca', () => {
     assert.deepEqual(nota({ firma: dosFirmas(autorizada(true), titular(true)) }).firma, {
-      nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: true,
-      presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado: true }, leyenda: LEYENDA_CONTRATADA
+      nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: true, transitoria: false,
+      presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado: true, transitoria: false }, leyenda: LEYENDA_CONTRATADA
     });
     assert.equal(nota().firma.contratado, false);
     const deAutorizacion = construirNotaDeAutorizacion({
@@ -1665,5 +1678,92 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
     assert.ok(una.includes(`2 de noviembre de 2026.\n\nPersona Titular\n${RENGLON}\nCargo Titular\n\nCC. Dir. de Investigación Territorial`), una);
     const dos = renderTexto(nota({ firma: dosFirmas(autorizada(true)) }));
     assert.ok(dos.includes(`Persona Autorizada\n${RENGLON}\nCargo Autorizado\n\nPersona Titular\nCargo Titular\n\n${LEYENDA_CONTRATADA}\n\nCC. Dir. de Investigación Territorial`), dos);
+  });
+});
+
+// Personal de planta transitoria (usuarios.vinculo = 'planta_transitoria', spec 2026-12-18-planta-transitoria): como el de
+// contrato, un renglón propio en la firma, entre el nombre y el cargo, con la misma letra, y en minúscula dentro de los párrafos.
+// Quien tiene las dos marcas (no pasa: el vínculo es uno) sale con el de contrato
+describe('personal de planta transitoria (spec 2026-12-18-planta-transitoria)', () => {
+  const RENGLON = 'Personal de planta transitoria, cumpliendo funciones de';
+  const titular = (transitoria = false) => ({ nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria });
+  const autorizada = (transitoria = false) => ({ nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', transitoria });
+  const LEYENDA_TRANSITORIA = 'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+  const dosFirmas = (presentante, deTitular = titular()) => ({ titular: deTitular, presentante, leyenda: LEYENDA_TRANSITORIA });
+  const minuscula = (texto) => texto[0].toLowerCase() + texto.slice(1);
+
+  it('los dos renglones, exactos, y cada frase de párrafo es su renglón con la inicial en minúscula', () => {
+    assert.equal(RENGLON_FIRMA_CONTRATADO, 'Personal contratado, cumpliendo funciones de');
+    assert.equal(RENGLON_FIRMA_TRANSITORIA, RENGLON);
+    assert.equal(cargoEnTexto({ cargo: 'X', contratado: true }), `${minuscula(RENGLON_FIRMA_CONTRATADO)} X`);
+    assert.equal(cargoEnTexto({ cargo: 'X', transitoria: true }), `${minuscula(RENGLON_FIRMA_TRANSITORIA)} X`);
+  });
+
+  it('marcasDelVinculo: contrato, planta transitoria y, cualquier otra cosa, ninguna', () => {
+    assert.deepEqual(marcasDelVinculo('contrato'), { contratado: true, transitoria: false });
+    assert.deepEqual(marcasDelVinculo('planta_transitoria'), { contratado: false, transitoria: true });
+    for (const otro of ['planta_permanente', 'planta_politica', null, undefined, '', 'otro', 3]) {
+      assert.deepEqual(marcasDelVinculo(otro), { contratado: false, transitoria: false }, String(otro));
+    }
+  });
+
+  it('renglonDeFirmaDe: el de contrato, el de la planta transitoria o null (con las dos marcas, el de contrato)', () => {
+    assert.equal(renglonDeFirmaDe({ contratado: true }), RENGLON_FIRMA_CONTRATADO);
+    assert.equal(renglonDeFirmaDe({ transitoria: true }), RENGLON_FIRMA_TRANSITORIA);
+    assert.equal(renglonDeFirmaDe({ contratado: true, transitoria: true }), RENGLON_FIRMA_CONTRATADO);
+    assert.equal(renglonDeFirmaDe({ contratado: false, transitoria: false }), null);
+    assert.equal(renglonDeFirmaDe({}), null);
+  });
+
+  it('cargoEnTexto: "personal de planta transitoria, cumpliendo funciones de {cargo}"; con las dos marcas, el de contrato; sin ninguna, el cargo', () => {
+    assert.equal(cargoEnTexto({ cargo: 'Cargo Autorizado', transitoria: true }), 'personal de planta transitoria, cumpliendo funciones de Cargo Autorizado');
+    assert.equal(cargoEnTexto({ cargo: 'Cargo Autorizado', contratado: true, transitoria: true }), 'personal contratado, cumpliendo funciones de Cargo Autorizado');
+    assert.equal(cargoEnTexto({ cargo: 'Cargo Autorizado', contratado: false, transitoria: false }), 'Cargo Autorizado');
+  });
+
+  it('renglonesDeFirma: el renglón del medio, con el tipo de siempre (la misma letra que el de contrato)', () => {
+    assert.deepEqual(renglonesDeFirma({ nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria: true }), [
+      { texto: 'Persona Titular', tipo: 'nombre' },
+      { texto: RENGLON_FIRMA_TRANSITORIA, tipo: 'contratado' },
+      { texto: 'Cargo Titular', tipo: 'cargo' }
+    ]);
+  });
+
+  it('leyenda: la persona autorizada de planta transitoria y, si también lo es, el titular', () => {
+    const leyenda = (presentante, deTitular) => textoLeyendaAutorizacion({ presentante, titular: deTitular, nota: { numero: 15, anio: 2026 }, licencia: AUTORIZADA });
+    assert.equal(leyenda(autorizada(true), titular()), LEYENDA_TRANSITORIA);
+    assert.equal(leyenda(autorizada(true), titular(true)),
+      'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, personal de planta transitoria, cumpliendo funciones de Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.');
+  });
+
+  it('párrafo de autorización de los avisos de la víspera y texto de la nota de autorización', () => {
+    assert.ok(nota({ autorizacion: { ...AUTORIZADA, transitoria: true } }).autorizacion.startsWith(
+      'Asimismo, autorizo expresamente a Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a presentar las Notas Digitales'));
+    const deAutorizacion = construirNotaDeAutorizacion({
+      numero: 15, anio: 2026, fecha: '2026-11-25', firma: { titular: titular(), presentante: null, leyenda: null }, autorizacion: { ...AUTORIZADA, transitoria: true }
+    });
+    assert.ok(deAutorizacion.parrafoInicial.startsWith(
+      'Por medio de la presente autorizo expresamente a Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a presentar'));
+  });
+
+  it('cada firma de la nota dice si es de planta transitoria', () => {
+    assert.deepEqual(nota({ firma: dosFirmas(autorizada(true), titular(true)) }).firma, {
+      nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: false, transitoria: true,
+      presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado: false, transitoria: true }, leyenda: LEYENDA_TRANSITORIA
+    });
+    assert.equal(nota().firma.transitoria, false);
+  });
+
+  it('HTML: el renglón va entre el nombre y el cargo, en 11px, solo en la firma de la persona de planta transitoria', () => {
+    const dos = renderHtml(nota({ firma: dosFirmas(autorizada(true)) }));
+    const firma = `<b>Persona Autorizada</b><br><span style="font-size:11px">${RENGLON}</span><br><span style="font-size:14px">Cargo Autorizado</span>`;
+    assert.equal(dos.split(firma).length - 1, 1, dos);
+    assert.equal(dos.split(RENGLON).length - 1, 1, 'solo la firma de la persona de planta transitoria lleva el renglón');
+    assert.ok(dos.includes('><b>Persona Titular</b><br><span style="font-size:14px">Cargo Titular</span></td>'), 'el titular de planta, como siempre');
+  });
+
+  it('texto plano: un renglón más, entre el nombre y el cargo', () => {
+    const dos = renderTexto(nota({ firma: dosFirmas(autorizada(true)) }));
+    assert.ok(dos.includes(`Persona Autorizada\n${RENGLON_FIRMA_TRANSITORIA}\nCargo Autorizado`), dos);
   });
 });

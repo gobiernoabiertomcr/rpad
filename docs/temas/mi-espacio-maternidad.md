@@ -24,7 +24,7 @@ Los ejemplos son inventados: fecha probable 15/04/2027, inicio 01/03/2027 y fin 
 - Es de día entero y no lleva horas, tope anual ni saldo: el Resumen no suma ninguna línea, ningún tanque ni nada en «Vence pronto».
   Sí pasa a Configuración con solo las fechas, sale en «Hoy no están», no cuenta como auditora disponible y no le llegan los emails del sistema mientras dura.
 - La firmante titular deja persona a cargo, como en las vacaciones (`TIPOS_CON_PERSONA_A_CARGO`; el texto de `autorizadoSoloVacaciones` no cambia).
-- Está en las dos modalidades con vínculo de licencia, planta y contrato, justo después de `medica_extraordinaria` en `TIPOS_POR_MODALIDAD`; no hay planta transitoria en el sistema.
+- Está en las dos modalidades con vínculo de licencia, planta y contrato, justo después de `medica_extraordinaria` en `TIPOS_POR_MODALIDAD`; la planta transitoria es modalidad planta y la tiene, como todas las licencias de planta.
   Se ofrece a todas las personas, sin preguntar ni guardar el género.
 
 ### Los controles

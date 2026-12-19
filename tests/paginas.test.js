@@ -3,6 +3,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
+import { VINCULOS } from '../services/usuariosReglas.js';
 
 // main.js cambió con la carcasa nueva (spec 2026-10-18-rediseno-publico: el año del footer, la clase header--con-sesion y
 // aria-expanded en el botón del menú); auth.js y api.js suben con él. api.js cambió después (previewNotaAnexo recibe el tipo: el
@@ -11,8 +12,9 @@ import fs from 'fs';
 // después (salen getReporteHistorialUrl y getReporteCumplimientoUrl: Avisos del RPAD reemplaza al Historial y el Cumplimiento ya no
 // está, spec 2026-10-24-metricas-y-reportes, 5): auth.js y main.js suben con él. main.js cambió después (el lector deja de ver
 // «Notas» en Herramientas: updateSidebarAuth lo oculta si no se cumple Auth.puedeCargarNotasDgmit(), spec
-// 2026-10-24-generador-de-notas, 1): auth.js y api.js suben con él
-const VERSION = '20261204';
+// 2026-10-24-generador-de-notas, 1): auth.js y api.js suben con él. api.js cambió después (Utils.textoVinculo dice «Planta
+// transitoria», spec 2026-12-18-planta-transitoria): auth.js y main.js suben con él
+const VERSION = '20261245';
 // usuarios.js cambió después (persona autorizada con licencia superpuesta en parte; con persona autorizada, cada aviso adelantado
 // sale también en su fecha; el editor que audita sin responsabilidad, spec 2026-10-20-editor-sin-responsabilidad; el rol
 // Colaborador, con su grupo y la ayuda de cada rol, spec 2026-10-24-notas-dgmit, 1; la ayuda del lector nombra «Métricas y
@@ -53,8 +55,9 @@ const VERSION_CORREOS = '20261228';
 // comparación, spec 2026-10-20-requiere-nota-y-anexo-reiteracion; el editor que audita sin responsabilidad, spec
 // 2026-10-20-editor-sin-responsabilidad; la vista previa de la firma con el nombre en negrita y el cargo un punto menos; el
 // rótulo «Origen de los datos», spec 2026-10-24-metricas-y-reportes; «Actualización registrada, con otros cambios», spec
-// 2026-12-04-editar-cargado-en-el-portal, 4.5): su versión es propia
-const VERSION_PERFIL = '20261204';
+// 2026-12-04-editar-cargado-en-el-portal, 4.5; el renglón de la planta transitoria en la muestra de la firma, spec
+// 2026-12-18-planta-transitoria): su versión es propia
+const VERSION_PERFIL = '20261247';
 // admin.js y admin-fechas.js (la lista con filtros por estado, "Datos publicados" y "Próximo pedido"; después, el ícono "Ver
 // seguimiento" de cada fila, spec 2026-10-20-seguimiento-dataset; "Requiere nota DGMIT" en el formulario, el filtro y la vista
 // previa, spec 2026-10-20-requiere-nota-y-anexo-reiteracion; «Recibido el» obligatorio, el origen de los datos y el aviso de la
@@ -121,8 +124,10 @@ const VERSION_PROYECTOS = '20261206';
 // 2026-11-14-dato-quincena-en-mi-espacio, 5; y el plazo nuevo del franco —«para cargar en», la nota de debajo de la tabla y el aviso
 // de la confirmación del borrado—, spec 2026-12-14-mi-espacio-franco-plazo, 8; y la licencia por maternidad —las extraordinarias
 // detrás de un enlace en «Cargar licencia», la fecha probable de parto, la ventana del inicio, el «Hasta» que pone Mi espacio, la
-// insignia violeta y el pie de la lista—, spec 2026-12-18-mi-espacio-licencia-maternidad, 8). Su versión es propia
-const VERSION_MI_ESPACIO = '20261237';
+// insignia violeta y el pie de la lista—, spec 2026-12-18-mi-espacio-licencia-maternidad, 8; y las horas de franquicia de cada año
+// —«Franquicia {año}» en «Mis vacaciones y saldos», solo en planta, y el máximo de «Horas de franquicia» de «Para arrancar» que
+// las sigue—, spec 2026-12-18-planta-transitoria). Su versión es propia
+const VERSION_MI_ESPACIO = '20261246';
 // dato-quincena.js (la página de El dato de la quincena, el archivo de las ediciones de Datito, spec 2026-11-07-dato-quincena, 10 y
 // 11; las tarjetas, la pestaña Correo y la caja del correo del detalle, spec 2026-11-12-dato-quincena-correo, 13; la etiqueta Repite
 // y la caja de la repetición, spec 2026-11-14-dato-quincena-v1-3, 4; la agenda en sus grupos, spec
@@ -171,6 +176,21 @@ describe('páginas', () => {
     assert.ok(html.indexOf('id="u-depende"') < html.indexOf('id="acciones-form"'));
     assert.match(html, /<select id="u-depende" class="form-input" aria-describedby="u-depende-ayuda"><\/select>/);
     assert.match(html, /<p class="rol-ayuda" id="u-depende-ayuda">A esta persona y a quien esté más arriba les llega por mail el texto corto de los eventos que quien depende de ellas deja a la vista de otros, salvo los que cargue sin aviso por mail\. No ven nada más de su Mi espacio\.<\/p>/);
+  });
+
+  // Un select sin la opción de un vínculo borra el vínculo al guardar (manda null): cada valor de VINCULOS tiene la suya
+  // (spec 2026-12-18-planta-transitoria, Configuración y el vínculo)
+  it('configuracion.html: el select del vínculo tiene una opción por cada vínculo, en su orden, con «Planta transitoria»', () => {
+    const select = leer('configuracion.html').match(/<select id="u-vinculo"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? '';
+    const opciones = [...select.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(m => [m[1], m[2]]);
+    assert.deepEqual(opciones, [
+      ['', 'Sin dato'],
+      ['planta_permanente', 'Planta permanente'],
+      ['planta_transitoria', 'Planta transitoria'],
+      ['planta_politica', 'Planta política'],
+      ['contrato', 'Contrato (sin designación formal)']
+    ]);
+    assert.deepEqual(opciones.map(([valor]) => valor).filter(Boolean).sort(), [...VINCULOS].sort());
   });
 
   for (const [pagina, script] of [['configuracion.html', 'usuarios']]) {
@@ -1211,7 +1231,8 @@ describe('páginas', () => {
         'modal-planilla': ['mp-titulo', 'mp-anuncio', 'mp-anterior', 'mp-mes-titulo', 'mp-siguiente', 'mp-suma', 'mp-cuerpo', 'mp-error',
           'mp-como-anterior', 'mp-como-mes', 'mp-dias', 'mp-sumar', 'mp-pendientes', 'mp-guardar'],
         'modal-saldos': ['modal-saldos-titulo', 'ms-error', 'ms-modalidad', 'ms-dias', 'ms-dias-rotulo', 'ms-dias-opciones', 'ms-dias-ayuda',
-          'ms-dias-mitades', 'ms-dias-error', 'ms-estudios', 'ms-estudios-opciones', 'ms-estudios-error', 'ms-campos', 'ms-guardar'],
+          'ms-dias-mitades', 'ms-dias-error', 'ms-estudios', 'ms-estudios-opciones', 'ms-estudios-error', 'ms-franquicia',
+          'ms-franquicia-rotulo', 'ms-horas-franquicia', 'ms-horas-franquicia-error', 'ms-horas-franquicia-ayuda', 'ms-campos', 'ms-guardar'],
         'modal-uso': ['modal-uso-titulo', 'mu-error', 'mu-fecha', 'mu-fecha-error', 'mu-grupo-horas', 'mu-horas', 'mu-horas-error',
           'mu-calculo', 'mu-nota', 'mu-nota-error', 'mu-grupo-mostrar', 'mu-mostrar', 'mu-mostrar-ayuda', 'mu-paso', 'mu-sin-auditor',
           'mu-borrar', 'mu-pie', 'mu-guardar'],
@@ -1475,6 +1496,25 @@ describe('páginas', () => {
           assert.doesNotMatch(licencia, new RegExp(`id="${id}"[^>]*aria-live`), id);
         }
       });
+    });
+
+    // Las horas de franquicia de cada año (spec 2026-12-18-planta-transitoria): «Franquicia {año}» entre los estudios y «Para
+    // arrancar», oculto de entrada (mi-espacio.js lo muestra solo en planta), con su campo sin maxlength y su ayuda
+    it('«Mis vacaciones y saldos»: «Franquicia», oculto, entre los estudios y «Para arrancar», con «Horas que te corresponden» y su ayuda', () => {
+      const saldos = html().match(/<div class="modal-overlay" id="modal-saldos">[\s\S]*?<div class="modal-footer">/)?.[0] ?? '';
+      const donde = (texto) => saldos.indexOf(texto);
+      assert.ok(donde('id="ms-estudios"') > 0);
+      assert.ok(donde('id="ms-franquicia"') > donde('id="ms-estudios"'), 'después de los estudios');
+      assert.ok(donde('id="ms-franquicia"') < donde('id="ms-campos"'), 'antes de «Para arrancar»');
+      const grupo = saldos.match(/<fieldset class="me-grupo" id="ms-franquicia" hidden>[\s\S]*?<\/fieldset>/)?.[0] ?? '';
+      assert.ok(grupo, 'el grupo, oculto');
+      assert.match(grupo, /<legend class="form-label" id="ms-franquicia-rotulo">Franquicia<\/legend>/);
+      assert.match(grupo, /<label class="form-label" for="ms-horas-franquicia">Horas que te corresponden<\/label>/);
+      assert.match(grupo, /<input type="text" inputmode="numeric" class="form-input" id="ms-horas-franquicia" autocomplete="off" aria-describedby="ms-horas-franquicia-ayuda ms-horas-franquicia-error">/);
+      assert.match(grupo, /<p class="form-error" id="ms-horas-franquicia-error" hidden><\/p>/);
+      assert.ok(grupo.includes('<p class="form-hint" id="ms-horas-franquicia-ayuda">42 horas por año. Si Recursos Humanos te asignó otra '
+        + 'cantidad para este año (por ejemplo, porque empezaste en planta durante el año), escribila.</p>'), 'la ayuda');
+      assert.doesNotMatch(grupo, /maxlength|mq-nuevo|MAQUETA/);
     });
 
     it('los scripts, a secas y en su orden: config, auth, main, api y mi-espacio.js', () => {

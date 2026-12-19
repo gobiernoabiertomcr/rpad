@@ -5,6 +5,8 @@ import fs from 'fs';
 import vm from 'vm';
 import { estadoDelDataset } from '../services/fechasDatasetReglas.js';
 import { sumarDias } from '../services/notasDigitalesCalendario.js';
+import { VINCULOS } from '../services/usuariosReglas.js';
+import { TEXTO_MODALIDAD } from '../services/miEspacioReglas.js';
 
 // api.js es un script de navegador: se ejecuta en un contexto aislado y se expone Utils
 const cargarUtils = () => {
@@ -127,6 +129,7 @@ describe('usuarios', () => {
   it('el cargo de alguien con contrato se muestra sin designación formal', () => {
     assert.equal(Utils.textoCargo('Jefa de Departamento', 'contrato'), 'Cumple funciones de Jefa de Departamento (sin designación formal)');
     assert.equal(Utils.textoCargo('Directora', 'planta_permanente'), 'Directora');
+    assert.equal(Utils.textoCargo('Analista de Datos', 'planta_transitoria'), 'Analista de Datos');
     assert.equal(Utils.textoCargo(null, 'contrato'), '');
   });
 
@@ -134,7 +137,18 @@ describe('usuarios', () => {
     assert.equal(Utils.textoVinculo('planta_permanente'), 'Planta permanente');
     assert.equal(Utils.textoVinculo('planta_politica'), 'Planta política');
     assert.equal(Utils.textoVinculo('contrato'), 'Contrato');
+    assert.equal(Utils.textoVinculo('planta_transitoria'), 'Planta transitoria');
     assert.equal(Utils.textoVinculo(null), '');
+  });
+
+  // La copia del navegador de TEXTO_MODALIDAD (services/miEspacioReglas.js): cada vínculo de VINCULOS dice lo mismo
+  it('el texto del vínculo es el del servidor para cada vínculo, y vacío para lo que no es un vínculo', () => {
+    for (const vinculo of VINCULOS) {
+      assert.equal(Utils.textoVinculo(vinculo), TEXTO_MODALIDAD[vinculo], vinculo);
+    }
+    for (const otro of [null, '', 'otro']) {
+      assert.equal(Utils.textoVinculo(otro), '', String(otro));
+    }
   });
 });
 

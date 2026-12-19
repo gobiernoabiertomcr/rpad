@@ -20,6 +20,7 @@ auditoriaReglas (quién audita cada cambio y por qué canal, puro) y auditoriaSe
   Si no, canal **recordatorio**.
 - Recordatorio: solo días hábiles, los cambios propuestos hace una hora o más.
   `created_at` es TIMESTAMP y la base puede estar en UTC: la antigüedad se mide en SQL con `TIMESTAMPDIFF(SECOND, created_at, NOW())` (reloj y zona de la base en los dos extremos), nunca comparando su texto con `ahoraArgentina()`.
+- «Propuesto por» de la nota de auditoría presenta el vínculo de quien propuso, con el vínculo del día: contratado o de planta transitoria, con su frase en minúscula (`docs/temas/notas-digitales.md`).
 - Nota de auditoría (tipo `auditoria`, sin gestión, numeración del libro): una por día, después de avisos y reiteraciones; nuevos y reiterados a los 5 días hábiles de la última nota; destinatarios `para_auditoria` y `cc_auditoria` de `notas_digitales_config`, con el `cco` general.
 - El tipo de cambio: en la nota de auditoría, Alta, Modificación o Baja (`tipoDelCambio`, `services/notasDigitalesContenido.js`); en el recordatorio de las 14:00, su vista previa en Correos y el aviso a quien propone, Crear, Editar o Eliminar (`etiquetaDeTipo`, `services/emailTemplates.js`).
   Un registro de actualización (un cambio `editar` con `registro_actualizacion: true`, del modal o de la edición que mueve la carga y la próxima: ver `docs/temas/datasets.md`) es «Actualización» en los dos.

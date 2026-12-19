@@ -726,7 +726,7 @@ describe('aviso en su fecha con persona autorizada (spec 7.6), licencia del 10/1
 // y las vistas previas de Correos (spec 2026-10-15, 7.6 y 7.7). Acá se lo llama con el contexto que arma la corrida: el modo, la
 // licencia y, en la víspera, el anticipo y la autorización.
 describe('avisoDelDia: la selección del aviso de una gestión, sin escrituras', () => {
-  const DATOS_DE_AUTORIZACION = { nombre: 'Firma admin', cargo: 'Cargo admin', contratado: false, email: 'admin@rpad.test', desde: '2026-11-26', hasta: '2027-01-14' };
+  const DATOS_DE_AUTORIZACION = { nombre: 'Firma admin', cargo: 'Cargo admin', contratado: false, transitoria: false, email: 'admin@rpad.test', desde: '2026-11-26', hasta: '2027-01-14' };
   const ids = (lista) => lista.map(d => d.id);
 
   it('la víspera con persona autorizada: los dos datasets con su cuenta_desde, el rango de vencimientos y la autorización', async () => {
@@ -967,6 +967,83 @@ describe('persona autorizada contratada (pedido del usuario el 16/10/2026)', () 
     assert.ok(reiteracion.html.includes(`><b>Firma admin</b><br><span style="font-size:11px">${RENGLON}</span><br><span style="font-size:14px">Cargo admin</span></td>`));
     assert.ok(reiteracion.html.includes('><b>Firma superadmin</b><br><span style="font-size:14px">Cargo superadmin</span></td>'));
     assert.ok(lineasPorHoja(reiteracion.pdf).at(-1).includes(RENGLON));
+  });
+});
+
+// Personal de planta transitoria (usuarios.vinculo = 'planta_transitoria', spec 2026-12-18-planta-transitoria): las notas lo
+// leen de la base, como el de contrato, con su renglón propio
+describe('persona autorizada de planta transitoria (spec 2026-12-18-planta-transitoria)', () => {
+  const RENGLON = 'Personal de planta transitoria, cumpliendo funciones de';
+  const TRANSITORIA = 'Firma admin, personal de planta transitoria, cumpliendo funciones de Cargo admin';
+  beforeEach(async () => {
+    await query("UPDATE usuarios SET vinculo = 'planta_transitoria' WHERE id = ?", [autorizado.id]);
+    await query("UPDATE usuarios SET vinculo = 'planta_permanente' WHERE id = ?", [titular.id]);
+  });
+
+  it('la víspera, el párrafo del aviso la presenta como personal de planta transitoria; la firma del titular, de planta, como siempre', async () => {
+    await licencia(titular, '2026-11-26', '2027-01-14', autorizado);
+    await crearDataset({ vencimiento: '2027-01-25' });
+    await correr('2026-11-25');
+    const [aviso] = await notas();
+    assert.equal(aviso.tipo, 'aviso');
+    assert.ok(aviso.html.includes(`Asimismo, autorizo expresamente a ${TRANSITORIA}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia`), aviso.html);
+    assert.ok(aviso.html.includes('><b>Firma superadmin</b><br><span style="font-size:14px">Cargo superadmin</span></p>'));
+    assert.ok(!aviso.html.includes(RENGLON));
+  });
+
+  it('la nota de autorización también', async () => {
+    await licencia(titular, '2026-11-26', '2027-01-14', autorizado);
+    await correr('2026-11-25');
+    const [nota] = await notas();
+    assert.equal(nota.tipo, 'autorizacion');
+    assert.ok(nota.html.includes(`Por medio de la presente autorizo expresamente a ${TRANSITORIA}, a presentar las Notas Digitales de esta Dirección`));
+    assert.ok(nota.html.includes('><b>Firma superadmin</b><br><span style="font-size:14px">Cargo superadmin</span></p>'));
+  });
+
+  it('durante la licencia, su firma lleva el renglón y la leyenda la presenta como personal de planta transitoria', async () => {
+    const licenciaId = await licencia(titular, '2026-11-26', '2027-01-14', autorizado);
+    const vencido = await crearDataset({ vencimiento: '2026-11-30' });
+    await crearNota({ tipo: 'aviso', fecha: '2026-10-01', numero: 50, anio: 2026, datasets: [{ id: vencido, vencimiento: '2026-11-30' }] });
+    await correr('2026-11-25');
+    const [autorizacion] = await query('SELECT numero FROM notas_digitales WHERE id = ?', [await notaDeAutorizacionDe(licenciaId)]);
+    const { firma } = await firmas.firmaParaFecha(await config(), '2027-01-04');
+    assert.deepEqual([firma.titular.transitoria, firma.presentante.transitoria], [false, true]);
+    assert.deepEqual([firma.titular.contratado, firma.presentante.contratado], [false, false]);
+    await correr('2027-01-04');
+    const [reiteracion] = (await notas()).filter(n => n.tipo === 'reiteracion' && n.fecha === '2027-01-04');
+    assert.equal(reiteracion.presentada_por_id, autorizado.id);
+    assert.ok(reiteracion.html.includes(`Nota presentada por ${TRANSITORIA}, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° ${autorizacion.numero}/26.`));
+    assert.ok(reiteracion.html.includes(`><b>Firma admin</b><br><span style="font-size:11px">${RENGLON}</span><br><span style="font-size:14px">Cargo admin</span></td>`));
+    assert.ok(reiteracion.html.includes('><b>Firma superadmin</b><br><span style="font-size:14px">Cargo superadmin</span></td>'));
+    assert.ok(lineasPorHoja(reiteracion.pdf).at(-1).includes(RENGLON));
+  });
+
+  // Lo ya enviado no cambia: las notas quedan en bytes. Si la persona autorizada pasa de contrato a planta transitoria, las
+  // notas ya generadas siguen como salieron y la siguiente sale con el vínculo del día
+  it('lo ya enviado no cambia: las notas generadas con la persona autorizada de contrato quedan byte a byte iguales y la siguiente sale con la frase nueva', async () => {
+    await query("UPDATE usuarios SET vinculo = 'contrato' WHERE id = ?", [autorizado.id]);
+    await licencia(titular, '2026-11-26', '2027-01-14', autorizado);
+    const vencido = await crearDataset({ vencimiento: '2026-11-30' });
+    await crearNota({ tipo: 'aviso', fecha: '2026-10-01', numero: 50, anio: 2026, datasets: [{ id: vencido, vencimiento: '2026-11-30' }] });
+    await correr('2026-11-25');
+    const antes = await notas();
+    assert.ok(antes.length > 0, 'la víspera generó notas');
+    assert.ok(antes.some(n => n.html.includes('Firma admin, personal contratado, cumpliendo funciones de Cargo admin')), 'salieron con la frase de contrato');
+
+    await query("UPDATE usuarios SET vinculo = 'planta_transitoria' WHERE id = ?", [autorizado.id]);
+    await correr('2027-01-04');
+    const despues = await notas();
+    for (const nota of antes) {
+      const igual = despues.find(n => n.id === nota.id);
+      assert.equal(igual.html, nota.html, `nota ${nota.id}: el html cambió`);
+      assert.ok(Buffer.compare(igual.pdf, nota.pdf) === 0, `nota ${nota.id}: el pdf cambió`);
+    }
+    const nuevas = despues.filter(n => !antes.some(a => a.id === n.id));
+    assert.ok(nuevas.length > 0, 'el 04/01 generó una nota');
+    for (const nueva of nuevas) {
+      assert.ok(nueva.html.includes(`Nota presentada por ${TRANSITORIA}`), nueva.html);
+      assert.ok(!nueva.html.includes('personal contratado'));
+    }
   });
 });
 

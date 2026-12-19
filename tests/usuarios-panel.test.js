@@ -173,6 +173,17 @@ describe('edición', () => {
     });
   });
 
+  it('guarda el vínculo planta transitoria y lo deja en el historial con el valor anterior y el nuevo', async () => {
+    const { x } = await crearUsuariosPrueba(api, { x: 'lector' });
+    await query("UPDATE usuarios SET vinculo = 'contrato' WHERE id = ?", [x.id]);
+    const res = await api.put(`/usuarios/${x.id}`, { vinculo: 'planta_transitoria' }, comoA());
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const [guardado] = await query('SELECT vinculo FROM usuarios WHERE id = ?', [x.id]);
+    assert.equal(guardado.vinculo, 'planta_transitoria');
+    const [fila] = await auditoria(x.id, 'edicion');
+    assert.deepEqual(detalleDe(fila).campos, { vinculo: { antes: 'contrato', despues: 'planta_transitoria' } });
+  });
+
   it('sin cambios responde 200 y no escribe en el historial', async () => {
     const { x } = await crearUsuariosPrueba(api, { x: 'lector' });
     const res = await api.put(`/usuarios/${x.id}`, { nombre_completo: 'Test x' }, comoA());
@@ -555,6 +566,14 @@ describe('aviso al superadmin', () => {
     const { x } = await crearUsuariosPrueba(api, { x: 'lector' });
     await api.put(`/usuarios/${x.id}`, { rol: 'admin' }, comoSuper());
     await api.put(`/usuarios/${x.id}`, { cargo: 'Otro cargo' }, comoA());
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal((await mailpit.mensajes()).filter(m => m.Subject === 'RPAD: cambio en los usuarios').length, 0);
+  });
+
+  it('no le llega cuando un admin pasa a alguien a planta transitoria', async () => {
+    const { x } = await crearUsuariosPrueba(api, { x: 'admin' });
+    await query("UPDATE usuarios SET vinculo = 'contrato' WHERE id = ?", [x.id]);
+    assert.equal((await api.put(`/usuarios/${x.id}`, { vinculo: 'planta_transitoria' }, comoA())).status, 200);
     await new Promise(r => setTimeout(r, 300));
     assert.equal((await mailpit.mensajes()).filter(m => m.Subject === 'RPAD: cambio en los usuarios').length, 0);
   });

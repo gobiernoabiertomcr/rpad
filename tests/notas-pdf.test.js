@@ -1742,6 +1742,102 @@ describe('renderPdf: personal contratado en la firma (pedido del usuario el 16/1
   });
 });
 
+// Personal de planta transitoria (spec 2026-12-18-planta-transitoria): el renglón "Personal de planta transitoria, cumpliendo
+// funciones de", con la letra del de contrato (8 pt). Es el más largo: mide unos 196,6 pt y la firma tiene 200, así que entra
+// en una línea; si no entrara, no se cambia la letra ni el ancho (se pregunta)
+const RENGLON_TRANSITORIA = 'Personal de planta transitoria, cumpliendo funciones de';
+const LEYENDA_TRANSITORIA = 'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+const firmasTransitorias = ({ titular = false, autorizada = false } = {}) => ({
+  titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria: titular },
+  presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', transitoria: autorizada },
+  leyenda: LEYENDA_TRANSITORIA
+});
+
+describe('renderPdf: personal de planta transitoria en la firma', () => {
+  const FIRMA_A = pngRgba({ ancho: 40, alto: 20 });
+  const FIRMA_B = pngRgba({ ancho: 60, alto: 20 });
+  const IMAGENES = { firmaImagen: FIRMA_A, presentanteImagen: FIRMA_B };
+  const textosDe = async (n, opciones = IMAGENES) => textosPorHoja(await renderPdf(n, opciones)).flat();
+  const unica = (textos, texto) => {
+    const encontrados = textos.filter(t => t.texto === texto);
+    assert.equal(encontrados.length, 1, `"${texto}": ${encontrados.length} veces`);
+    return encontrados[0];
+  };
+  const abajo = (t) => t.base - DESCENDENTE * t.tamano;
+  const arriba = (t) => t.base + ASCENDENTE * t.tamano;
+  const centro = (t) => t.x + anchoDe(t.texto, t.tamano, t.fuente) / 2;
+
+  it('el renglón mide menos que el ancho de la firma (200 pt) en Helvetica de 8 pt', () => {
+    assert.ok(anchoDe(RENGLON_TRANSITORIA, 8, 'Helvetica') < 200, `mide ${anchoDe(RENGLON_TRANSITORIA, 8, 'Helvetica')}`);
+  });
+
+  it('con dos firmas, el renglón va entero en una línea en la de la persona autorizada (a la izquierda), en Helvetica de 8 pt, entre su nombre y su cargo y centrado', async () => {
+    const textos = await textosDe(nota(1, { firma: firmasTransitorias({ autorizada: true }) }));
+    const renglon = unica(textos, RENGLON_TRANSITORIA);
+    const nombre = unica(textos, 'Persona Autorizada');
+    const cargo = unica(textos, 'Cargo Autorizado');
+    assert.deepEqual([nombre.tamano, renglon.tamano, cargo.tamano], [11, 8, 10]);
+    assert.deepEqual([nombre.fuente, renglon.fuente, cargo.fuente], ['Helvetica-Bold', 'Helvetica', 'Helvetica']);
+    assert.ok(abajo(nombre) >= arriba(renglon) - 0.01 && abajo(renglon) >= arriba(cargo) - 0.01, 'entre el nombre y el cargo, sin pisarlos');
+    for (const t of [nombre, renglon, cargo]) assert.ok(cerca(centro(t), 30 * MM + 100, 0.5), `"${t.texto}" no está centrado`);
+    assert.ok(renglon.x < unica(textos, 'Persona Titular').x);
+  });
+
+  it('con una sola firma (el titular de planta transitoria) el renglón va entero en una línea en la firma de la derecha', async () => {
+    const firma = { titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria: true }, presentante: null, leyenda: null };
+    const textos = await textosDe(nota(1, { firma }), { firmaImagen: FIRMA_A });
+    const renglon = unica(textos, RENGLON_TRANSITORIA);
+    assert.equal(renglon.tamano, 8);
+    assert.equal(renglon.fuente, 'Helvetica');
+    assert.ok(cerca(centro(renglon), ANCHO_HOJA - 30 * MM - 100, 0.5), 'centrado en la firma de la derecha');
+    assert.ok(unica(textos, 'Persona Titular').base > renglon.base && renglon.base > unica(textos, 'Cargo Titular').base);
+  });
+
+  it('las dos firmas siguen alineadas: nombre con nombre, la base de las imágenes a la misma altura y la leyenda debajo de la más alta', async () => {
+    const planta = await textosDe(nota(1, { firma: firmasTransitorias() }));
+    const leyendaDe = (textos) => textos.find(t => t.texto.startsWith('Nota presentada por'));
+    const aireLeyenda = abajo(unica(planta, 'Cargo Titular')) - arriba(leyendaDe(planta));
+    for (const quien of [{ autorizada: true }, { titular: true }, { titular: true, autorizada: true }]) {
+      const caso = JSON.stringify(quien);
+      const pdf = await renderPdf(nota(1, { firma: firmasTransitorias(quien) }), IMAGENES);
+      const textos = textosPorHoja(pdf).flat();
+      const de = (texto) => unica(textos, texto);
+      assert.equal(de('Persona Autorizada').base, de('Persona Titular').base, `${caso}: los nombres a distinta altura`);
+      assert.equal(de('Persona Titular').base, unica(planta, 'Persona Titular').base, `${caso}: los nombres no quedan donde siempre`);
+      const imagenes = imagenesPorHoja(pdf).flat();
+      assert.equal(imagenes.length, 2, caso);
+      assert.ok(cerca(imagenes[0].y + imagenes[0].alto, imagenes[1].y + imagenes[1].alto), `${caso}: la base de las imágenes a distinta altura`);
+      const cargoMasBajo = [de('Cargo Titular'), de('Cargo Autorizado')].reduce((a, b) => (a.base < b.base ? a : b));
+      assert.ok(cerca(abajo(cargoMasBajo) - arriba(leyendaDe(textos)), aireLeyenda), `${caso}: la leyenda no quedó debajo de la firma más alta`);
+      if (!quien.titular) assert.equal(de('Cargo Titular').base, unica(planta, 'Cargo Titular').base, caso);
+      if (!quien.autorizada) assert.equal(de('Cargo Autorizado').base, unica(planta, 'Cargo Autorizado').base, caso);
+    }
+  });
+
+  it('con 1 a 30 datasets, el cierre (remitente, firmas con el renglón, leyenda y línea CC) queda entero en la última hoja', async () => {
+    const solo = { titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria: true }, presentante: null, leyenda: null };
+    for (const [caso, firma, partes] of [
+      ['una firma de planta transitoria', solo, ['Persona Titular', RENGLON_TRANSITORIA, 'Cargo Titular']],
+      ['la autorizada de planta transitoria', firmasTransitorias({ autorizada: true }), ['Persona Autorizada', RENGLON_TRANSITORIA, 'Cargo Autorizado', 'Persona Titular', 'conforme a la autorización']],
+      ['las dos de planta transitoria', firmasTransitorias({ titular: true, autorizada: true }), ['Persona Autorizada', 'Persona Titular', 'conforme a la autorización']]
+    ]) {
+      for (let cantidad = 1; cantidad <= 30; cantidad++) {
+        const n = nota(cantidad, { firma });
+        const hojas = lineasPorHoja(await renderPdf(n, IMAGENES));
+        const ultima = hojas.at(-1);
+        const donde = `${caso}, ${cantidad} datasets`;
+        for (const parte of [n.justificacion.at(-1).slice(0, 25), n.remitente, n.lineaCc, ...partes]) {
+          assert.ok(ultima.join(' ').includes(parte), `${donde}: falta "${parte}" en la última hoja`);
+        }
+        assert.equal(ultima.filter(l => l === RENGLON_TRANSITORIA).length, caso === 'las dos de planta transitoria' ? 2 : 1, donde);
+        for (const anterior of hojas.slice(0, -1)) {
+          assert.ok(!anterior.join(' ').includes(n.remitente) && !anterior.includes('Persona Titular'), `${donde}: el cierre se partió entre hojas`);
+        }
+      }
+    }
+  });
+});
+
 describe('renderPdf: nota de auditoría (spec 2026-10-15-dias-habiles-licencias-auditoria, 10.3)', () => {
   const LARGA = `Descripción ${'muy '.repeat(150)}larga del conjunto de datos, que se transcribe completa.`;
   const cambio = (i) => ({

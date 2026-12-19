@@ -26,7 +26,7 @@ import { hoyArgentina, ahoraArgentina, sumarDias, diasEntre, esFechaIso } from '
 import {
   MENSAJES_MI_ESPACIO, DIAS_VACACIONES, MAXIMO_DIAS_POR_GUARDADO, anioVigente, camposDelSaldoInicial, textoDeLasMitades,
   evaluarLicencia, validarHorasExtras, validarSalida, mesDeLaPlanilla, validarAnio, validarSaldoInicial, modalidadDe,
-  topesDeHorasAFavor, ausenciasUnidas, ausentesDelRango, ausentesDeHoyYManana, nombreCorto, dejaPersonaACargo,
+  topesDeHorasAFavor, topeDe, ausenciasUnidas, ausentesDelRango, ausentesDeHoyYManana, nombreCorto, dejaPersonaACargo,
   grupoDeLosRestituidos, restituiblesDe, grupoDeLaRestitucion, plazoDeRestitucion, recuadroDeLaRestitucion,
   mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, MENSAJE_RESTITUCION_BORRADA_SIN_DIAS, ayudaDesdeDeMaternidad,
   sinDesdeDeMaternidad
@@ -204,11 +204,12 @@ export const verTopesDeHorasAFavor = (req, res) => responder(res, 'Error al obte
 });
 
 // GET /api/mi-espacio/anio/:anio: los días de vacaciones y los estudios que valen ese año, para «Mis vacaciones y saldos». Si no
-// los eligió para ese año, los del anterior más cercano (`anioVigente`), con `heredado`; sin ninguno, null. `texto_mitades` es
-// el de esos días (null sin ninguno) y `textos_mitades`, el de cada valor de DIAS_VACACIONES ('10' a '30'): el modal muestra el
-// del botón elegido sin recalcular. Los dos, con el arranque o, si todavía no hay, con hoy, como los campos del saldo inicial
-// (verSaldoInicial): en el año del arranque, desde el 1/7, la primera mitad es lo que se escribe en «De la AAAA» (spec
-// 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8)
+// los eligió para ese año, los del anterior más cercano (`anioVigente`), con `heredado`; sin ninguno, null. `horas_franquicia`
+// es la del año pedido (`topeDe`: la de su fila, sin heredar; sin fila o con NULL, 42), siempre un número y en cualquier
+// modalidad (spec 2026-12-18-planta-transitoria). `texto_mitades` es el de esos días (null sin ninguno) y `textos_mitades`, el
+// de cada valor de DIAS_VACACIONES ('10' a '30'): el modal muestra el del botón elegido sin recalcular. Los dos, con el arranque
+// o, si todavía no hay, con hoy, como los campos del saldo inicial (verSaldoInicial): en el año del arranque, desde el 1/7, la
+// primera mitad es lo que se escribe en «De la AAAA» (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8)
 export const verAnio = (req, res) => responder(res, 'Error al obtener el año', async () => {
   const hoy = hoyArgentina();
   const anio = anioDelPedido(req.params.anio, hoy);
@@ -222,6 +223,7 @@ export const verAnio = (req, res) => responder(res, 'Error al obtener el año', 
     dias_vacaciones: vigente?.dias_vacaciones ?? null,
     estudios: vigente?.estudios ?? null,
     heredado: vigente !== null && vigente.anio !== anio,
+    horas_franquicia: topeDe('franquicia', anio, estado.anios),
     texto_mitades: textoDeLasMitades(anio, vigente?.dias_vacaciones, opciones),
     textos_mitades: Object.fromEntries(DIAS_VACACIONES.map((dias) => [String(dias), textoDeLasMitades(anio, dias, opciones)]))
   });
@@ -962,9 +964,21 @@ export const guardarSalidas = (req, res) => responder(res, 'Error al guardar las
 // el saldo inicial no se frena, aunque deje algo sin cubrir: es un faltante del Resumen (3.10)
 const sinModalidadParaGuardar = () => rechazoDeLaCarga({ campo: null, mensaje: MENSAJES_MI_ESPACIO.sinModalidad });
 
-// PUT /api/mi-espacio/anio/:anio: los días de vacaciones y los estudios de ese año (`{ dias_vacaciones, estudios }`, con
-// null por «No estudio»), con un upsert. Un año que no sirve (`validarAnio`: de dos años antes al siguiente del de hoy) da
-// 400 en `anio` antes que nada
+// Guardar un año: un upsert por la clave (usuario_id, anio). Las horas de franquicia se escriben solo si el pedido las trae: sin
+// ellas, el upsert no nombra la columna, así un año nuevo queda en NULL (las 42) y uno guardado conserva las suyas (una
+// pestaña con la página anterior no las pisa; spec 2026-12-18-planta-transitoria)
+const UPSERT_DEL_ANIO = `INSERT INTO mi_espacio_anios (usuario_id, anio, dias_vacaciones, estudios) VALUES (?, ?, ?, ?)
+  ON DUPLICATE KEY UPDATE dias_vacaciones = VALUES(dias_vacaciones), estudios = VALUES(estudios)`;
+const UPSERT_DEL_ANIO_CON_LAS_HORAS = `INSERT INTO mi_espacio_anios
+  (usuario_id, anio, dias_vacaciones, estudios, horas_franquicia) VALUES (?, ?, ?, ?, ?)
+  ON DUPLICATE KEY UPDATE dias_vacaciones = VALUES(dias_vacaciones), estudios = VALUES(estudios),
+    horas_franquicia = VALUES(horas_franquicia)`;
+
+// PUT /api/mi-espacio/anio/:anio: los días de vacaciones, los estudios y, optativas, las horas de franquicia de ese año
+// (`{ dias_vacaciones, estudios, horas_franquicia? }`, con null por «No estudio»; las horas, un entero de 1 a 42), con un
+// upsert. Las horas se guardan en cualquier modalidad (en contrato no se usan). Un año que no sirve (`validarAnio`: de dos
+// años antes al siguiente del de hoy) da 400 en `anio` antes que nada. Responde lo validado (`datos`, con `horas_franquicia`
+// solo si llegó)
 export const guardarAnio = (req, res) => responder(res, 'Error al guardar el año', async () => {
   const usuarioId = req.user.userId;
   const { datos, error } = validarAnio(req.params.anio, cuerpoDe(req), hoyArgentina());
@@ -973,11 +987,12 @@ export const guardarAnio = (req, res) => responder(res, 'Error al guardar el añ
   return enTransaccion(usuarioId, false, async (conexion) => {
     if (modalidadDe((await personaDe(usuarioId, conexion))?.vinculo) === null) return sinModalidadParaGuardar();
     if (error) return rechazoDeLaCarga(error);
-    await conexion.query(
-      `INSERT INTO mi_espacio_anios (usuario_id, anio, dias_vacaciones, estudios) VALUES (?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE dias_vacaciones = VALUES(dias_vacaciones), estudios = VALUES(estudios)`,
-      [usuarioId, datos.anio, datos.dias_vacaciones, datos.estudios]
-    );
+    const fila = [usuarioId, datos.anio, datos.dias_vacaciones, datos.estudios];
+    if (Object.hasOwn(datos, 'horas_franquicia')) {
+      await conexion.query(UPSERT_DEL_ANIO_CON_LAS_HORAS, [...fila, datos.horas_franquicia]);
+    } else {
+      await conexion.query(UPSERT_DEL_ANIO, fila);
+    }
     return [200, { success: true, data: datos, message: 'Días del año guardados.' }];
   });
 });

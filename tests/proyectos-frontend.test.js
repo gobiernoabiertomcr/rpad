@@ -1669,7 +1669,7 @@ describe('proyectos.html: la página (spec 1)', () => {
 
   it('los scripts, en el orden de siempre y a secas', () => {
     const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
-    assert.deepEqual(scripts, ['js/config.js', 'js/auth.js?v=20261204', 'js/main.js?v=20261204', 'js/api.js?v=20261204', 'js/proyectos.js?v=20261206']);
+    assert.deepEqual(scripts, ['js/config.js', 'js/auth.js?v=20261245', 'js/main.js?v=20261245', 'js/api.js?v=20261245', 'js/proyectos.js?v=20261206']);
     assert.equal(html.match(/<script\b/g).length, scripts.length);
   });
 

@@ -40,7 +40,7 @@ import {
   repartoDelMes, textoDeLoQueSeMueve, TIPOS_LICENCIA, TIPOS_CON_PERSONA_A_CARGO, dejaPersonaACargo, recuadroDeLaRestitucion,
   mensajeDeLaRestitucionPedida, MENSAJE_RESTITUCION_BORRADA, topesDeHorasAFavor, validarLicencia, MESES_HASTA_EL_FRANCO,
   ayudaDesdeDeMaternidad, sinDesdeDeMaternidad, TEXTO_DEL_HASTA_DE_MATERNIDAD, textoDeLaVentanaDeMaternidad, textoMaternidadAntes,
-  textoMaternidadDespues, hastaDeMaternidad
+  textoMaternidadDespues, hastaDeMaternidad, TOPES, validarAnio
 } from '../services/miEspacioReglas.js';
 import { HOY, SIN_FERIADOS, PLANTA, CONTRATO, JULIETA, ASUETOS } from './fixtures/mi-espacio-casos.js';
 
@@ -3268,6 +3268,9 @@ describe('los formularios: las paridades', () => {
     assert.equal(M.JORNADA, JORNADA);
     assert.equal(M.MESES_HASTA_EL_FRANCO, MESES_HASTA_EL_FRANCO);
     assert.equal(M.LARGO_NOTA, LARGO_NOTA);
+    // Las horas de franquicia del año (spec 2026-12-18-planta-transitoria): el tope y el mensaje del campo
+    assert.equal(M.TOPE_DE_FRANQUICIA, TOPES.franquicia);
+    assert.equal(copiados.horasFranquicia, MENSAJES_MI_ESPACIO.horasFranquicia);
     for (const maximo of [0, 7, 15, 25, 30, 42, 200]) assert.equal(M.textoSaldo(maximo), textoSaldo(maximo), String(maximo));
     // La ayuda del campo de la licencia del año del arranque (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8): la única
     // que cambia con los días que se eligen en el modal
@@ -3342,11 +3345,17 @@ describe('los formularios: las paridades', () => {
           const deAntes = inicial.filter((delAnio) => delAnio.anio !== 2026);
           for (const dias of DIAS_VACACIONES) {
             for (const estudios of ['universitario', 'secundario', null]) {
-              const esperados = camposDelSaldoInicial({
-                modalidad, arranque, anios: [...deAntes, { anio: 2026, dias_vacaciones: dias, estudios }]
-              });
-              const caso = `${modalidad} ${arranque} ${dias} ${estudios} ${inicial.length}`;
-              assert.deepEqual(sinValor(M.camposConLoElegido(comoLlega(delServidor), { anio: 2026, dias, estudios })), plano(esperados), caso);
+              // Las horas de franquicia del año que se escriben (spec 2026-12-18-planta-transitoria): con un número, el del año en la
+              // fila de 2026; con null, como llegaron (42: ninguna fila de `inicial` trae horas)
+              for (const franquicia of [null, 1, 21, 42]) {
+                const esperados = camposDelSaldoInicial({
+                  modalidad, arranque, anios: [...deAntes, { anio: 2026, dias_vacaciones: dias, estudios,
+                    ...(franquicia === null ? {} : { horas_franquicia: franquicia }) }]
+                });
+                const caso = `${modalidad} ${arranque} ${dias} ${estudios} ${franquicia} ${inicial.length}`;
+                assert.deepEqual(sinValor(M.camposConLoElegido(comoLlega(delServidor), { anio: 2026, dias, estudios, franquicia })),
+                  plano(esperados), caso);
+              }
             }
           }
         }
@@ -3363,6 +3372,36 @@ describe('los formularios: las paridades', () => {
     const campos = comoLlega(camposDelSaldoInicial({ modalidad: 'planta', arranque: '2026-10-26', anios: [] }));
     assert.deepEqual(plano(M.camposConLoElegido(campos, { anio: 2026, dias: null, estudios: null })), campos);
     assert.deepEqual(plano(M.camposConLoElegido(campos, { anio: 2027, dias: 30, estudios: 'universitario' })), campos);
+    // Las horas de franquicia (spec 2026-12-18-planta-transitoria): sin un número escrito (null o sin la clave), el máximo que
+    // llegó, aunque no sea 42
+    const conTreinta = comoLlega(camposDelSaldoInicial({ modalidad: 'planta', arranque: '2026-10-26',
+      anios: [{ anio: 2026, dias_vacaciones: 20, estudios: null, horas_franquicia: 30 }] }));
+    assert.equal(conTreinta.find((campo) => campo.clave === 'franquicias').maximo, 30);
+    assert.deepEqual(plano(M.camposConLoElegido(conTreinta, { anio: 2026, dias: null, estudios: null, franquicia: null })), conTreinta);
+    assert.deepEqual(plano(M.camposConLoElegido(conTreinta, { anio: 2026, dias: null, estudios: null })), conTreinta);
+    // Y con un número escrito, el máximo sube también: llegó 30 y se escribe 42
+    assert.equal(plano(M.camposConLoElegido(conTreinta, { anio: 2026, dias: null, estudios: null, franquicia: 42 }))
+      .find((campo) => campo.clave === 'franquicias').maximo, 42);
+    // Review Focus 6: el arranque de otro año. Con el arranque en 2026 y el modal en 2027, o con el arranque en 2025 y el modal en
+    // 2026, las horas que se escriben son las de otro año y no cambian nada
+    assert.deepEqual(plano(M.camposConLoElegido(campos, { anio: 2027, dias: null, estudios: null, franquicia: 21 })), campos);
+    assert.deepEqual(plano(M.camposConLoElegido(campos, { anio: 2027, dias: 30, estudios: 'universitario', franquicia: 21 })), campos);
+    const del2025 = comoLlega(camposDelSaldoInicial({ modalidad: 'planta', arranque: '2025-10-27', anios: [] }));
+    assert.deepEqual(plano(M.camposConLoElegido(del2025, { anio: 2026, dias: null, estudios: null, franquicia: 21 })), del2025);
+  });
+
+  // Las horas de franquicia del año en «Mis vacaciones y saldos» (spec 2026-12-18-planta-transitoria): lo que la página da por
+  // bueno es lo que el servidor acepta, con el número que la página mandaría (numeroDelCampo: '' da null y 'x', NaN)
+  it('horasDeFranquiciaEscritas es la validación de horas_franquicia de validarAnio', () => {
+    for (const texto of ['1', '42', ' 12 ', '21,0', '0', '43', '7,5', '7.5', '-3', '', 'x']) {
+      const escritas = M.horasDeFranquiciaEscritas(texto);
+      const { datos, error } = validarAnio(2026, { dias_vacaciones: 20, estudios: null, horas_franquicia: M.numeroDelCampo(texto) }, HOY);
+      assert.equal(escritas === null, error?.campo === 'horas_franquicia', texto);
+      if (escritas !== null) assert.equal(escritas, datos.horas_franquicia, texto);
+    }
+    assert.equal(M.horasDeFranquiciaEscritas(' 12 '), 12);
+    assert.equal(M.horasDeFranquiciaEscritas('21,0'), 21);
+    for (const texto of ['0', '43', '7,5', '', 'x']) assert.equal(M.horasDeFranquiciaEscritas(texto), null, texto);
   });
 
   it('erroresDelSaldo: el primer error es el de validarSaldoInicial, en los casos de borde', () => {
@@ -4846,13 +4885,17 @@ const cargarLicencia = async (pagina, { tipo = 'vacaciones', desde = VACACIONES.
 const calculos = (pagina) => pagina.pedidosA('POST', '/api/mi-espacio/licencias/calculo');
 // La persona de planta sin el saldo inicial, con lo que mandan GET /anio y GET /saldo-inicial para «Mis vacaciones y saldos»;
 // `extra`, como en conFormularios
-const conSaldosParaArrancar = ({ extra = () => undefined } = {}) => {
-  const resumen = resumenDel(PLANTA, { estado: { ...PLANTA.estado, arranque: null, anios: [], saldos: [] } });
-  const campos = camposDelSaldoInicial({ modalidad: 'planta', arranque: HOY, anios: [] }).map((campo) => ({ ...campo, valor: null }));
+// `modalidad`, la de la persona ('contrato': la de CONTRATO), y `delAnio`, lo que se suma a GET /anio (sin nada, sin
+// `horas_franquicia`: la página pone 42)
+const conSaldosParaArrancar = ({ extra = () => undefined, modalidad = 'planta', delAnio = {} } = {}) => {
+  const caso = modalidad === 'contrato' ? CONTRATO : PLANTA;
+  const resumen = resumenDel(caso, { estado: { ...caso.estado, arranque: null, anios: [], saldos: [] } });
+  const campos = camposDelSaldoInicial({ modalidad, arranque: HOY, anios: [] }).map((campo) => ({ ...campo, valor: null }));
   // Sin arranque, el servidor arma las mitades con hoy, como los campos: el 26/10 la primera mitad de 2026 es el saldo
   const anio = {
     anio: 2026, dias_vacaciones: null, estudios: null, heredado: false, texto_mitades: null,
-    textos_mitades: Object.fromEntries(DIAS_VACACIONES.map((dias) => [String(dias), textoDeLasMitades(2026, dias, { arranque: HOY })]))
+    textos_mitades: Object.fromEntries(DIAS_VACACIONES.map((dias) => [String(dias), textoDeLasMitades(2026, dias, { arranque: HOY })])),
+    ...delAnio
   };
   return conFormularios({
     extra: (metodo, ruta, cuerpo) => {
@@ -4860,7 +4903,7 @@ const conSaldosParaArrancar = ({ extra = () => undefined } = {}) => {
       if (propia !== undefined) return propia;
       if (ruta === '/api/mi-espacio/resumen') return ok(resumen);
       if (metodo === 'GET' && ruta === '/api/mi-espacio/anio/2026') return ok(anio);
-      if (metodo === 'GET' && ruta === '/api/mi-espacio/saldo-inicial') return ok({ arranque: null, modalidad: 'planta', campos });
+      if (metodo === 'GET' && ruta === '/api/mi-espacio/saldo-inicial') return ok({ arranque: null, modalidad, campos });
       return undefined;
     }
   });
@@ -5558,7 +5601,8 @@ describe('los formularios en la página (DOM falso)', () => {
     for (const campo of pagina.el('ms-campos').querySelectorAll('input')) campo.value = '0';
     pagina.el('ms-campo-vacaciones-2024').value = '8';
     await pagina.tocar(pagina.el('ms-guardar'));
-    assert.deepEqual(pagina.pedidosA('PUT', '/api/mi-espacio/anio/2026')[0].cuerpo, { dias_vacaciones: 20, estudios: 'universitario' });
+    assert.deepEqual(pagina.pedidosA('PUT', '/api/mi-espacio/anio/2026')[0].cuerpo,
+      { dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: 42 });
     assert.deepEqual(pagina.pedidosA('PUT', '/api/mi-espacio/saldo-inicial')[0].cuerpo.saldos,
       { 'vacaciones-2024': 8, 'vacaciones-2025': 0, 'vacaciones-2026': 0, franquicias: 0, estudios: 0, medica: 0, familiar: 0 });
     assert.equal(pagina.abierto('modal-saldos'), true);
@@ -5573,6 +5617,147 @@ describe('los formularios en la página (DOM falso)', () => {
     assert.equal(pagina.el('me-anuncio').textContent, 'Saldo inicial guardado.');
     assert.equal(delResumen.isConnected, false);
     assert.equal(pagina.documento.activeElement, pagina.el('vista-resumen').querySelector('[data-abrir="saldos"]'));
+  });
+
+  // Las horas de franquicia del año (spec 2026-12-18-planta-transitoria): en planta, «Franquicia {año}» con las horas de GET /anio
+  // (42 si el servidor no las manda) entre los estudios y «Para arrancar»; en contrato, ni el grupo ni la clave en el PUT
+  const guardarElAnio = (metodo, ruta) => {
+    if (metodo === 'PUT' && ruta === '/api/mi-espacio/anio/2026') return ok({ anio: 2026 }, 'Días del año guardados.');
+    if (metodo === 'PUT' && ruta === '/api/mi-espacio/saldo-inicial') return ok({ arranque: HOY }, 'Saldo inicial guardado.');
+    return undefined;
+  };
+  const losPut = (pagina) => pagina.estado.pedidos.filter((pedido) => pedido.metodo === 'PUT');
+
+  it('«Mis vacaciones y saldos» en planta: «Franquicia 2026», entre los estudios y «Para arrancar», con las horas del año (42 sin la clave)', async () => {
+    const pagina = montarPagina({ responder: conSaldosParaArrancar({ delAnio: { horas_franquicia: 30 } }) });
+    await pagina.iniciar();
+    await pagina.correr();
+    await abrirLosSaldos(pagina);
+    assert.equal(pagina.abierto('modal-saldos'), true);
+    assert.equal(pagina.el('ms-franquicia').hidden, false);
+    assert.deepEqual(pagina.el('modal-saldos').querySelectorAll('fieldset').map((grupo) => grupo.getAttribute('id')),
+      ['ms-dias', 'ms-estudios', 'ms-franquicia', null]);
+    assert.equal(pagina.el('ms-franquicia-rotulo').textContent, 'Franquicia 2026');
+    assert.equal(pagina.el('ms-horas-franquicia').value, '30');
+    assert.equal(pagina.el('ms-horas-franquicia').getAttribute('aria-describedby'), 'ms-horas-franquicia-ayuda ms-horas-franquicia-error');
+    assert.equal(pagina.el('ms-horas-franquicia-error').hidden, true);
+
+    // Sin la clave, 42
+    const deAntes = montarPagina({ responder: conSaldosParaArrancar() });
+    await deAntes.iniciar();
+    await deAntes.correr();
+    await abrirLosSaldos(deAntes);
+    assert.equal(deAntes.el('ms-franquicia').hidden, false);
+    assert.equal(deAntes.el('ms-horas-franquicia').value, '42');
+  });
+
+  it('«Mis vacaciones y saldos» en contrato: sin «Franquicia», y el PUT del año sale sin horas_franquicia', async () => {
+    const pagina = montarPagina({
+      responder: conSaldosParaArrancar({ modalidad: 'contrato', delAnio: { horas_franquicia: 30 }, extra: guardarElAnio })
+    });
+    await pagina.iniciar();
+    await pagina.correr();
+    await abrirLosSaldos(pagina);
+    assert.equal(pagina.abierto('modal-saldos'), true);
+    assert.equal(pagina.el('ms-franquicia').hidden, true);
+    // El GET trae 30, pero en contrato el campo queda vacío
+    assert.equal(pagina.el('ms-horas-franquicia').value, '');
+    await pagina.elegir('ms-dia', '20');
+    await pagina.elegir('ms-estudio', 'universitario');
+    for (const campo of pagina.el('ms-campos').querySelectorAll('input')) campo.value = '0';
+    await pagina.tocar(pagina.el('ms-guardar'));
+    assert.deepEqual(pagina.pedidosA('PUT', '/api/mi-espacio/anio/2026')[0].cuerpo, { dias_vacaciones: 20, estudios: 'universitario' });
+    assert.equal(pagina.abierto('modal-saldos'), false);
+  });
+
+  it('«Mis vacaciones y saldos»: el máximo de «Horas de franquicia» de «Para arrancar» sigue a las horas del año, y «Guardar» las manda', async () => {
+    const pagina = montarPagina({ responder: conSaldosParaArrancar({ extra: guardarElAnio }) });
+    await pagina.iniciar();
+    await pagina.correr();
+    await abrirLosSaldos(pagina);
+    await pagina.elegir('ms-dia', '20');
+    await pagina.elegir('ms-estudio', 'universitario');
+    for (const campo of pagina.el('ms-campos').querySelectorAll('input')) campo.value = '0';
+    pagina.el('ms-campo-medica').value = '3';
+    pagina.el('ms-campo-franquicias').value = '25';
+    await pagina.escribir('ms-horas-franquicia', '21');
+    // Lo ya escrito en «Para arrancar» sigue ahí
+    assert.equal(pagina.el('ms-campo-medica').value, '3');
+    assert.equal(pagina.el('ms-campo-franquicias').value, '25');
+    await pagina.tocar(pagina.el('ms-guardar'));
+    assert.equal(losPut(pagina).length, 0);
+    assert.equal(pagina.el('ms-campo-franquicias-error').textContent, 'Escribí un número de 0 a 21.');
+    assert.equal(pagina.el('ms-campo-franquicias').getAttribute('aria-invalid'), 'true');
+    assert.equal(pagina.el('ms-horas-franquicia').getAttribute('aria-invalid'), null);
+    assert.equal(pagina.documento.activeElement, pagina.el('ms-campo-franquicias'));
+    // Con 21, sale: primero el año, con las horas, y después el saldo
+    pagina.el('ms-campo-franquicias').value = '21';
+    await pagina.tocar(pagina.el('ms-guardar'));
+    assert.deepEqual(losPut(pagina).map((pedido) => pedido.ruta), ['/api/mi-espacio/anio/2026', '/api/mi-espacio/saldo-inicial']);
+    assert.deepEqual(losPut(pagina)[0].cuerpo, { dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: 21 });
+    assert.equal(losPut(pagina)[1].cuerpo.saldos.franquicias, 21);
+    assert.equal(losPut(pagina)[1].cuerpo.saldos.medica, 3);
+    assert.equal(pagina.abierto('modal-saldos'), false);
+  });
+
+  it('«Mis vacaciones y saldos»: unas horas del año que no sirven no se mandan, y el foco va al primer error: días, estudios, franquicia y saldos', async () => {
+    const pagina = montarPagina({ responder: conSaldosParaArrancar({ extra: guardarElAnio }) });
+    await pagina.iniciar();
+    await pagina.correr();
+    await abrirLosSaldos(pagina);
+    const conElError = () => {
+      assert.equal(pagina.el('ms-horas-franquicia').getAttribute('aria-invalid'), 'true');
+      assert.equal(pagina.el('ms-horas-franquicia-error').hidden, false);
+      assert.equal(pagina.el('ms-horas-franquicia-error').textContent, 'Escribí un número entero de 1 a 42.');
+    };
+    await pagina.escribir('ms-horas-franquicia', '0');
+    // Sin días, sin estudios y sin «Para arrancar»: todos marcados, el foco en los días
+    await pagina.tocar(pagina.el('ms-guardar'));
+    conElError();
+    assert.equal(pagina.documento.activeElement, pagina.el('ms-dias').querySelector('input'));
+    await pagina.elegir('ms-dia', '20');
+    await pagina.tocar(pagina.el('ms-guardar'));
+    conElError();
+    assert.equal(pagina.documento.activeElement, pagina.el('ms-estudios').querySelector('input'));
+    await pagina.elegir('ms-estudio', '');
+    for (const texto of ['0', '43', '7,5', '', 'x']) {
+      await pagina.escribir('ms-horas-franquicia', texto);
+      await pagina.tocar(pagina.el('ms-guardar'));
+      conElError();
+      assert.equal(pagina.documento.activeElement, pagina.el('ms-horas-franquicia'), texto);
+      assert.equal(pagina.el('ms-campo-medica').getAttribute('aria-invalid'), 'true', texto);
+    }
+    // Con unas horas que sirven, el foco pasa a «Para arrancar»
+    await pagina.escribir('ms-horas-franquicia', '12');
+    await pagina.tocar(pagina.el('ms-guardar'));
+    assert.equal(pagina.el('ms-horas-franquicia').getAttribute('aria-invalid'), null);
+    assert.equal(pagina.el('ms-horas-franquicia-error').hidden, true);
+    assert.equal(pagina.documento.activeElement, pagina.el('ms-campos').querySelector('input'));
+    assert.equal(losPut(pagina).length, 0);
+  });
+
+  it('«Mis vacaciones y saldos»: el 400 del servidor en horas_franquicia va debajo del campo, y el modal sigue abierto', async () => {
+    const pagina = montarPagina({
+      responder: conSaldosParaArrancar({
+        extra: (metodo, ruta) => (metodo === 'PUT' && ruta === '/api/mi-espacio/anio/2026'
+          ? respuesta(400, { success: false, error: MENSAJES_MI_ESPACIO.horasFranquicia, campo: 'horas_franquicia' }) : undefined)
+      })
+    });
+    await pagina.iniciar();
+    await pagina.correr();
+    await abrirLosSaldos(pagina);
+    await pagina.elegir('ms-dia', '20');
+    await pagina.elegir('ms-estudio', '');
+    for (const campo of pagina.el('ms-campos').querySelectorAll('input')) campo.value = '0';
+    await pagina.escribir('ms-horas-franquicia', '21');
+    await pagina.tocar(pagina.el('ms-guardar'));
+    assert.deepEqual(losPut(pagina).map((pedido) => pedido.ruta), ['/api/mi-espacio/anio/2026']);
+    assert.equal(pagina.abierto('modal-saldos'), true);
+    assert.equal(pagina.el('ms-horas-franquicia-error').textContent, MENSAJES_MI_ESPACIO.horasFranquicia);
+    assert.equal(pagina.el('ms-horas-franquicia').getAttribute('aria-invalid'), 'true');
+    assert.equal(pagina.el('ms-error').hidden, true);
+    assert.equal(pagina.el('ms-guardar').disabled, false);
+    assert.equal(pagina.documento.activeElement, pagina.el('ms-horas-franquicia'));
   });
 
   // El guardado a medias (la revisión final de la spec 2026-10-28-mi-espacio-vacaciones-en-la-carga): la ayuda de un tope ya trae

@@ -326,7 +326,7 @@ CREATE TABLE `usuarios` (
   `email` varchar(100) NOT NULL,
   `rol` enum('superadmin','admin','editor','colaborador','lector') NOT NULL DEFAULT 'lector',
   `cargo` varchar(200) DEFAULT NULL,
-  `vinculo` enum('planta_permanente','planta_politica','contrato') DEFAULT NULL,
+  `vinculo` enum('planta_permanente','planta_politica','contrato','planta_transitoria') DEFAULT NULL,
   `depende_de` int(11) DEFAULT NULL,
   `eventos_por_mail` tinyint(1) NOT NULL DEFAULT 1,
   `activo` tinyint(1) DEFAULT 1,
@@ -727,13 +727,15 @@ CREATE TABLE `feriados_no_rige` (
 -- =====================================================
 -- Mi espacio (database/updates/migracion-mi-espacio.sql): los días de vacaciones y los estudios de cada año, el día del
 -- saldo inicial y el saldo inicial, las licencias (licencia_oficial_id: la de Configuración → Licencias que creó o a la
--- que se unió), las horas extras y los avisos de vencimiento ya enviados. Los saldos no se guardan: los calculan las reglas
+-- que se unió), las horas extras y los avisos de vencimiento ya enviados. Los saldos no se guardan: los calculan las reglas.
+-- Las horas de franquicia de cada año (horas_franquicia, de migracion-planta-transitoria.sql): NULL es 42
 -- =====================================================
 CREATE TABLE `mi_espacio_anios` (
   `usuario_id` int(11) NOT NULL,
   `anio` smallint(6) NOT NULL,
   `dias_vacaciones` tinyint(4) NOT NULL,
   `estudios` enum('universitario','secundario') DEFAULT NULL,
+  `horas_franquicia` tinyint(4) DEFAULT NULL,
   `created_at` timestamp NULL DEFAULT current_timestamp(),
   `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`usuario_id`,`anio`),

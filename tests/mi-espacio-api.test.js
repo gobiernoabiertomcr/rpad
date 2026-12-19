@@ -105,9 +105,10 @@ const como = (clave) => ({ token: usuarios[clave].token });
 // Lo que cargó una persona, por SQL: los números y las horas como los escribiría cualquiera ('7.5', '8.0', '19:00:00')
 const conArranque = (clave, fecha) =>
   query('INSERT INTO mi_espacio_arranque (usuario_id, fecha) VALUES (?, ?)', [usuarios[clave].id, fecha]);
-const conAnio = (clave, anio, dias, estudios = null) => query(
-  'INSERT INTO mi_espacio_anios (usuario_id, anio, dias_vacaciones, estudios) VALUES (?, ?, ?, ?)',
-  [usuarios[clave].id, anio, dias, estudios]
+// `horas`: las horas de franquicia de ese año (spec 2026-12-18-planta-transitoria); sin ellas, NULL (las 42)
+const conAnio = (clave, anio, dias, estudios = null, horas = null) => query(
+  'INSERT INTO mi_espacio_anios (usuario_id, anio, dias_vacaciones, estudios, horas_franquicia) VALUES (?, ?, ?, ?, ?)',
+  [usuarios[clave].id, anio, dias, estudios, horas]
 );
 const conSaldo = (clave, concepto, anio, cantidad) => query(
   'INSERT INTO mi_espacio_saldos (usuario_id, concepto, anio, cantidad) VALUES (?, ?, ?, ?)',
@@ -363,7 +364,7 @@ describe('el año', () => {
     const res = await api.get('/mi-espacio/anio/2026', como('adminA'));
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(res.body.data, {
-      anio: 2026, dias_vacaciones: 20, estudios: 'universitario', heredado: false,
+      anio: 2026, dias_vacaciones: 20, estudios: 'universitario', heredado: false, horas_franquicia: 42,
       texto_mitades: 'Se habilitan en dos mitades: 10 el 1/7/2026 y 10 el 1/1/2027 (con 15, 8 y 7; con 25, 13 y 12). Cada '
         + 'licencia vence el 31/12 de dos años después.',
       textos_mitades: textosDelAnio(2026, '2026-03-10')
@@ -378,8 +379,8 @@ describe('el año', () => {
     await conAnio('adminA', 2025, 20);
     const res = await api.get('/mi-espacio/anio/2027', como('adminA'));
     assert.deepEqual(res.body.data, {
-      anio: 2027, dias_vacaciones: 20, estudios: null, heredado: true, texto_mitades: TEXTO_CON_20(2027),
-      textos_mitades: textosDelAnio(2027)
+      anio: 2027, dias_vacaciones: 20, estudios: null, heredado: true, horas_franquicia: 42,
+      texto_mitades: TEXTO_CON_20(2027), textos_mitades: textosDelAnio(2027)
     });
     const impar = await api.get('/mi-espacio/anio/2024', como('adminA'));
     assert.equal(impar.body.data.heredado, false);
@@ -389,7 +390,7 @@ describe('el año', () => {
   it('sin ningún año elegido, sin días, estudios ni texto de las mitades, pero con el de cada botón', async () => {
     const res = await api.get(`/mi-espacio/anio/${ANIO}`, como('adminA'));
     assert.deepEqual(res.body.data, {
-      anio: ANIO, dias_vacaciones: null, estudios: null, heredado: false, texto_mitades: null,
+      anio: ANIO, dias_vacaciones: null, estudios: null, heredado: false, horas_franquicia: 42, texto_mitades: null,
       textos_mitades: textosDelAnio(ANIO)
     });
     // Sin arranque, con hoy: desde el 1/7, la primera mitad de este año es lo que se pone en «De la AAAA»
@@ -412,6 +413,31 @@ describe('el año', () => {
       'La primera mitad es lo que pongas en «De la 2026», más abajo. El 1/1/2027 se habilitan 10.');
     const siguiente = await api.get('/mi-espacio/anio/2027', como('adminA'));
     assert.equal(siguiente.body.data.textos_mitades['20'], TEXTO_CON_20(2027));
+  });
+
+  // Las horas de franquicia del año pedido (spec 2026-12-18-planta-transitoria): las de su fila, sin heredar; sin fila o con
+  // NULL, 42. Siempre un número, en cualquier modalidad
+  it('horas_franquicia: la de la fila del año pedido; sin fila o con NULL, 42; el año siguiente no la hereda', async () => {
+    const horasDel = async (clave, anio) => {
+      const res = await api.get(`/mi-espacio/anio/${anio}`, como(clave));
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    // Sin fila
+    assert.equal((await horasDel('adminA', ANIO)).horas_franquicia, 42);
+    // Con la fila en NULL
+    await conAnio('adminA', ANIO, 20);
+    assert.equal((await horasDel('adminA', ANIO)).horas_franquicia, 42);
+    // Con 21
+    await conAnio('adminB', ANIO, 20, null, 21);
+    const delAnio = await horasDel('adminB', ANIO);
+    assert.deepEqual([delAnio.horas_franquicia, delAnio.heredado], [21, false]);
+    // El año siguiente, sin fila: los días se heredan, las horas no
+    const siguiente = await horasDel('adminB', ANIO + 1);
+    assert.deepEqual([siguiente.dias_vacaciones, siguiente.heredado, siguiente.horas_franquicia], [20, true, 42]);
+    // En contrato también llega, con la de su fila
+    await conAnio('editor', ANIO, 20, null, 30);
+    assert.equal((await horasDel('editor', ANIO)).horas_franquicia, 30);
   });
 });
 
@@ -675,6 +701,24 @@ describe('cargar una licencia', () => {
     assert.match(detalle, /Falla simulada/);
     assert.ok(!/cardi[oó]logo|medica|INSERT/i.test(detalle), detalle);
     assert.deepEqual(await query('SELECT id FROM mi_espacio_licencias WHERE usuario_id = ?', [usuarios.colab.id]), []);
+  });
+});
+
+// La planta transitoria (spec 2026-12-18-planta-transitoria): en Mi espacio es planta, con su propio texto
+describe('la planta transitoria', () => {
+  it('el Resumen dice «Planta transitoria» con la modalidad planta, y una franquicia se carga como en la planta permanente', async () => {
+    await query('UPDATE usuarios SET vinculo = ? WHERE id = ?', ['planta_transitoria', usuarios.adminB.id]);
+    try {
+      const resumen = await api.get('/mi-espacio/resumen', como('adminB'));
+      assert.equal(resumen.status, 200, JSON.stringify(resumen.body));
+      assert.deepEqual(resumen.body.data.modalidad, { clave: 'planta', texto: 'Planta transitoria' });
+      await listoParaCargar('adminB');
+      const res = await api.post('/mi-espacio/licencias', { tipo: 'franquicia', desde: q(1), horas: 3 }, como('adminB'));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual((await guardadasDe('adminB')).map(fila => [fila.tipo, Number(fila.horas)]), [['franquicia', 3]]);
+    } finally {
+      await query('UPDATE usuarios SET vinculo = ? WHERE id = ?', [PERSONAS.adminB[2], usuarios.adminB.id]);
+    }
   });
 });
 
@@ -2245,6 +2289,146 @@ describe('guardar el año', () => {
     assert.deepEqual(await anioGuardadoDe('adminA'), [[ANIO, 25, null]]);
   });
 
+  // Solo las horas de franquicia de la fila de ese año (spec 2026-12-18-planta-transitoria): null con la fila en NULL y
+  // undefined sin fila
+  const horasDeFranquiciaGuardadasDe = async (usuarioId, anio) => {
+    const [fila] = await query('SELECT horas_franquicia FROM mi_espacio_anios WHERE usuario_id = ? AND anio = ?',
+      [usuarioId, anio]);
+    return fila === undefined ? undefined : (fila.horas_franquicia === null ? null : Number(fila.horas_franquicia));
+  };
+
+  it('PUT /anio con horas_franquicia las guarda (también como texto) y responde lo validado', async () => {
+    const res = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 20, estudios: null, horas_franquicia: 21 },
+      como('adminA'));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.data, { anio: ANIO, dias_vacaciones: 20, estudios: null, horas_franquicia: 21 });
+    assert.equal(res.body.message, 'Días del año guardados.');
+    assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.adminA.id, ANIO), 21);
+    const leido = await api.get(`/mi-espacio/anio/${ANIO}`, como('adminA'));
+    assert.equal(leido.body.data.horas_franquicia, 21);
+
+    // Como texto, en otro año (una fila nueva)
+    const texto = await api.put(`/mi-espacio/anio/${ANIO + 1}`, { dias_vacaciones: 20, estudios: null, horas_franquicia: '21' },
+      como('adminA'));
+    assert.equal(texto.status, 200, JSON.stringify(texto.body));
+    assert.equal(texto.body.data.horas_franquicia, 21);
+    assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.adminA.id, ANIO + 1), 21);
+  });
+
+  // Review Focus 3: una pestaña con la página anterior manda solo los días y los estudios
+  it('un PUT sin horas_franquicia deja las guardadas; sobre un año sin fila, la crea con NULL', async () => {
+    const primero = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 20, estudios: null, horas_franquicia: 21 },
+      como('adminA'));
+    assert.equal(primero.status, 200, JSON.stringify(primero.body));
+
+    const viejo = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 25, estudios: null }, como('adminA'));
+    assert.equal(viejo.status, 200, JSON.stringify(viejo.body));
+    assert.deepEqual(viejo.body.data, { anio: ANIO, dias_vacaciones: 25, estudios: null });
+    assert.equal(Object.hasOwn(viejo.body.data, 'horas_franquicia'), false);
+    assert.deepEqual(await anioGuardadoDe('adminA'), [[ANIO, 25, null]]);
+    assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.adminA.id, ANIO), 21);
+
+    assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.adminA.id, ANIO - 1), undefined);
+    const nuevo = await api.put(`/mi-espacio/anio/${ANIO - 1}`, { dias_vacaciones: 25, estudios: null }, como('adminA'));
+    assert.equal(nuevo.status, 200, JSON.stringify(nuevo.body));
+    assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.adminA.id, ANIO - 1), null);
+    assert.deepEqual(await anioGuardadoDe('adminA'), [[ANIO - 1, 25, null], [ANIO, 25, null]]);
+  });
+
+  it('horas_franquicia que no sirven: 400 en su campo y la fila como estaba; los días van antes; sin vínculo, sinModalidad',
+    async () => {
+      await conAnio('adminA', ANIO, 20, null, 21);
+      for (const mala of [0, 43, 7.5, 'x', '', null]) {
+        const res = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 25, estudios: null, horas_franquicia: mala },
+          como('adminA'));
+        assert.equal(res.status, 400, JSON.stringify(mala));
+        assert.deepEqual(res.body, rechazo(MENSAJES_MI_ESPACIO.horasFranquicia, 'horas_franquicia'), JSON.stringify(mala));
+      }
+      assert.equal(MENSAJES_MI_ESPACIO.horasFranquicia, 'Escribí un número entero de 1 a 42.');
+      // Los días mal y las horas mal: el error es el de los días
+      const dosMal = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 12, estudios: null, horas_franquicia: 0 },
+        como('adminA'));
+      assert.equal(dosMal.status, 400);
+      assert.deepEqual(dosMal.body, rechazo(MENSAJES_MI_ESPACIO.diasVacaciones, 'dias_vacaciones'));
+      // Ni los días ni las horas de esos pedidos se guardaron
+      assert.deepEqual(await anioGuardadoDe('adminA'), [[ANIO, 20, null]]);
+      assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.adminA.id, ANIO), 21);
+
+      const sinVinculo = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 20, estudios: null, horas_franquicia: 21 },
+        como('lector'));
+      assert.equal(sinVinculo.status, 400);
+      assert.deepEqual(sinVinculo.body, rechazo(MENSAJES_MI_ESPACIO.sinModalidad, null));
+      assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.lector.id, ANIO), undefined);
+    });
+
+  it('con 21 guardadas: el tanque de la franquicia es de 21 y «Horas de franquicia» de «Para arrancar» llega hasta 21',
+    async () => {
+      const arranque = `${ANIO}-01-15`;
+      await conArranque('adminA', arranque);
+      await conAnio('adminA', ANIO, 20, null, 21);
+      await conSaldo('adminA', 'franquicias', ANIO, '5.0');
+
+      const resumen = await api.get('/mi-espacio/resumen', como('adminA'));
+      assert.equal(resumen.status, 200, JSON.stringify(resumen.body));
+      const tanque = resumen.body.data.tanques.otros.find(otro => otro.clave === 'franquicia');
+      assert.deepEqual([tanque.total, tanque.de, tanque.valor], [21, 'de 21 horas', 16]);
+
+      const saldo = await api.get('/mi-espacio/saldo-inicial', como('adminA'));
+      assert.equal(saldo.status, 200, JSON.stringify(saldo.body));
+      const campo = saldo.body.data.campos.find(otro => otro.clave === 'franquicias');
+      assert.deepEqual([campo.maximo, campo.valor], [21, 5]);
+
+      const campos = camposDelSaldoInicial({
+        modalidad: 'planta', arranque, anios: [{ anio: ANIO, dias_vacaciones: 20, estudios: null, horas_franquicia: 21 }]
+      });
+      const saldos = { ...Object.fromEntries(campos.map(otro => [otro.clave, 0])), franquicias: 22 };
+      const res = await api.put('/mi-espacio/saldo-inicial', { saldos }, como('adminA'));
+      assert.equal(res.status, 400, JSON.stringify(res.body));
+      assert.deepEqual(res.body, rechazo(textoSaldo(21), 'franquicias'));
+    });
+
+  // Review Focus 4: bajar las horas por debajo de lo usado se guarda; queda el faltante, y frena solo una franquicia de ese año
+  it('bajar las horas por debajo de lo usado: 200, el faltante en el Resumen y ninguna franquicia más de ese año', async () => {
+    await listoParaCargar('adminA', `${ANIO}-01-15`);
+    await conSaldo('adminA', 'franquicias', ANIO, '30.0');
+    const res = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 20, estudios: null, horas_franquicia: 21 },
+      como('adminA'));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    const resumen = await api.get('/mi-espacio/resumen', como('adminA'));
+    assert.equal(resumen.status, 200, JSON.stringify(resumen.body));
+    assert.ok(resumen.body.data.faltantes.includes(`Revisá tus franquicias de ${ANIO}: suman 30 horas y el tope es 21.`),
+      JSON.stringify(resumen.body.data.faltantes));
+    const tanque = resumen.body.data.tanques.otros.find(otro => otro.clave === 'franquicia');
+    assert.deepEqual([tanque.valor, tanque.de], [0, 'de 21 horas']);
+
+    // Dos días hábiles del año, después del arranque: una médica sí se carga; una franquicia de ese año, no
+    const habiles = [];
+    for (let fecha = `${ANIO}-03-02`; habiles.length < 2; fecha = sumarDias(fecha, 1)) {
+      if (esDiaHabil(fecha)) habiles.push(fecha);
+    }
+    const medica = await api.post('/mi-espacio/licencias', { tipo: 'medica', desde: habiles[0], hasta: habiles[0] },
+      como('adminA'));
+    assert.equal(medica.status, 201, JSON.stringify(medica.body));
+    const franquicia = await api.post('/mi-espacio/licencias', { tipo: 'franquicia', desde: habiles[1], horas: 1 },
+      como('adminA'));
+    assert.equal(franquicia.status, 400, JSON.stringify(franquicia.body));
+    assert.deepEqual(franquicia.body, rechazo(textoTope('franquicia', ANIO, 21), 'horas'));
+  });
+
+  it('contrato: el PUT con horas_franquicia las guarda y el Resumen no cambia', async () => {
+    await listoParaCargar('editor', `${ANIO}-01-15`);
+    const antes = await api.get('/mi-espacio/resumen', como('editor'));
+    assert.equal(antes.status, 200, JSON.stringify(antes.body));
+    const res = await api.put(`/mi-espacio/anio/${ANIO}`, { dias_vacaciones: 20, estudios: null, horas_franquicia: 21 },
+      como('editor'));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(await horasDeFranquiciaGuardadasDe(usuarios.editor.id, ANIO), 21);
+    const despues = await api.get('/mi-espacio/resumen', como('editor'));
+    assert.equal(despues.status, 200, JSON.stringify(despues.body));
+    assert.deepEqual(despues.body, antes.body);
+  });
+
   it('cada 400 con su campo y nada guardado; el año va antes que nada, también sin vínculo', async () => {
     const casos = [
       [ANIO, { dias_vacaciones: 12, estudios: null }, rechazo(MENSAJES_MI_ESPACIO.diasVacaciones, 'dias_vacaciones')],
@@ -2731,7 +2915,7 @@ describe('la lectura (services/miEspacioDatos.js)', () => {
     assert.deepEqual(estado, {
       modalidad: 'planta',
       arranque: hoy,
-      anios: [{ anio: ANIO, dias_vacaciones: 20, estudios: 'universitario' }],
+      anios: [{ anio: ANIO, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: null }],
       saldos: [
         { concepto: 'vacaciones', anio: ANIO - 1, cantidad: 15 },
         { concepto: 'franquicias', anio: ANIO, cantidad: 8 }
@@ -2972,6 +3156,7 @@ const SIN_NOTA = { success: false, error: MENSAJES_NOTA.sinNota };
 const SIN_DIAS_HABILES = { success: false, error: MENSAJES_NOTA.sinDiasHabiles };
 const ERROR_DE_LA_NOTA = { success: false, error: MENSAJES_NOTA.error };
 const RENGLON_DEL_CONTRATADO = 'Personal contratado, cumpliendo funciones de';
+const RENGLON_DE_LA_TRANSITORIA = 'Personal de planta transitoria, cumpliendo funciones de';
 
 describe('la nota de una licencia', () => {
   beforeEach(async () => {
@@ -3001,6 +3186,15 @@ describe('la nota de una licencia', () => {
       await prueba();
     } finally {
       await query('UPDATE usuarios SET cargo = NULL WHERE id = ?', [usuarios[clave].id]);
+    }
+  };
+  // La persona con otro vínculo, puesto por SQL, durante la prueba; después, el suyo de PERSONAS
+  const conVinculo = async (clave, vinculo, prueba) => {
+    await query('UPDATE usuarios SET vinculo = ? WHERE id = ?', [vinculo, usuarios[clave].id]);
+    try {
+      await prueba();
+    } finally {
+      await query('UPDATE usuarios SET vinculo = ? WHERE id = ?', [PERSONAS[clave][2], usuarios[clave].id]);
     }
   };
 
@@ -3219,6 +3413,28 @@ describe('la nota de una licencia', () => {
       });
     });
 
+  // La planta transitoria (spec 2026-12-18-planta-transitoria): su renglón, como el del contratado
+  it('la planta transitoria firma con su renglón; sin cargo, solo el nombre (leídos al armar la nota)', async () => {
+    const id = await conLicencia('lector', { tipo: 'familiar', desde: q(2) });
+    await conVinculo('lector', 'planta_transitoria', async () => {
+      const sinCargo = await verNota('lector', id);
+      assert.equal(sinCargo.status, 200, JSON.stringify(sinCargo.body));
+      assert.ok(sinCargo.body.data.html.includes('Sofía Paz'), sinCargo.body.data.html);
+      assert.ok(!sinCargo.body.data.html.includes('cumpliendo funciones de'), sinCargo.body.data.html);
+      assert.ok(!(await textoDelWord((await bajarWord('lector', id)).body)).includes('cumpliendo funciones de'));
+
+      await conCargo('lector', 'Analista de prueba', async () => {
+        const res = await verNota('lector', id);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.ok(res.body.data.html.includes(`<p>Sofía Paz</p><p class="chico">${RENGLON_DE_LA_TRANSITORIA}</p>`
+          + '<p>Analista de prueba</p>'), res.body.data.html);
+        const xml = await textoDelWord((await bajarWord('lector', id)).body);
+        assert.ok(xml.includes(RENGLON_DE_LA_TRANSITORIA) && xml.includes('Analista de prueba'));
+        assert.ok(!xml.includes(RENGLON_DEL_CONTRATADO));
+      });
+    });
+  });
+
   // Spec 2026-10-30-mi-espacio-horas-mes-anterior, 7. Inventado: la persona de contrato, con unas horas a favor del viernes
   // 05/02/2027 y dos salidas de febrero: la del martes 02/02 (16:20, 1,5 h), tildada «Sumar a enero», y la del miércoles 03/02,
   // sin tildar
@@ -3300,6 +3516,22 @@ describe('la nota de una licencia', () => {
         const [nota, word] = await lasDos('adminB', id);
         assert.ok(nota.body.data.html.includes(parrafo), nota.body.data.html);
         assert.ok((await textoDelWord(word.body)).includes(parrafo));
+      });
+    });
+
+    it('la planta transitoria: «personal de planta transitoria, cumpliendo funciones de»; sin cargo, solo el nombre', async () => {
+      const id = await vacacionesDelTitular('editor');
+      await conVinculo('editor', 'planta_transitoria', async () => {
+        const sinCargo = await verNota('adminB', id);
+        assert.equal(sinCargo.status, 200, JSON.stringify(sinCargo.body));
+        assert.ok(sinCargo.body.data.html.includes(`${ASIMISMO}Carla Benítez ${LAS_TAREAS}`), sinCargo.body.data.html);
+        await conCargo('editor', 'Analista de Datos', async () => {
+          const parrafo =
+            `${ASIMISMO}Carla Benítez, personal de planta transitoria, cumpliendo funciones de Analista de Datos, ${LAS_TAREAS}`;
+          const [nota, word] = await lasDos('adminB', id);
+          assert.ok(nota.body.data.html.includes(parrafo), nota.body.data.html);
+          assert.ok((await textoDelWord(word.body)).includes(parrafo));
+        });
       });
     });
 

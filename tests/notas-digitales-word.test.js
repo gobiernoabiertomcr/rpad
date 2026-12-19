@@ -16,7 +16,7 @@ import { bloquesDeNotaDigital, NotaNoReconocida } from '../services/notasDigital
 import { renderDocx } from '../services/notasWord.js';
 import {
   construirNota, construirNotaDeAutorizacion, construirNotaDeAuditoria, renderHtml, textoLeyendaAutorizacion, AVISO_ADJUNTO,
-  PROPORCIONES_EXTERNA, RENGLON_FIRMA_CONTRATADO
+  PROPORCIONES_EXTERNA, RENGLON_FIRMA_CONTRATADO, RENGLON_FIRMA_TRANSITORIA
 } from '../services/notasDigitalesContenido.js';
 import { ejemplo } from '../services/notasDigitales.js';
 import { PROPORCIONES, PROPORCIONES_CON_SEGUNDA } from '../services/notasDigitalesPdf.js';
@@ -468,6 +468,34 @@ describe('bloquesDeNotaDigital: el HTML que arma hoy renderHtml', () => {
         }
       });
     }
+  }
+
+  // Personal de planta transitoria (spec 2026-12-18-planta-transitoria): su renglón va en la firma, que el Word no dibuja; la
+  // leyenda, que se conserva, lo nombra en minúscula
+  const TRANSITORIA = Object.freeze({ nombre: 'Otro Nombre Apellido', cargo: 'Cargo Presentante', transitoria: true });
+  const TITULAR_TRANSITORIA = Object.freeze({ ...TITULAR, transitoria: true });
+  const FIRMA_TRANSITORIA = Object.freeze({
+    titular: TITULAR_TRANSITORIA,
+    presentante: TRANSITORIA,
+    leyenda: textoLeyendaAutorizacion({
+      presentante: TRANSITORIA, titular: TITULAR_TRANSITORIA, nota: { numero: 8, anio: 2026 }, licencia: { desde: '2026-10-26', hasta: '2026-11-13' }
+    })
+  });
+  for (const [nota, armar] of NOTAS) {
+    it(`reconoce ${nota} presentada por una persona de planta transitoria: sin su renglón en el Word y con la leyenda`, async () => {
+      const html = renderHtml(armar(FIRMA_TRANSITORIA));
+      assert.equal(html.split(RENGLON_FIRMA_TRANSITORIA).length - 1, 2, 'las dos firmas del HTML llevan el renglón');
+      let bloques;
+      assert.doesNotThrow(() => { bloques = bloquesDeNotaDigital(html); }, NotaNoReconocida);
+      assert.deepEqual(bloques.filter(b => b.tipo === 'firma'), [{ tipo: 'firma', columnas: 2 }]);
+      const leyenda = textoDe(bloques[indiceDeLaFirma(bloques) + 1]);
+      assert.ok(leyenda.includes('Otro Nombre Apellido, personal de planta transitoria, cumpliendo funciones de Cargo Presentante'), leyenda);
+      assert.ok(leyenda.includes('Nombre Apellido, personal de planta transitoria, cumpliendo funciones de Cargo Titular'), leyenda);
+      assert.ok(bloques.every(b => !textoDe(b).includes(RENGLON_FIRMA_TRANSITORIA)));
+      const documento = await (await JSZip.loadAsync(await renderDocx(bloques, { membrete: null, pie: '' }))).file('word/document.xml').async('string');
+      assert.ok(!documento.includes(RENGLON_FIRMA_TRANSITORIA), 'la firma no se dibuja');
+      assert.ok(documento.includes('personal de planta transitoria, cumpliendo funciones de Cargo Presentante'));
+    });
   }
 });
 

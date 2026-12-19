@@ -105,6 +105,18 @@ usuariosReglas (roles y la cadena de «Depende de», puro), usuariosAuditoriaSer
   Primero hay que pasarlos a otra área.", o el de los pendientes); un `ER_ROW_IS_REFERENCED_2` por una carrera, el 400 de `MENSAJES_AREA.enUso`.
   Un id que no es un entero positivo o que no existe da 404 "Área no encontrada" (en el GET, el PUT y el DELETE).
 
+## El vínculo
+
+- El vínculo de cada usuario (`usuarios.vinculo`) tiene cuatro valores, los de `VINCULOS` de `services/usuariosReglas.js` (el orden del enum, con la transitoria al final): planta permanente, planta política, contrato y planta transitoria.
+  El select de Configuración → Usuarios (`#u-vinculo`) los muestra en su propio orden, después de «Sin dato»: Planta permanente, Planta transitoria, Planta política y Contrato (sin designación formal).
+  `Utils.textoVinculo` los dice en la lista, el historial y Mi Perfil.
+- Cada valor de `VINCULOS` tiene su `<option>`: el select que no la tiene, al abrir a esa persona y guardar, manda `vinculo: null` y le borra el vínculo.
+  Por eso una pestaña abierta desde antes de un despliegue que suma un vínculo no tiene la opción y, al guardar, deja el vínculo vacío: se recarga la página antes de cambiarlo.
+- El cargo de la planta transitoria se ve solo, como el de la planta permanente: el «Cumple funciones de … (sin designación formal)» es de contrato.
+- Ninguna regla de Configuración, de auditoría ni de quién firma mira la planta transitoria.
+  Lo que hace con él Mi espacio está en `docs/temas/mi-espacio.md`, y las notas, en `docs/temas/notas-digitales.md`.
+- El cambio de vínculo es a mano y no hay vínculo programado: ninguna regla lee desde cuándo vale, así que el de hoy se aplica a todo lo cargado, hacia atrás y hacia adelante, y el cambio queda en el historial de Usuarios como cualquier otro.
+
 ## De quién depende cada uno
 
 - «Depende de», en el panel de Usuarios, después de «Vínculo»: «Nadie» y la lista de los activos, sin la propia persona ni quienes ya dependen de ella (spec 2026-11-04-agenda-aviso-y-dependencia, 3).

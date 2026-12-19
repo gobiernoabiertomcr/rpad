@@ -13,9 +13,11 @@ import { sumarDias } from './notasDigitalesCalendario.js';
 
 const ROLES_AUTORIZABLES = ['admin', 'editor'];
 
-// contratado: personal contratado, que las notas presentan así (firmasService.firmaDeUsuario)
+// contratado y transitoria: personal contratado o de planta transitoria, que las notas presentan cada uno con su renglón
+// (firmasService.firmaDeUsuario)
 const firmaParaNota = (firma) => ({
-  nombre: firma?.nombre ?? '', cargo: firma?.cargo ?? '', contratado: Boolean(firma?.contratado), imagen: firma?.imagen ?? null
+  nombre: firma?.nombre ?? '', cargo: firma?.cargo ?? '', contratado: Boolean(firma?.contratado),
+  transitoria: Boolean(firma?.transitoria), imagen: firma?.imagen ?? null
 });
 
 // La firma del firmante titular elegido, o null (sin titular, o si el titular no tiene firma)
@@ -152,8 +154,8 @@ export const primerDiaConNotas = async (config, desde, calendario) => {
  * - 'sin_autorizado': ese día no se generan notas (la firma que se devuelve es la del titular). La vista previa no muestra ese
  *   día: busca el primer día con notas (primerDiaConNotas), hasta 366 días desde hoy (spec 2026-10-15, 7.7); solo si no hay
  *   ninguno muestra hoy, con la firma del titular.
- * firma: { titular: { nombre, cargo, contratado, imagen }, presentante: {...} | null, leyenda, firmanteId, presentanteId }
- * (la firma de Correos no es de una persona: nunca es de personal contratado)
+ * firma: { titular: { nombre, cargo, contratado, transitoria, imagen }, presentante: {...} | null, leyenda, firmanteId,
+ * presentanteId } (la firma de Correos no es de una persona: nunca es de personal contratado ni de planta transitoria)
  */
 export const firmaParaFecha = async (config, fecha) => {
   const { modo, licencia } = await modoDelDia(config, fecha);
@@ -161,7 +163,10 @@ export const firmaParaFecha = async (config, fecha) => {
     return {
       modo,
       firma: {
-        titular: { nombre: config.firma_nombre ?? '', cargo: config.firma_cargo ?? '', contratado: false, imagen: config.firma_imagen ?? null },
+        titular: {
+          nombre: config.firma_nombre ?? '', cargo: config.firma_cargo ?? '', contratado: false, transitoria: false,
+          imagen: config.firma_imagen ?? null
+        },
         presentante: null, leyenda: null, firmanteId: null, presentanteId: null
       }
     };

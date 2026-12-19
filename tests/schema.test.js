@@ -6,6 +6,7 @@ import mysql from 'mysql2/promise';
 import { query, cerrarDb } from './helpers.js';
 import { feriadosDelAnio, validarFeriado, TIPOS_FERIADO } from '../services/feriadosReglas.js';
 import { TIPOS_LICENCIA } from '../services/miEspacioReglas.js';
+import { VINCULOS } from '../services/usuariosReglas.js';
 
 const BASE_TEMPORAL = 'rpad_schema_test';
 let root;
@@ -137,6 +138,10 @@ const TIPO_DE_LICENCIA_ANTES = "mi_espacio_licencias.tipo enum('vacaciones','fra
 const TIPO_DE_LICENCIA_SIN_MATERNIDAD = "mi_espacio_licencias.tipo enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos') null=NO default=null key=";
 const TIPO_DE_LICENCIA = "mi_espacio_licencias.tipo enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado','restituidos','maternidad') null=NO default=null key=";
 
+// El vínculo de una persona: desde la planta transitoria, con 'planta_transitoria' al final (cuatro valores); antes, tres
+const VINCULO_ANTES = "usuarios.vinculo enum('planta_permanente','planta_politica','contrato') null=YES default=NULL key=";
+const VINCULO = "usuarios.vinculo enum('planta_permanente','planta_politica','contrato','planta_transitoria') null=YES default=NULL key=";
+
 // La estructura de schema.sql sin lo de los días restituidos: sin sus dos tablas y con el tipo de licencia de nueve valores
 const sinLosDiasRestituidos = (lista) => lista
   .filter(c => !esDeLosDiasRestituidos(c))
@@ -244,7 +249,7 @@ describe('database/schema.sql', () => {
       "usuarios.rol enum('superadmin','admin','editor','colaborador','lector') null=NO default='lector' key=",
       'usuarios.password_hash varchar(255) null=YES default=NULL key=',
       'usuarios.cargo varchar(200) null=YES default=NULL key=',
-      "usuarios.vinculo enum('planta_permanente','planta_politica','contrato') null=YES default=NULL key=",
+      VINCULO,
       'usuarios.ultimo_ingreso timestamp null=YES default=NULL key=',
       'usuarios.sesion_version int(11) null=NO default=0 key=',
       // De quién depende y la casilla del mail diario (spec 2026-11-04-agenda-aviso-y-dependencia, 9)
@@ -471,6 +476,8 @@ describe('database/schema.sql', () => {
       'mi_espacio_anios.anio smallint(6) null=NO default=null key=PRI',
       'mi_espacio_anios.dias_vacaciones tinyint(4) null=NO default=null key=',
       "mi_espacio_anios.estudios enum('universitario','secundario') null=YES default=NULL key=",
+      // Las horas de franquicia de ese año (spec 2026-12-18-planta-transitoria): NULL es 42
+      'mi_espacio_anios.horas_franquicia tinyint(4) null=YES default=NULL key=',
       'mi_espacio_anios.created_at timestamp null=YES default=current_timestamp() key=',
       'mi_espacio_anios.updated_at timestamp null=YES default=current_timestamp() key=',
       // El día en que se cargó el saldo inicial: uno por persona
@@ -1003,6 +1010,18 @@ describe('database/schema.sql', () => {
     // La columna que lee la base del .env (TIPO_DE_LICENCIA, la de los tests de arriba) dice lo mismo
     assert.equal(TIPO_DE_LICENCIA,
       `mi_espacio_licencias.tipo enum(${TIPOS_LICENCIA.map(valor => `'${valor}'`).join(',')}) null=NO default=null key=`);
+  });
+
+  it('el vínculo de una persona: el enum de schema.sql es VINCULOS de services/usuariosReglas.js, en su orden', () => {
+    const schema = fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8');
+    const tabla = schema.match(/CREATE TABLE `usuarios` \(([\s\S]*?)\n\) ENGINE/);
+    assert.ok(tabla, 'schema.sql crea usuarios');
+    const vinculo = tabla[1].match(/^\s*`vinculo` enum\(([^)]*)\) DEFAULT NULL,$/m);
+    assert.ok(vinculo, 'usuarios tiene la columna vinculo, un enum NULL');
+    const valores = vinculo[1].split(',').map(valor => valor.trim().replace(/^'(.*)'$/, '$1'));
+    assert.deepEqual(valores, [...VINCULOS]);
+    // La columna que lee la base del .env (VINCULO, la de los tests de arriba) dice lo mismo
+    assert.equal(VINCULO, `usuarios.vinculo enum(${VINCULOS.map(valor => `'${valor}'`).join(',')}) null=YES default=NULL key=`);
   });
 
   it(`crea ${TOTAL_DE_TABLAS} tablas`, async () => {
@@ -2390,6 +2409,8 @@ describe('migracion-mi-espacio.sql', () => {
   const MIGRACION_FRANCO_PLAZO = 'migracion-mi-espacio-franco-plazo.sql';
   // Después de la del franco: su columna va después de mes_horas
   const MIGRACION_MATERNIDAD = 'migracion-mi-espacio-maternidad.sql';
+  // Después de la de la maternidad: las horas de franquicia de cada año, en mi_espacio_anios (y el vínculo nuevo de usuarios)
+  const MIGRACION_PLANTA_TRANSITORIA = 'migracion-planta-transitoria.sql';
   // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
   const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
   // Sin los comentarios: lo que de verdad se ejecuta
@@ -2467,11 +2488,13 @@ describe('migracion-mi-espacio.sql', () => {
     await root.query(sql(MIGRACION));
     await root.query(sql(MIGRACION));
     // Y lo que se le sumó después: el tipo 'restituidos', las tablas de los días restituidos, las horas acumuladas, el mes de
-    // las horas de un franco y la licencia por maternidad (el tipo y la fecha probable de parto)
+    // las horas de un franco, la licencia por maternidad (el tipo y la fecha probable de parto) y las horas de franquicia de
+    // cada año
     await root.query(sql(MIGRACION_RESTITUCIONES));
     await root.query(sql(MIGRACION_ACUMULADAS));
     await root.query(sql(MIGRACION_FRANCO_PLAZO));
     await root.query(sql(MIGRACION_MATERNIDAD));
+    await root.query(sql(MIGRACION_PLANTA_TRANSITORIA));
     assert.deepEqual(await columnas(root, BASE_MI_ESPACIO), await columnas(root, BASE_TEMPORAL));
     // Y también las claves foráneas, los índices, el motor y la colación, que las columnas no muestran
     assert.deepEqual(await clavesAjenasDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
@@ -2503,6 +2526,7 @@ describe('migracion-mi-espacio.sql', () => {
     await root.query(sql(MIGRACION_ACUMULADAS));
     await root.query(sql(MIGRACION_FRANCO_PLAZO));
     await root.query(sql(MIGRACION_MATERNIDAD));
+    await root.query(sql(MIGRACION_PLANTA_TRANSITORIA));
     assert.deepEqual(await columnas(root, BASE_MI_ESPACIO), await columnas(root, BASE_TEMPORAL));
     assert.deepEqual(await clavesAjenasDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
     assert.deepEqual(await indicesDe(root, BASE_MI_ESPACIO, TABLAS_MI_ESPACIO), await indicesDe(root, BASE_TEMPORAL, TABLAS_MI_ESPACIO));
@@ -3675,6 +3699,235 @@ describe('migracion-mi-espacio-maternidad.sql', () => {
     await comoSchema();
     assert.deepEqual((await licencias()).map(f => [f.desde, f.tipo, f.fecha_parto]),
       [['2027-01-04', 'vacaciones', null], ['2027-03-01', 'medica_extraordinaria', null]]);
+  });
+});
+
+// La planta transitoria (spec 2026-12-18-planta-transitoria): 'planta_transitoria' al final del vínculo de usuarios y las horas
+// de franquicia de cada año en mi_espacio_anios. La migración y su vuelta atrás, sobre una base descartable creada con
+// schema.sql. Las personas son las inventadas de los tests de Mi espacio
+describe('migracion-planta-transitoria.sql', () => {
+  const BASE_PLANTA_TRANSITORIA = 'rpad_schema_planta_transitoria_test';
+  const MIGRACION = 'migracion-planta-transitoria.sql';
+  const ROLLBACK = 'rollback-planta-transitoria.sql';
+  const COLUMNA = 'mi_espacio_anios.horas_franquicia';
+  const TABLAS = ['usuarios', 'mi_espacio_anios'];
+  // El vínculo, como lo escriben la migración (cuatro valores) y la vuelta atrás (tres)
+  const ENUM_CUATRO = "enum('planta_permanente','planta_politica','contrato','planta_transitoria')";
+  const ENUM_TRES = "enum('planta_permanente','planta_politica','contrato')";
+  const escapar = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Se leen en cada test: si un archivo falta, falla cada uno y no el archivo de tests entero
+  const sql = (archivo) => fs.readFileSync(new URL(`../database/updates/${archivo}`, import.meta.url), 'utf8');
+  // Sin los comentarios: lo que de verdad se ejecuta
+  const codigo = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('--')).join('\n');
+  const cabecera = (archivo) => sql(archivo).split(/\r?\n/).filter(l => l.startsWith('--')).join('\n');
+  const sentencias = (archivo) => codigo(archivo).split(';').map(s => s.trim()).filter(Boolean);
+  const enLaBase = (tabla) => `\`${BASE_PLANTA_TRANSITORIA}\`.\`${tabla}\``;
+  const esLoNuevo = (c) => c.startsWith(`${COLUMNA} `);
+  const vinculoDe = async (base) => (await columnas(root, base)).filter(c => c.startsWith('usuarios.vinculo '));
+  // La estructura de schema.sql y, si no se quiere lo nuevo, la de antes de esta entrega (la de main): sin la columna y con el
+  // vínculo de tres valores
+  const crearBase = async ({ conLoNuevo }) => {
+    await root.query(`DROP DATABASE IF EXISTS \`${BASE_PLANTA_TRANSITORIA}\``);
+    await root.query(`CREATE DATABASE \`${BASE_PLANTA_TRANSITORIA}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    await root.query(`USE \`${BASE_PLANTA_TRANSITORIA}\``);
+    await root.query(fs.readFileSync(new URL('../database/schema.sql', import.meta.url), 'utf8'));
+    if (!conLoNuevo) {
+      await root.query(`ALTER TABLE mi_espacio_anios DROP COLUMN horas_franquicia;
+        ALTER TABLE usuarios MODIFY vinculo ${ENUM_TRES} DEFAULT NULL;`);
+    }
+  };
+  // La estructura de main, leída de schema.sql: sin la columna y con el vínculo de tres valores
+  const deMain = async () => (await columnas(root, BASE_TEMPORAL)).filter(c => !esLoNuevo(c))
+    .map(c => (c === VINCULO ? VINCULO_ANTES : c));
+  // Una persona con su vínculo y una fecha de guardado vieja y conocida, puesta a mano (la migración no la tiene que mover)
+  const cargarPersona = async (username, nombre, vinculo, guardada) => {
+    const [{ insertId }] = await root.query(
+      `INSERT INTO ${enLaBase('usuarios')} (username, password_hash, nombre_completo, email, rol, vinculo, updated_at) VALUES (?, 'x', ?, ?, 'admin', ?, ?)`,
+      [username, nombre, `${username}@rpad.test`, vinculo, guardada]);
+    return insertId;
+  };
+  // El vínculo y la fecha de guardado de cada persona
+  const personas = async () => (await root.query(
+    `SELECT username, vinculo, DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS guardada
+     FROM ${enLaBase('usuarios')} ORDER BY username`))[0].map(f => ({ ...f }));
+  // Los años de Mi espacio, con su fecha de guardado (las horas de franquicia, aparte: sin la columna no se pueden leer)
+  const anios = async () => (await root.query(
+    `SELECT anio, dias_vacaciones, estudios, DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS guardada
+     FROM ${enLaBase('mi_espacio_anios')} ORDER BY usuario_id, anio`))[0].map(f => ({ ...f }));
+  const horasFranquicia = async () => (await root.query(
+    `SELECT anio, horas_franquicia FROM ${enLaBase('mi_espacio_anios')} ORDER BY usuario_id, anio`))[0].map(f => ({ ...f }));
+  // La misma estructura que schema.sql: las columnas, en su orden, y también las claves foráneas, los índices, el motor y la
+  // colación de las dos tablas, que las columnas no muestran
+  const comoSchema = async () => {
+    assert.deepEqual(await columnas(root, BASE_PLANTA_TRANSITORIA), await columnas(root, BASE_TEMPORAL));
+    assert.deepEqual(await clavesAjenasDe(root, BASE_PLANTA_TRANSITORIA, TABLAS), await clavesAjenasDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await indicesDe(root, BASE_PLANTA_TRANSITORIA, TABLAS), await indicesDe(root, BASE_TEMPORAL, TABLAS));
+    assert.deepEqual(await motoresDe(root, BASE_PLANTA_TRANSITORIA, TABLAS), await motoresDe(root, BASE_TEMPORAL, TABLAS));
+  };
+
+  after(async () => {
+    await root?.query(`DROP DATABASE IF EXISTS \`${BASE_PLANTA_TRANSITORIA}\``);
+  });
+
+  it('se pega tal cual en phpMyAdmin: sin DELIMITER ni USE, y la migración solo agrega (nada de UPDATE, DROP, RENAME ni CHECK)', () => {
+    assert.doesNotMatch(codigo(MIGRACION), /\b(DELIMITER|USE|UPDATE|DROP|RENAME|CHECK)\b/i);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DELIMITER|USE|CHECK)\b/i);
+    // Los acentos de los comentarios llegan bien desde phpMyAdmin
+    assert.match(codigo(MIGRACION), /^SET NAMES utf8mb4;/);
+    assert.match(codigo(ROLLBACK), /^SET NAMES utf8mb4;/);
+    // Exactamente tres sentencias: SET NAMES, el vínculo con 'planta_transitoria' al final (la lista entera: se puede repetir) y
+    // la columna, si todavía no está, después de estudios
+    const lista = sentencias(MIGRACION);
+    assert.equal(lista.length, 3, lista.join('\n---\n'));
+    assert.match(lista[0], /^SET NAMES utf8mb4$/);
+    assert.match(lista[1], new RegExp(`^ALTER TABLE \`usuarios\` MODIFY \`vinculo\` ${escapar(ENUM_CUATRO)} DEFAULT NULL$`));
+    assert.match(lista[2],
+      /^ALTER TABLE `mi_espacio_anios` ADD COLUMN IF NOT EXISTS `horas_franquicia` tinyint\(4\) DEFAULT NULL AFTER `estudios`$/);
+  });
+
+  it('la cabecera de la migración dice la spec, que el código anterior sigue andando, que no carga datos, el orden, que es obligatoria, que se puede repetir, cómo se verifica y cómo se deshace', () => {
+    assert.match(cabecera(MIGRACION), /docs\/superpowers\/specs\/2026-12-18-planta-transitoria-design\.md/);
+    assert.match(cabecera(MIGRACION), /Solo agrega/);
+    // El código anterior anda con la estructura nueva: no conoce el vínculo, lo rechaza y nunca lo guarda; no lee la columna
+    assert.match(cabecera(MIGRACION), /el código anterior sigue funcionando/);
+    assert.match(cabecera(MIGRACION), /lo rechaza con 400/);
+    assert.match(cabecera(MIGRACION), /nunca guarda 'planta_transitoria'/);
+    assert.match(cabecera(MIGRACION), /no lee la columna/);
+    assert.match(cabecera(MIGRACION), /al final de la lista/);
+    assert.match(cabecera(MIGRACION), /Lo valida la API, sin CHECK/);
+    // Sin UPDATE: el vínculo de cada persona se cambia en Configuración, después del código y con la página recargada
+    assert.match(cabecera(MIGRACION), /No carga datos/);
+    assert.match(cabecera(MIGRACION), /Configuración → Usuarios/);
+    assert.match(cabecera(MIGRACION), /con la página recargada/);
+    assert.match(cabecera(MIGRACION), /ORDEN: correr ANTES de subir el código nuevo, después de migracion-mi-espacio-maternidad\.sql/);
+    // Por qué es obligatoria: estadosDe lee la columna
+    assert.match(cabecera(MIGRACION), /Es obligatoria/);
+    assert.match(cabecera(MIGRACION), /estadosDe/);
+    assert.match(cabecera(MIGRACION), /Se puede volver a correr/);
+    assert.match(cabecera(MIGRACION), /Para deshacer: rollback-planta-transitoria\.sql/);
+    // Las dos verificaciones, comentadas al final
+    assert.match(cabecera(MIGRACION), /SHOW COLUMNS FROM usuarios LIKE 'vinculo';/);
+    assert.match(cabecera(MIGRACION), /tiene que terminar en 'planta_transitoria'/);
+    assert.match(cabecera(MIGRACION), /SHOW COLUMNS FROM mi_espacio_anios LIKE 'horas_franquicia';/);
+    assert.match(cabecera(MIGRACION), /1 fila \(horas_franquicia, tinyint\(4\), YES, NULL\)/);
+  });
+
+  it('el rollback pasa la planta transitoria a planta permanente sin mover updated_at, deja el vínculo con tres valores y saca la columna', () => {
+    // Exactamente tres sentencias, además de SET NAMES, en este orden: las filas antes de achicar el vínculo
+    const lista = sentencias(ROLLBACK);
+    assert.equal(lista.length, 4, lista.join('\n---\n'));
+    assert.match(lista[0], /^SET NAMES utf8mb4$/);
+    // Sin tocar updated_at: la vuelta atrás no es un guardado de nadie
+    assert.match(lista[1],
+      /^UPDATE `usuarios` SET `vinculo` = 'planta_permanente', `updated_at` = `updated_at` WHERE `vinculo` = 'planta_transitoria'$/);
+    assert.match(lista[2], new RegExp(`^ALTER TABLE \`usuarios\` MODIFY \`vinculo\` ${escapar(ENUM_TRES)} DEFAULT NULL$`));
+    assert.match(lista[3], /^ALTER TABLE `mi_espacio_anios` DROP COLUMN IF EXISTS `horas_franquicia`$/);
+    assert.doesNotMatch(codigo(ROLLBACK), /\b(DROP TABLE|DELETE|TRUNCATE|INSERT|RENAME)\b/i);
+  });
+
+  it('la cabecera del rollback dice el orden, cuándo hace falta, qué pasa con cada persona, qué se pierde, qué va después y cuántas hay, sin listar a nadie', () => {
+    assert.match(cabecera(ROLLBACK), /migracion-planta-transitoria\.sql/);
+    assert.match(cabecera(ROLLBACK), /ORDEN: primero volver a subir los archivos anteriores y hacer Restart; después correr esto/);
+    // Hace falta si alguien ya tiene el vínculo nuevo: el código anterior no lo conoce
+    assert.match(cabecera(ROLLBACK), /Hace falta si alguien ya tiene el vínculo nuevo/);
+    assert.match(cabecera(ROLLBACK), /queda sin modalidad en Mi espacio/);
+    assert.match(cabecera(ROLLBACK), /le deja el vínculo vacío/);
+    // Lo que pasa, dicho con su nombre: pasan a planta permanente, la misma modalidad, sin mover updated_at
+    assert.match(cabecera(ROLLBACK), /pasan a planta permanente/);
+    assert.match(cabecera(ROLLBACK), /la misma modalidad/);
+    assert.match(cabecera(ROLLBACK), /sin cambiar updated_at/);
+    assert.match(cabecera(ROLLBACK), /el vínculo anterior de cada una no se recupera/);
+    assert.match(cabecera(ROLLBACK), /el historial conserva 'planta_transitoria'/);
+    assert.match(cabecera(ROLLBACK), /el código anterior lo muestra vacío/);
+    assert.match(cabecera(ROLLBACK), /Se pierden las horas de franquicia de cada año/);
+    assert.match(cabecera(ROLLBACK), /vuelven a 42/);
+    // Si también se deshacen Mi espacio o el superadmin, esto va antes
+    assert.match(cabecera(ROLLBACK), /rollback-mi-espacio\.sql/);
+    assert.match(cabecera(ROLLBACK), /rollback-usuarios-superadmin\.sql/);
+    assert.match(cabecera(ROLLBACK), /Se puede volver a correr/);
+    // Dos consultas que solo cuentan: ningún SELECT que liste personas
+    assert.deepEqual(cabecera(ROLLBACK).match(/SELECT[^;]*;/g), [
+      "SELECT COUNT(*) FROM usuarios WHERE vinculo = 'planta_transitoria';",
+      'SELECT COUNT(*) FROM mi_espacio_anios WHERE horas_franquicia IS NOT NULL;'
+    ]);
+    for (const listaPersonas of [/SELECT id\b/, /username/, /nombre_completo/, /usuario_id/]) {
+      assert.doesNotMatch(cabecera(ROLLBACK), listaPersonas);
+    }
+  });
+
+  it('la columna está en schema.sql y en la base del .env, justo después de estudios, una sola vez, y el vínculo de las dos termina en \'planta_transitoria\'', async () => {
+    const esperada = `${COLUMNA} tinyint(4) null=YES default=NULL key=`;
+    assert.match(VINCULO, /,'contrato','planta_transitoria'\) null=YES default=NULL key=$/);
+    for (const base of [BASE_TEMPORAL, process.env.DB_NAME]) {
+      assert.deepEqual(await vinculoDe(base), [VINCULO], base);
+      const deLaTabla = (await columnas(root, base)).filter(c => c.startsWith('mi_espacio_anios.'));
+      assert.deepEqual(deLaTabla.filter(esLoNuevo), [esperada], `${base}\n${deLaTabla.join('\n')}`);
+      const posicion = (columna) => deLaTabla.findIndex(c => c.startsWith(`mi_espacio_anios.${columna} `));
+      assert.equal(posicion('horas_franquicia'), posicion('estudios') + 1, `${base}\n${deLaTabla.join('\n')}`);
+    }
+  });
+
+  it('desde la estructura de main deja la de schema.sql y se puede repetir: cada persona queda con su vínculo y su updated_at, y lo ya cargado, con horas_franquicia en NULL', async () => {
+    await crearBase({ conLoNuevo: false });
+    assert.deepEqual(await columnas(root, BASE_PLANTA_TRANSITORIA), await deMain(), 'la base de partida no es la de main');
+    assert.deepEqual(await vinculoDe(BASE_PLANTA_TRANSITORIA), [VINCULO_ANTES]);
+    // Una persona de cada vínculo de antes y una sin vínculo, con la fecha de guardado en el pasado
+    const laura = await cargarPersona('t_laura', 'Laura Gómez', 'planta_permanente', '2026-12-01 10:00:00');
+    await cargarPersona('t_julieta', 'Julieta Ferreyra', 'planta_politica', '2026-12-02 11:30:00');
+    await cargarPersona('t_sofia', 'Sofía Paz', 'contrato', '2026-12-03 09:15:00');
+    await cargarPersona('t_persona', 'Persona de Prueba', null, '2026-12-04 16:45:00');
+    // Un año de Mi espacio cargado antes, como lo escribe el código de antes (sin nombrar la columna), con su fecha de guardado
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_anios')} (usuario_id, anio, dias_vacaciones, estudios, updated_at) VALUES (?, 2026, 20, 'universitario', '2026-12-05 08:00:00')`,
+      [laura]);
+    const antes = { personas: await personas(), anios: await anios() };
+    assert.deepEqual(antes.personas, [
+      { username: 't_julieta', vinculo: 'planta_politica', guardada: '2026-12-02 11:30:00' },
+      { username: 't_laura', vinculo: 'planta_permanente', guardada: '2026-12-01 10:00:00' },
+      { username: 't_persona', vinculo: null, guardada: '2026-12-04 16:45:00' },
+      { username: 't_sofia', vinculo: 'contrato', guardada: '2026-12-03 09:15:00' }
+    ]);
+    await root.query(sql(MIGRACION));
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.equal((await columnas(root, BASE_PLANTA_TRANSITORIA)).filter(esLoNuevo).length, 1);
+    // Cada persona con su vínculo y la misma fecha de guardado; el año, igual y con las horas de franquicia en NULL (42)
+    assert.deepEqual(await personas(), antes.personas);
+    assert.deepEqual(await anios(), antes.anios);
+    assert.deepEqual(await horasFranquicia(), [{ anio: 2026, horas_franquicia: null }]);
+    // El vínculo nuevo entra
+    await root.query(`UPDATE ${enLaBase('usuarios')} SET vinculo = 'planta_transitoria' WHERE id = ?`, [laura]);
+    assert.equal((await personas()).find(p => p.username === 't_laura').vinculo, 'planta_transitoria');
+  });
+
+  it('el rollback se puede repetir: la planta transitoria pasa a planta permanente con el mismo updated_at, el vínculo queda en tres valores y sin la columna, y la migración vuelve a dejar la estructura de schema.sql', async () => {
+    await crearBase({ conLoNuevo: true });
+    const sofia = await cargarPersona('t_sofia', 'Sofía Paz', 'planta_transitoria', '2026-12-01 10:00:00');
+    await cargarPersona('t_julieta', 'Julieta Ferreyra', 'contrato', '2026-12-02 11:30:00');
+    await cargarPersona('t_persona', 'Persona de Prueba', null, '2026-12-03 09:15:00');
+    await root.query(
+      `INSERT INTO ${enLaBase('mi_espacio_anios')} (usuario_id, anio, dias_vacaciones, estudios, horas_franquicia, updated_at) VALUES (?, 2027, 20, NULL, 21, '2026-12-04 16:45:00')`,
+      [sofia]);
+    assert.deepEqual(await horasFranquicia(), [{ anio: 2027, horas_franquicia: 21 }]);
+    await root.query(sql(ROLLBACK));
+    await root.query(sql(ROLLBACK));
+    // La estructura de main: la de schema.sql sin la columna y con el vínculo de tres valores
+    assert.deepEqual(await columnas(root, BASE_PLANTA_TRANSITORIA), await deMain());
+    assert.deepEqual(await vinculoDe(BASE_PLANTA_TRANSITORIA), [VINCULO_ANTES]);
+    // La planta transitoria, en planta permanente con la misma fecha de guardado; las otras dos, como estaban
+    assert.deepEqual(await personas(), [
+      { username: 't_julieta', vinculo: 'contrato', guardada: '2026-12-02 11:30:00' },
+      { username: 't_persona', vinculo: null, guardada: '2026-12-03 09:15:00' },
+      { username: 't_sofia', vinculo: 'planta_permanente', guardada: '2026-12-01 10:00:00' }
+    ]);
+    // El año sigue, sin las horas de franquicia
+    assert.deepEqual(await anios(), [{ anio: 2027, dias_vacaciones: 20, estudios: null, guardada: '2026-12-04 16:45:00' }]);
+    // La migración vuelve a dejar exactamente la estructura de schema.sql; la persona sigue en planta permanente y las horas no
+    // vuelven: se perdieron
+    await root.query(sql(MIGRACION));
+    await comoSchema();
+    assert.equal((await personas()).find(p => p.username === 't_sofia').vinculo, 'planta_permanente');
+    assert.deepEqual(await horasFranquicia(), [{ anio: 2027, horas_franquicia: null }]);
   });
 });
 

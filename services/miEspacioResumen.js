@@ -83,7 +83,8 @@ export const mesTitulo = (mes) => {
   return nombre === '—' ? '—' : `${mayuscula(nombre)} ${mes.slice(0, 4)}`;
 };
 
-// Cómo se muestra la modalidad: el texto del vínculo (Planta permanente, Planta política o Contrato) si es el de la modalidad
+// Cómo se muestra la modalidad: el texto del vínculo (Planta permanente, Planta transitoria, Planta política o Contrato) si es
+// el de la modalidad
 const textoDeLaModalidad = (vinculo, modalidad) =>
   (modalidadDe(vinculo) === modalidad ? TEXTO_MODALIDAD[vinculo] : mayuscula(modalidad));
 
@@ -466,20 +467,20 @@ const textoDeLasHorasQuePerdes = ({ anio, cuenta }) => {
     + `${fechaCorta(`${anio}-12-31`)}).`;
 };
 
-// El de un tipo con tope del año: lo que queda de las 42 horas de franquicia, de los días de estudios de la carrera y de los
-// 25 días de atención médica y de grupo familiar. El de la franquicia suma `perdidas_texto` (las horas que se pierden, o ''):
-// lo que queda es lo de siempre, con las que se pierden adentro
+// El de un tipo con tope del año (`topeDe`): lo que queda de las horas de franquicia del año (42 sin otra cifra; con 1, «de 1
+// hora»), de los días de estudios de la carrera y de los 25 días de atención médica y de grupo familiar. El de la franquicia
+// suma `perdidas_texto` (las horas que se pierden, o ''): lo que queda es lo de siempre, con las que se pierden adentro
 const tanqueDeTope = (tipo, panel) => {
   const { anio, datos, cuenta } = panel;
   const total = cantidadDe(topeDe(tipo, anio, datos.anios));
   const valor = Math.max(0, total - usadosDe(cuenta, tipo, anio));
   const [una, varias] = tipo === 'franquicia' ? ['hora', 'horas'] : ['día', 'días'];
   const nombre = NOMBRES_DE_LOS_TANQUES[tipo];
+  const deTotal = `de ${numeroTexto(total)} ${total === 1 ? una : varias}`;
   return {
     clave: tipo, nombre, numero: numeroTexto(valor), unidad: valor === 1 ? una : varias,
-    de: `de ${numeroTexto(total)} ${varias}`, valor, total, vence: false, pestana: 'licencias',
-    aria: `${nombre}: ${valor === 1 ? 'queda' : 'quedan'} ${numeroTexto(valor)} de ${numeroTexto(total)} ${varias}. `
-      + 'Ver tus licencias',
+    de: deTotal, valor, total, vence: false, pestana: 'licencias',
+    aria: `${nombre}: ${valor === 1 ? 'queda' : 'quedan'} ${numeroTexto(valor)} ${deTotal}. Ver tus licencias`,
     ...(tipo === 'franquicia' ? { perdidas_texto: textoDeLasHorasQuePerdes(panel) } : {})
   };
 };

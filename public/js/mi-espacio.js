@@ -887,6 +887,8 @@ const MENSAJES_FORMULARIOS = Object.freeze({
   horario: 'Elegí de qué hora a qué hora, de a media hora.',
   diasVacaciones: 'Elegí 10, 15, 20, 25 o 30 días.',
   estudios: 'Elegí universitaria, secundaria o «No estudio».',
+  // Las horas de franquicia del año, en «Mis vacaciones y saldos» (spec 2026-12-18-planta-transitoria)
+  horasFranquicia: 'Escribí un número entero de 1 a 42.',
   saldoMedias: 'Escribí las horas de a media hora.',
   yaEmpezo: 'Ya empezó: no se puede borrar',
   soloHasta: 'Ya empezó: solo podés cambiar hasta cuándo.',
@@ -914,6 +916,9 @@ const DIAS_ESTUDIOS = Object.freeze({ universitario: 15, secundario: 10 });
 const DIAS_POR_EXAMEN = 3;
 const JORNADA = 7;
 const LARGO_NOTA = 200;
+// Las horas de franquicia de un año sin otra cantidad, y las más que se pueden escribir: TOPES.franquicia de
+// services/miEspacioReglas.js (spec 2026-12-18-planta-transitoria)
+const TOPE_DE_FRANQUICIA = 42;
 
 // Un número con coma y a lo sumo un decimal, como numeroTexto del servidor: '10,5'
 const numeroConComa = (valor) => {
@@ -1134,6 +1139,12 @@ const anioDeLaLicencia = (desde) => (esFechaDeTexto(desde) ? Number(desde.slice(
 const numeroDelCampo = (texto) => {
   const limpio = String(texto ?? '').trim().replace(',', '.');
   return limpio === '' ? null : Number(limpio);
+};
+// Las horas de franquicia del año escritas en «Mis vacaciones y saldos»: el entero de 1 a TOPE_DE_FRANQUICIA que dice el texto
+// (como horas_franquicia de validarAnio, con el número que mandaría la página), o null (spec 2026-12-18-planta-transitoria)
+const horasDeFranquiciaEscritas = (texto) => {
+  const horas = numeroDelCampo(texto);
+  return Number.isInteger(horas) && horas >= 1 && horas <= TOPE_DE_FRANQUICIA ? horas : null;
 };
 const largoDeLaNota = (nota) => Array.from(comoTexto(nota).trim()).length;
 
@@ -2224,21 +2235,27 @@ function htmlDeLaPlanilla(planilla, estado) {
  * Los campos de «Para arrancar» (los de GET /saldo-inicial, que arma camposDelSaldoInicial con lo guardado) con lo que se elige
  * en el modal antes de guardarlo, si el saldo es del año del modal (`anio`; el de los campos es el de su `medica`): el máximo de
  * las vacaciones del año es la primera mitad de los días elegidos (con un número impar, la mayor), con su ayuda
- * (textoSaldoDelArranque; spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8), y el campo de los estudios está solo si
- * estudia, hasta los días de su carrera y sin ayuda, antes de la atención médica. Cada campo conserva su `valor`; las ayudas de
- * los años anteriores no dependen de lo elegido y quedan como llegaron.
+ * (textoSaldoDelArranque; spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8); el máximo de «Horas de franquicia», con un
+ * entero en `franquicia` (las horas del año que se escriben, horasDeFranquiciaEscritas), es ese número (spec
+ * 2026-12-18-planta-transitoria: bajar las horas del año no deja el año guardado y el saldo rechazado; sin él, el que llegó); y
+ * el campo de los estudios está solo si estudia, hasta los días de su carrera y sin ayuda, antes de la atención médica. Con el
+ * saldo de otro año, las horas que se escriben son las de otro año y no cambian nada. Cada campo conserva su `valor`; las ayudas
+ * de los años anteriores no dependen de lo elegido y quedan como llegaron.
  */
-function camposConLoElegido(campos, { anio, dias, estudios } = {}) {
+function camposConLoElegido(campos, { anio, dias, estudios, franquicia = null } = {}) {
   const lista = listaDe(campos);
   if (!Number.isInteger(anio) || lista.find((campo) => campo.concepto === 'medica')?.anio !== anio) return lista;
   const primera = Math.ceil(dias / 2);
-  const conDias = DIAS_VACACIONES.includes(dias)
+  const conLasVacaciones = DIAS_VACACIONES.includes(dias)
     ? lista.map((campo) => (campo.clave === `vacaciones-${anio}`
       ? { ...campo, maximo: primera, ayuda: textoSaldoDelArranque(primera, anio) } : campo))
     : lista;
-  const sinEstudios = conDias.filter((campo) => campo.clave !== 'estudios');
+  const conLosTopes = Number.isInteger(franquicia)
+    ? conLasVacaciones.map((campo) => (campo.clave === 'franquicias' ? { ...campo, maximo: franquicia } : campo))
+    : conLasVacaciones;
+  const sinEstudios = conLosTopes.filter((campo) => campo.clave !== 'estudios');
   if (typeof estudios !== 'string' || !Object.hasOwn(DIAS_ESTUDIOS, estudios)) return sinEstudios;
-  const antes = conDias.find((campo) => campo.clave === 'estudios');
+  const antes = conLosTopes.find((campo) => campo.clave === 'estudios');
   const delCampo = {
     clave: 'estudios', concepto: 'estudios', anio, rotulo: 'Días de estudios', maximo: DIAS_ESTUDIOS[estudios], paso: 1,
     ayuda: '', valor: antes?.valor ?? null
@@ -4472,7 +4489,11 @@ const FORMULARIOS = Object.freeze({
   },
   // La planilla de contrato: sus errores van en cada día (los dibuja htmlDeLaPlanilla); el resto, en #mp-error
   planilla: { modal: 'modal-planilla', prefijo: 'mp', campos: {} },
-  saldos: { modal: 'modal-saldos', prefijo: 'ms', campos: { dias_vacaciones: 'ms-dias', estudios: 'ms-estudios' } },
+  // «Mis vacaciones y saldos»: en planta, también las horas de franquicia del año (spec 2026-12-18-planta-transitoria)
+  saldos: {
+    modal: 'modal-saldos', prefijo: 'ms',
+    campos: { dias_vacaciones: 'ms-dias', estudios: 'ms-estudios', horas_franquicia: 'ms-horas-franquicia' }
+  },
   // La agenda: el formulario del evento (`compartido`, el permiso, no tiene control: va arriba del modal; lo que ven los demás de un
   // Público va a las pastillas o, con «Otro» elegido, a su campo: controlDelCampo) y el detalle de uno ajeno (todo lo que falla, en
   // #mea-error)
@@ -4597,6 +4618,8 @@ function conectarFormularios() {
 
   porId('ms-dias').addEventListener('change', alElegirEnLosSaldos);
   porId('ms-estudios').addEventListener('change', alElegirEnLosSaldos);
+  // Las horas de franquicia del año: el máximo de «Horas de franquicia» de «Para arrancar», si el arranque es de este año
+  porId('ms-horas-franquicia').addEventListener('input', alElegirEnLosSaldos);
   porId('ms-guardar').addEventListener('click', guardarSaldos);
 
   // El evento: la fecha, la hora y el recordatorio piden cuándo sale el aviso (y la fecha y la hora cambian la vista previa); el tipo,
@@ -6555,6 +6578,12 @@ async function abrirSaldos(volverA = null) {
   porId('ms-dias-opciones').innerHTML = htmlDeDiasDeVacaciones(dias);
   // Sin días elegidos todavía (la primera vez), los estudios tampoco; si no, null es «No estudio»
   porId('ms-estudios-opciones').innerHTML = htmlDeEstudios(dias === null ? undefined : (deEseAnio.estudios ?? ''));
+  // «Franquicia {año}», solo en planta, con las horas de ese año; sin la clave, 42 (spec 2026-12-18-planta-transitoria)
+  const enPlanta = saldo.modalidad === 'planta';
+  porId('ms-franquicia').hidden = !enPlanta;
+  porId('ms-franquicia-rotulo').textContent = `Franquicia ${String(anio)}`;
+  porId('ms-horas-franquicia').value = enPlanta
+    ? String(horasDeFranquiciaEscritas(String(deEseAnio.horas_franquicia ?? '')) ?? TOPE_DE_FRANQUICIA) : '';
   pintarCamposDelSaldo(valoresDelSaldo(saldo.campos));
   limpiarErrores('saldos');
   porId('ms-guardar').disabled = false;
@@ -6581,6 +6610,9 @@ const estudiosElegidos = () => {
   if (!elegido) return undefined;
   return conTexto(elegido.value) ? elegido.value : null;
 };
+// Las horas de franquicia del año escritas (horasDeFranquiciaEscritas); sin el grupo a la vista (contrato), null
+const franquiciaEscrita = () => (porId('ms-franquicia').hidden ? null
+  : horasDeFranquiciaEscritas(porId('ms-horas-franquicia').value));
 const valoresEscritosDelSaldo = () => Object.fromEntries([...porId('ms-campos').querySelectorAll('[data-saldo]')]
   .map((campo) => [campo.dataset.saldo, campo.value]));
 
@@ -6588,7 +6620,9 @@ const valoresEscritosDelSaldo = () => Object.fromEntries([...porId('ms-campos').
 function pintarCamposDelSaldo(valores) {
   const saldos = pagina.saldos;
   const dias = diasElegidos();
-  saldos.camposDelModal = camposConLoElegido(saldos.campos, { anio: saldos.anio, dias, estudios: estudiosElegidos() });
+  saldos.camposDelModal = camposConLoElegido(saldos.campos, {
+    anio: saldos.anio, dias, estudios: estudiosElegidos(), franquicia: franquiciaEscrita()
+  });
   porId('ms-campos').innerHTML = htmlDeCamposDelSaldo(saldos.camposDelModal, valores);
   porId('ms-dias-mitades').textContent = dias === null ? '' : comoTexto(deMapa(saldos.textos, String(dias), ''));
 }
@@ -6597,8 +6631,9 @@ function alElegirEnLosSaldos() {
   if (pagina.saldos?.campos) pintarCamposDelSaldo(valoresEscritosDelSaldo());
 }
 
-// «Guardar»: primero los días y los estudios del año (PUT /anio/:anio) y después el saldo inicial (PUT /saldo-inicial). Si el
-// segundo falla, el modal queda abierto: el año ya se guardó
+// «Guardar»: primero los días y los estudios del año (PUT /anio/:anio), con las horas de franquicia del año solo con su grupo a la
+// vista (en planta; en contrato el cuerpo no lleva la clave), y después el saldo inicial (PUT /saldo-inicial). Los errores, en el
+// orden de la página: días, estudios, franquicia y saldos. Si el segundo pedido falla, el modal queda abierto: el año ya se guardó
 async function guardarSaldos() {
   const saldos = pagina.saldos;
   const boton = porId('ms-guardar');
@@ -6609,6 +6644,9 @@ async function guardarSaldos() {
   const errores = [];
   if (dias === null) errores.push(['ms-dias', MENSAJES_FORMULARIOS.diasVacaciones]);
   if (estudios === undefined) errores.push(['ms-estudios', MENSAJES_FORMULARIOS.estudios]);
+  const enPlanta = !porId('ms-franquicia').hidden;
+  const franquicia = franquiciaEscrita();
+  if (enPlanta && franquicia === null) errores.push(['ms-horas-franquicia', MENSAJES_FORMULARIOS.horasFranquicia]);
   for (const [clave, mensaje] of Object.entries(erroresDelSaldo(valores, saldos.camposDelModal))) {
     errores.push([`ms-campo-${clave}`, mensaje]);
   }
@@ -6617,7 +6655,8 @@ async function guardarSaldos() {
   boton.disabled = true;
   let anioGuardado = false;
   try {
-    await API.pedirJson('PUT', `/mi-espacio/anio/${saldos.anio}`, { dias_vacaciones: dias, estudios });
+    await API.pedirJson('PUT', `/mi-espacio/anio/${saldos.anio}`,
+      { dias_vacaciones: dias, estudios, ...(enPlanta ? { horas_franquicia: franquicia } : {}) });
     anioGuardado = true;
     const respuesta = await API.pedirJson('PUT', '/mi-espacio/saldo-inicial', cuerpoDelSaldo(valores, saldos.camposDelModal));
     saldos.guardando = false;

@@ -1367,8 +1367,9 @@
         </div>
     </div>
 
-    <!-- «Mis vacaciones y saldos» (spec, sección 4): la modalidad, los días de la licencia del año, los estudios y «Para arrancar»,
-         el saldo inicial (los campos los arma el servidor; mi-espacio.js los ajusta a lo que se elige arriba) -->
+    <!-- «Mis vacaciones y saldos» (spec, sección 4): la modalidad, los días de la licencia del año, los estudios, en planta las horas
+         de franquicia del año (spec 2026-12-18-planta-transitoria; mi-espacio.js muestra el grupo) y «Para arrancar», el saldo
+         inicial (los campos los arma el servidor; mi-espacio.js los ajusta a lo que se elige arriba) -->
     <div class="modal-overlay" id="modal-saldos">
         <div class="modal me-modal" role="dialog" aria-modal="true" aria-labelledby="modal-saldos-titulo">
             <div class="modal-header">
@@ -1389,6 +1390,17 @@
                     <legend class="form-label">Licencia por estudios</legend>
                     <div class="me-opciones" id="ms-estudios-opciones"></div>
                     <p class="form-error" id="ms-estudios-error" hidden></p>
+                </fieldset>
+                <fieldset class="me-grupo" id="ms-franquicia" hidden>
+                    <legend class="form-label" id="ms-franquicia-rotulo">Franquicia</legend>
+                    <div class="me-campos-saldo">
+                        <div class="form-group">
+                            <label class="form-label" for="ms-horas-franquicia">Horas que te corresponden</label>
+                            <input type="text" inputmode="numeric" class="form-input" id="ms-horas-franquicia" autocomplete="off" aria-describedby="ms-horas-franquicia-ayuda ms-horas-franquicia-error">
+                            <p class="form-error" id="ms-horas-franquicia-error" hidden></p>
+                        </div>
+                    </div>
+                    <p class="form-hint" id="ms-horas-franquicia-ayuda">42 horas por año. Si Recursos Humanos te asignó otra cantidad para este año (por ejemplo, porque empezaste en planta durante el año), escribila.</p>
                 </fieldset>
                 <fieldset class="me-grupo">
                     <legend class="form-label">Para arrancar</legend>
@@ -1630,9 +1642,9 @@
 
     <!-- Scripts del RPAD -->
     <script src="js/config.js"></script>
-    <script src="js/auth.js?v=20261204"></script>
-    <script src="js/main.js?v=20261204"></script>
-    <script src="js/api.js?v=20261204"></script>
-    <script src="js/mi-espacio.js?v=20261237"></script>
+    <script src="js/auth.js?v=20261245"></script>
+    <script src="js/main.js?v=20261245"></script>
+    <script src="js/api.js?v=20261245"></script>
+    <script src="js/mi-espacio.js?v=20261246"></script>
 </body>
 </html>

@@ -104,11 +104,13 @@ describe('perfil.js: auditar un cambio (spec 8.2)', () => {
 });
 
 // Mi firma: la vista previa "Así sale en las notas", para todos (pedido del usuario el 16/10/2026), armada como la firma del
-// PDF: la imagen, el nombre y el cargo; el personal contratado (usuarios.vinculo = 'contrato') lleva entre los dos el renglón
-// "Personal contratado, cumpliendo funciones de", más chico. Desde el 21/10/2026 (pedido del usuario), con la letra del email
+// PDF: la imagen, el nombre y el cargo; el personal contratado (usuarios.vinculo = 'contrato') y el de planta transitoria
+// ('planta_transitoria') llevan entre los dos su renglón, más chico ("Personal contratado, cumpliendo funciones de" o
+// "Personal de planta transitoria, cumpliendo funciones de"). Desde el 21/10/2026 (pedido del usuario), con la letra del email
 // de la nota: el nombre en negrita de 15px, el cargo en 14px y el renglón en 11px
 describe('perfil.js: vista previa de la firma', () => {
   const RENGLON = 'Personal contratado, cumpliendo funciones de';
+  const RENGLON_TRANSITORIA = 'Personal de planta transitoria, cumpliendo funciones de';
   const renglones = (html) => [...html.matchAll(/<div class="(firma-muestra-[a-z]+)">([^<]*)<\/div>/g)].map(m => [m[1], m[2]]);
   const PAGINA = fs.readFileSync(new URL('../public/perfil.html', import.meta.url), 'utf8');
   const reglaCss = (clase) => PAGINA.match(new RegExp(`\\.${clase}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
@@ -133,9 +135,30 @@ describe('perfil.js: vista previa de la firma', () => {
     assert.doesNotMatch(reglaCss('firma-muestra-cargo'), /font-weight/);
   });
 
+  it('planta transitoria: los tres renglones, con el de la planta transitoria en el medio', () => {
+    assert.deepEqual(renglones(cargarPerfil().muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', false, true)), [
+      ['firma-muestra-nombre', 'Nombre Apellido'], ['firma-muestra-chico', RENGLON_TRANSITORIA], ['firma-muestra-cargo', 'Cargo de Prueba']
+    ]);
+    // Con las dos marcas (el vínculo es uno, así que no pasa), el de contrato, como renglonDeFirmaDe del servidor
+    assert.deepEqual(renglones(cargarPerfil().muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', true, true)), [
+      ['firma-muestra-nombre', 'Nombre Apellido'], ['firma-muestra-chico', RENGLON], ['firma-muestra-cargo', 'Cargo de Prueba']
+    ]);
+    // Con tres argumentos, lo de siempre
+    const perfil = cargarPerfil();
+    assert.equal(perfil.muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', false),
+      perfil.muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', false, false));
+    assert.deepEqual(renglones(perfil.muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', false)), [
+      ['firma-muestra-nombre', 'Nombre Apellido'], ['firma-muestra-cargo', 'Cargo de Prueba']
+    ]);
+    assert.deepEqual(renglones(perfil.muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', true)), [
+      ['firma-muestra-nombre', 'Nombre Apellido'], ['firma-muestra-chico', RENGLON], ['firma-muestra-cargo', 'Cargo de Prueba']
+    ]);
+  });
+
   it('sin nombre ni cargo no hay nada que mostrar', () => {
     assert.equal(cargarPerfil().muestraDeFirma('', '', false), '');
     assert.equal(cargarPerfil().muestraDeFirma('', '', true), '');
+    assert.equal(cargarPerfil().muestraDeFirma('', '', false, true), '');
   });
 
   it('el renglón de la muestra es el de las notas', async () => {
@@ -144,8 +167,14 @@ describe('perfil.js: vista previa de la firma', () => {
     assert.equal(vm.runInContext('RENGLON_FIRMA_CONTRATADO', cargarPerfil()), RENGLON_FIRMA_CONTRATADO);
   });
 
+  it('el renglón de la planta transitoria de la muestra es el de las notas', async () => {
+    const { RENGLON_FIRMA_TRANSITORIA } = await import('../services/notasDigitalesContenido.js');
+    assert.equal(RENGLON_FIRMA_TRANSITORIA, RENGLON_TRANSITORIA);
+    assert.equal(vm.runInContext('RENGLON_FIRMA_TRANSITORIA', cargarPerfil()), RENGLON_FIRMA_TRANSITORIA);
+  });
+
   it('la vista previa sale para todos, según el vínculo del perfil y con lo escrito en los campos de la firma', async () => {
-    for (const vinculo of ['contrato', 'planta_permanente', 'planta_politica', null]) {
+    for (const vinculo of ['contrato', 'planta_permanente', 'planta_transitoria', 'planta_politica', null]) {
       const elementos = {
         'firma-nombre': { value: ' Nombre Apellido ' }, 'firma-cargo': { value: 'Cargo de Prueba' }, 'firma-muestra': { innerHTML: 'anterior', hidden: true }
       };
@@ -155,7 +184,7 @@ describe('perfil.js: vista previa de la firma', () => {
       await contexto.cargarPerfil();
       contexto.actualizarMuestraFirma();
       assert.equal(elementos['firma-muestra'].hidden, false, String(vinculo));
-      assert.equal(elementos['firma-muestra'].innerHTML, contexto.muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', vinculo === 'contrato'), String(vinculo));
+      assert.equal(elementos['firma-muestra'].innerHTML, contexto.muestraDeFirma('Nombre Apellido', 'Cargo de Prueba', vinculo === 'contrato', vinculo === 'planta_transitoria'), String(vinculo));
     }
     // Con los dos campos vacíos, la muestra se oculta
     const vacios = { 'firma-nombre': { value: ' ' }, 'firma-cargo': { value: '' }, 'firma-muestra': { innerHTML: 'anterior', hidden: false } };

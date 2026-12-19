@@ -115,7 +115,7 @@ Historia y motivos, en las specs:
 ## Mi espacio
 
 - Mi espacio (spec 2026-10-26-mi-espacio-licencias-y-horas, 5; los saldos, los francos, las horas a favor y lo no utilizado no se guardan: los calculan las reglas con lo cargado, el saldo inicial y los feriados):
-  `mi_espacio_anios` (`usuario_id`, `anio` smallint, `dias_vacaciones` tinyint —10 a 30—, `estudios` enum('universitario','secundario') NULL —NULL: no estudia—;
+  `mi_espacio_anios` (`usuario_id`, `anio` smallint, `dias_vacaciones` tinyint —10 a 30—, `estudios` enum('universitario','secundario') NULL —NULL: no estudia—, `horas_franquicia` tinyint NULL —ver «La planta transitoria»—;
   PK `(usuario_id, anio)`), `mi_espacio_arranque` (`usuario_id` PK y `fecha` DATE, el día en que cargó su saldo inicial; no cambia al corregirlo), `mi_espacio_saldos` (el saldo inicial:
   `usuario_id`, `concepto` enum('vacaciones','franquicias','estudios','medica','familiar','horas_no_utilizadas'), `anio` —en vacaciones, el de la licencia; en el resto, el del arranque— y `cantidad` DECIMAL(5,1);
   PK `(usuario_id, concepto, anio)`), `mi_espacio_licencias` (`id`, `usuario_id`, `tipo` enum('vacaciones','franquicia','estudios','medica','medica_extraordinaria','familiar','franco','horas_a_favor','uso_autorizado') —también 'restituidos' y 'maternidad', al final:
@@ -279,6 +279,16 @@ Historia y motivos, en las specs:
 - `migracion-mi-espacio-maternidad.sql` (aditiva y repetible, sin `UPDATE`) va antes del código: sin ella, todo Mi espacio da 500.
   `rollback-mi-espacio-maternidad.sql` pasa las maternidades a `medica_extraordinaria` sin mover `updated_at`, vuelve el enum a diez valores y borra la columna.
   Después de la migración no se vuelve a correr `migracion-mi-espacio-restituciones.sql` (ver `docs/temas/despliegue.md`).
+
+## La planta transitoria
+
+- `usuarios.vinculo` suma `'planta_transitoria'` al final del enum (`planta_permanente`, `planta_politica`, `contrato`, `planta_transitoria`), con `DEFAULT NULL`: el `MODIFY` lleva la lista entera.
+  Lo valida la API (`VINCULOS`), sin `CHECK`; ninguna regla lee desde cuándo vale un vínculo (el de hoy se aplica a todo lo cargado) y cada cambio queda en el historial de Usuarios (`usuarios_auditoria`), como cualquier otro.
+- `mi_espacio_anios` suma `horas_franquicia` tinyint NULL después de `estudios`: las horas de franquicia de esa persona en ese año, de 1 a 42, y NULL es 42.
+  La lee `estadosDe` y la escribe `PUT /mi-espacio/anio/:anio` (`docs/temas/mi-espacio.md`).
+- `migracion-planta-transitoria.sql` (aditiva y repetible, sin `UPDATE`: movería `updated_at`) va antes del código: sin ella, todo Mi espacio da 500.
+  Se corre después de `migracion-mi-espacio-maternidad.sql` (`docs/temas/despliegue.md`).
+  `rollback-planta-transitoria.sql` pasa a `planta_permanente` a quien tenga la planta transitoria, sin mover `updated_at` (la misma modalidad, pero el vínculo anterior no se recupera), achica el enum a tres valores y borra la columna: las horas de cada año vuelven a 42.
 
 ## La firma digital
 

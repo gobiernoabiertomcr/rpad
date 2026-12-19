@@ -114,6 +114,17 @@ describe('ejemplo 9.4: propone el titular y hay otro auditor disponible (dos rec
     assert.ok(lineasPorHoja(nota.pdf).at(-1).includes('Personal contratado, cumpliendo funciones de'));
   });
 
+  // Personal de planta transitoria (usuarios.vinculo = 'planta_transitoria', spec 2026-12-18-planta-transitoria)
+  it('si quien propuso (y firma) es personal de planta transitoria, "Propuesto por" y su firma lo dicen', async () => {
+    await query("UPDATE usuarios SET vinculo = 'planta_transitoria' WHERE id = ?", [titular.id]);
+    await proponer(titular);
+    await correr('2026-10-19');
+    const [nota] = await auditorias();
+    assert.ok(nota.html.includes('>Persona superadmin, personal de planta transitoria, cumpliendo funciones de Cargo superadmin</td>'), nota.html);
+    assert.ok(nota.html.includes('><b>Firma superadmin</b><br><span style="font-size:11px">Personal de planta transitoria, cumpliendo funciones de</span><br><span style="font-size:14px">Cargo de firma superadmin</span></p>'));
+    assert.ok(lineasPorHoja(nota.pdf).at(-1).includes('Personal de planta transitoria, cumpliendo funciones de'));
+  });
+
   it('no se repite en los días siguientes; a los 5 días hábiles se reitera citando la primera nota, y cuenta las reiteraciones', async () => {
     const id = await proponer(titular);
     for (const dia of ['2026-10-19', '2026-10-20', '2026-10-23']) await correr(dia);

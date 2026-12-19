@@ -1,0 +1,13 @@
+/* MAQUETA (18/12/2026): la franja de arriba, que dice que todo es inventado, y la marca de lo nuevo de la spec */
+.mq-franja {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 18px; padding: 10px 14px;
+    border: 2px solid #8A5300; border-radius: 8px; background: #FFF4DE; color: #4A2C00; font-size: 0.9rem; line-height: 1.4;
+}
+.mq-franja strong { font-size: 0.95rem; }
+.mq-franja a { color: #4A2C00; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.mq-franja a:focus-visible { outline: 2px solid #4A2C00; outline-offset: 2px; }
+.mq-franja .mq-franja-volver { margin-left: auto; }
+/* Lo nuevo: un borde de rayas alrededor */
+.mq-nuevo { outline: 2px dashed #B86E00; outline-offset: 6px; border-radius: 6px; }
+/* El campo nuevo de «Mis vacaciones y saldos», pegado a su ayuda, como los días de la licencia */
+#ms-franquicia .form-group { margin-bottom: 0; }

@@ -406,9 +406,17 @@ describe('notaDeLicencia: las partes fijas, la firma y el nombre', () => {
     ]);
   });
 
-  it('sin cargo, solo el nombre, también en un contratado', () => {
+  it('la firma de la planta transitoria: su renglón chico en el medio', () => {
+    assert.deepEqual(armar(VACACIONES, { ...PERSONA, vinculo: 'planta_transitoria' }).nota.firma, [
+      { texto: 'Lucía Fernández', chico: false },
+      { texto: 'Personal de planta transitoria, cumpliendo funciones de', chico: true },
+      { texto: 'Jefa de División Datos Abiertos', chico: false }
+    ]);
+  });
+
+  it('sin cargo, solo el nombre, también en un contratado y en la planta transitoria', () => {
     for (const cargo of [null, '', '   ', undefined]) {
-      for (const vinculo of ['planta_permanente', 'contrato', null]) {
+      for (const vinculo of ['planta_permanente', 'contrato', 'planta_transitoria', 'planta_politica', null]) {
         assert.deepEqual(armar(VACACIONES, { ...PERSONA, cargo, vinculo }).nota.firma,
           [{ texto: 'Lucía Fernández', chico: false }], `cargo ${String(cargo)}, vínculo ${String(vinculo)}`);
       }
@@ -508,6 +516,13 @@ describe('htmlDeLaNota', () => {
     assert.deepEqual(posiciones, [...posiciones].sort((a, b) => a - b));
   });
 
+  it('la planta transitoria: su renglón chico entre el nombre y el cargo', () => {
+    const html = htmlDeLaNota(armar(VACACIONES, { ...PERSONA, vinculo: 'planta_transitoria' }).nota);
+    assert.ok(html.endsWith('<div class="firma"><p>______________________________</p><p>Lucía Fernández</p>'
+      + '<p class="chico">Personal de planta transitoria, cumpliendo funciones de</p><p>Jefa de División Datos Abiertos</p></div>'
+      + '</div></div>'));
+  });
+
   it('todo texto sale escapado', () => {
     const html = htmlDeLaNota(armar(VACACIONES, { ...PERSONA, nombre: 'Ana <b>&</b> "Luz"', cargo: "Jefa d'Área <i>" }).nota);
     assert.ok(html.includes('<p>Ana &lt;b&gt;&amp;&lt;/b&gt; &quot;Luz&quot;</p>'));
@@ -542,9 +557,15 @@ describe('notaDeLicencia: el párrafo de quien se encarga de las tareas', () => 
       `${ASIMISMO}Paula Benítez, personal contratado, cumpliendo funciones de Analista de Datos, ${LAS_TAREAS}`);
   });
 
-  it('sin cargo (también un contratado sin cargo): solo el nombre, sin comas', () => {
+  it('de la planta transitoria: «personal de planta transitoria, cumpliendo funciones de» y el cargo', () => {
+    assert.equal(conEncargo({ ...PAULA, vinculo: 'planta_transitoria' }).nota.encargo,
+      'Asimismo, con el objetivo de mantener el correcto flujo de trabajo, durante mi licencia Paula Benítez, personal de '
+      + 'planta transitoria, cumpliendo funciones de Analista de Datos, se encargará de las tareas de la Dirección a mi cargo.');
+  });
+
+  it('sin cargo (también un contratado o la planta transitoria sin cargo): solo el nombre, sin comas', () => {
     for (const cargo of [null, undefined, '', '   ']) {
-      for (const vinculo of ['planta_permanente', 'contrato', null]) {
+      for (const vinculo of ['planta_permanente', 'contrato', 'planta_transitoria', null]) {
         assert.equal(conEncargo({ nombre: 'Marta Ríos', cargo, vinculo }).nota.encargo,
           `${ASIMISMO}Marta Ríos ${LAS_TAREAS}`, JSON.stringify([cargo, vinculo]));
       }
@@ -894,6 +915,16 @@ describe('notaDeRestitucion (la nota B)', () => {
       { texto: 'Coordinadora de Estadística', chico: false }
     ]);
     assert.deepEqual(restitucion(A_LA_2025, { persona: { ...JULIETA, cargo: null } }).nota.firma,
+      [{ texto: 'Julieta Ferreyra', chico: false }]);
+  });
+
+  it('la firma de la planta transitoria y sin cargo, como la nota de una licencia', () => {
+    assert.deepEqual(restitucion(A_LA_2025, { persona: { ...JULIETA, vinculo: 'planta_transitoria' } }).nota.firma, [
+      { texto: 'Julieta Ferreyra', chico: false },
+      { texto: 'Personal de planta transitoria, cumpliendo funciones de', chico: true },
+      { texto: 'Coordinadora de Estadística', chico: false }
+    ]);
+    assert.deepEqual(restitucion(A_LA_2025, { persona: { ...JULIETA, cargo: null, vinculo: 'planta_transitoria' } }).nota.firma,
       [{ texto: 'Julieta Ferreyra', chico: false }]);
   });
 

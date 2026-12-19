@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   esAdmin, esAuditor, estadoDeUsuario, esAprobadorActivo, violaMinimoAprobadores, emailValido,
   validarContrasena, validarDatosUsuario, camposCambiados, TEXTO_ROL,
-  ROLES_ASIGNABLES, ROLES_DEL_EDITOR, rechazoParaEditor, puedeCargarNotasDgmit, MENSAJE_EDITOR_SOLO_LECTORES,
+  ROLES_ASIGNABLES, ROLES_DEL_EDITOR, VINCULOS, rechazoParaEditor, puedeCargarNotasDgmit, MENSAJE_EDITOR_SOLO_LECTORES,
   MENSAJE_EDITOR_SIN_ROLES, superioresDe, quienesDependenDe, rechazoDeDependencia, dependenciaDe, MENSAJES_DEPENDENCIA
 } from '../services/usuariosReglas.js';
 
@@ -129,6 +129,20 @@ describe('validaciones', () => {
       const { errores } = validarDatosUsuario({ ...base, ...cambio });
       assert.deepEqual(errores.map(e => e.campo), [campo], JSON.stringify(cambio));
     }
+  });
+
+  it('los vínculos, en el orden del enum de usuarios.vinculo: la planta transitoria, al final', () => {
+    assert.deepEqual(VINCULOS, ['planta_permanente', 'planta_politica', 'contrato', 'planta_transitoria']);
+  });
+
+  it('el vínculo planta transitoria se acepta y se devuelve tal cual; uno que no es de la lista, no', () => {
+    const base = { nombre_completo: 'Persona', username: 'PERSONA', email: 'p@rpad.test', rol: 'lector' };
+    const { errores, datos } = validarDatosUsuario({ ...base, vinculo: 'planta_transitoria' });
+    assert.deepEqual(errores, []);
+    assert.equal(datos.vinculo, 'planta_transitoria');
+    assert.deepEqual(validarDatosUsuario({ vinculo: 'planta_transitoria' }, { parcial: true }),
+      { errores: [], datos: { vinculo: 'planta_transitoria' } });
+    assert.deepEqual(validarDatosUsuario({ ...base, vinculo: 'otro' }).errores.map(e => e.campo), ['vinculo']);
   });
 
   it('en la edición parcial solo valida lo que viene', () => {

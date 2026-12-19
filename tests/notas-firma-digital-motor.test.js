@@ -803,7 +803,7 @@ describe('la copia con la leyenda', () => {
     try {
       id = await motor.generarNota({
         tipo: 'autorizacion', gestion: null, fecha: '2026-11-25', datasets: [], config,
-        autorizacion: { nombre: 'Tomás Aguirre', cargo: 'Cargo admin', contratado: false, email: autorizado.email, desde: '2026-11-26', hasta: '2027-01-14' },
+        autorizacion: { nombre: 'Tomás Aguirre', cargo: 'Cargo admin', contratado: false, transitoria: false, email: autorizado.email, desde: '2026-11-26', hasta: '2027-01-14' },
         copiasParaFirmar: { set() { throw new Error('No hay copia'); } }
       });
     } finally {

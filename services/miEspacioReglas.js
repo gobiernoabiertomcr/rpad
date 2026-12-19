@@ -8,12 +8,13 @@
  *
  * El `Estado` es lo que cargó la persona, solo las filas activas (salvo la foto y los pedidos de los días restituidos, activos
  * o no):
- * `{ modalidad: 'planta' | 'contrato' | null, arranque: 'AAAA-MM-DD' | null, anios: [{ anio, dias_vacaciones, estudios }],
- * saldos: [{ concepto, anio, cantidad }], licencias: [{ id, tipo, desde, hasta, horas }], horasExtras: [{ id, fecha, desde,
- * hasta }], salidas: [{ id, fecha, entrada, salida, nota }] }`. `arranque` es el día en que cargó su saldo inicial: en los
- * tipos con saldo inicial, lo anterior no descuenta (ya está en el saldo; spec, sección 4). Las horas extras son las de planta
- * (`francosDe`) y las salidas, las de la planilla de contrato (`horasAFavorDe`; spec 2026-10-27-mi-espacio-horas, sección 6):
- * cada modalidad lee solo las suyas. Un estado sin `salidas` cuenta como sin ninguna. Los días restituidos (spec
+ * `{ modalidad: 'planta' | 'contrato' | null, arranque: 'AAAA-MM-DD' | null, anios: [{ anio, dias_vacaciones, estudios,
+ * horas_franquicia }], saldos: [{ concepto, anio, cantidad }], licencias: [{ id, tipo, desde, hasta, horas }], horasExtras:
+ * [{ id, fecha, desde, hasta }], salidas: [{ id, fecha, entrada, salida, nota }] }`. `horas_franquicia` son las horas de
+ * franquicia de ese año, número o null (null es 42: `topeDe`; spec 2026-12-18-planta-transitoria). `arranque` es el día en que
+ * cargó su saldo inicial: en los tipos con saldo inicial, lo anterior no descuenta (ya está en el saldo; spec, sección 4). Las
+ * horas extras son las de planta (`francosDe`) y las salidas, las de la planilla de contrato (`horasAFavorDe`; spec
+ * 2026-10-27-mi-espacio-horas, sección 6): cada modalidad lee solo las suyas. Un estado sin `salidas` cuenta como sin ninguna. Los días restituidos (spec
  * 2026-10-31-mi-espacio-dias-restituidos, 6) suman dos listas, de las cargas y los pedidos activos o no (las tandas cuentan
  * los dos): `restituibles: [{ id, licencia_id, feriado_id, fecha, tanda, restitucion_id }]`, la foto de los días que un
  * feriado cargado después dejó de hacer hábiles en una carga (`tanda` y `restitucion_id`, null mientras no se sellaron ni se
@@ -71,14 +72,19 @@ import {
 } from './notasDigitalesCalendario.js';
 import { puedeTenerLicencia, puedeAnularse, visperaDeLaLicencia } from './licenciasReglas.js';
 
-// La modalidad sale del vínculo de la persona (spec, sección 1): las dos plantas tienen las mismas licencias
+// La modalidad sale del vínculo de la persona (spec, sección 1): las tres plantas (permanente, política y transitoria: spec
+// 2026-12-18-planta-transitoria) tienen las mismas licencias. Un vínculo de VINCULOS (services/usuariosReglas.js) va en las
+// dos tablas a la vez: con la modalidad y sin el texto, el Resumen da 500
 export const MODALIDADES = Object.freeze(['planta', 'contrato']);
-const MODALIDAD_DEL_VINCULO = Object.freeze({ planta_permanente: 'planta', planta_politica: 'planta', contrato: 'contrato' });
+const MODALIDAD_DEL_VINCULO = Object.freeze({
+  planta_permanente: 'planta', planta_politica: 'planta', contrato: 'contrato', planta_transitoria: 'planta'
+});
 export const modalidadDe = (vinculo) =>
   (typeof vinculo === 'string' && Object.hasOwn(MODALIDAD_DEL_VINCULO, vinculo) ? MODALIDAD_DEL_VINCULO[vinculo] : null);
 // Cómo se muestra, por vínculo
 export const TEXTO_MODALIDAD = Object.freeze({
-  planta_permanente: 'Planta permanente', planta_politica: 'Planta política', contrato: 'Contrato'
+  planta_permanente: 'Planta permanente', planta_politica: 'Planta política', contrato: 'Contrato',
+  planta_transitoria: 'Planta transitoria'
 });
 
 // Los tipos, en el orden del enum de mi_espacio_licencias (los días restituidos, al final: spec
@@ -128,7 +134,8 @@ export const DIAS_POR_EXAMEN = 3;
 // 45 días corridos antes de la fecha probable de parto
 export const DIAS_DE_MATERNIDAD = 180;
 export const DIAS_ANTES_DEL_PARTO = 45;
-// Los topes del año calendario: la franquicia en horas, el resto en días hábiles
+// Los topes del año calendario: la franquicia en horas, el resto en días hábiles. Las 42 horas de franquicia son las que valen
+// sin otra cifra en la fila del año (`topeDe`; spec 2026-12-18-planta-transitoria)
 export const TOPES = Object.freeze({ franquicia: 42, medica: 25, familiar: 25 });
 // Las horas de un día entero, y las horas extras de un mes que dan un franco
 export const JORNADA = 7;
@@ -144,7 +151,7 @@ export const MAXIMO_DIAS_POR_GUARDADO = 100;
 
 // Los mensajes de cada error, los mismos en el servidor y en la página
 export const MENSAJES_MI_ESPACIO = Object.freeze({
-  sinModalidad: 'Pedile a administración que cargue tu modalidad (planta permanente, planta política o contrato) en Configuración → Usuarios.',
+  sinModalidad: 'Pedile a administración que cargue tu modalidad (planta permanente, planta transitoria, planta política o contrato) en Configuración → Usuarios.',
   sinArranque: 'Para empezar, completá «Mis vacaciones y saldos».',
   tipo: 'Elegí el tipo de licencia.',
   fecha: 'Elegí una fecha válida.',
@@ -161,6 +168,8 @@ export const MENSAJES_MI_ESPACIO = Object.freeze({
   horario: 'Elegí de qué hora a qué hora, de a media hora.',
   diasVacaciones: 'Elegí 10, 15, 20, 25 o 30 días.',
   estudios: 'Elegí universitaria, secundaria o «No estudio».',
+  // Las horas de franquicia de un año, de 1 a TOPES.franquicia (spec 2026-12-18-planta-transitoria)
+  horasFranquicia: 'Escribí un número entero de 1 a 42.',
   anio: 'Elegí un año válido.',
   saldoMedias: 'Escribí las horas de a media hora.',
   noEncontrada: 'Licencia no encontrada',
@@ -277,11 +286,13 @@ const TOPE_EN_TEXTO = Object.freeze({
   medica: (tope) => `los ${tope} días de atención médica`,
   familiar: (tope) => `los ${tope} días de atención del grupo familiar`,
   estudios: (tope) => `los ${tope} días de licencia por estudios`,
-  franquicia: (tope) => `las ${tope} horas de franquicia`
+  // Con un tope de 1 hora, en singular: «la hora de franquicia»
+  franquicia: (tope) => (esUna(tope) ? 'la hora de franquicia' : `las ${tope} horas de franquicia`)
 });
 /**
- * «Con esta licencia pasarías los 25 días de atención médica de 2026.» El tope es el de `TOPES`; el de estudios depende de la
- * carrera de ese año, así que llega en `tope` (sin él, ''). Un tipo sin tope (la extraordinaria) da ''.
+ * «Con esta licencia pasarías los 25 días de atención médica de 2026.» El tope llega en `tope` (el de `topeDe`: el de la
+ * franquicia depende de la fila del año y el de estudios, de la carrera); sin él, el de `TOPES` (en estudios, ''). Con una
+ * franquicia de 1 hora, «la hora de franquicia». Un tipo sin tope (la extraordinaria) da ''.
  */
 export const textoTope = (tipo, anio, tope) => {
   if (typeof tipo !== 'string' || !Object.hasOwn(TOPE_EN_TEXTO, tipo)) return '';
@@ -1177,12 +1188,31 @@ export const TIPOS_POR_HORAS = Object.freeze(['franquicia', 'horas_a_favor', 'us
 export const esDiaEntero = (fila) => esObjeto(fila) && (TIPOS_DE_DIA_ENTERO.includes(fila.tipo)
   || (TIPOS_POR_HORAS.includes(fila.tipo) && numeroDe(fila.horas) === JORNADA));
 
+// Unas horas de franquicia de un año que sirven: un entero de 1 a 42 (un número como texto sirve); lo demás, null. Un 0 o
+// menos se leería como «sin tope», y más de 42 no corresponde
+const horasDeFranquiciaValidas = (valor) => {
+  const horas = numeroDe(valor);
+  return Number.isInteger(horas) && horas >= 1 && horas <= TOPES.franquicia ? horas : null;
+};
+
+// Las horas de franquicia de la fila de ese mismo año de `anios` (spec 2026-12-18-planta-transitoria), si sirven; sin fila,
+// con NULL o con cualquier otra cosa, null. No pasa por `anioVigente`: no se heredan del año anterior (un año reducido no pasa
+// al siguiente)
+const horasDeFranquiciaDel = (anios, anio) => {
+  const buscado = anioValido(anio);
+  if (buscado === null) return null;
+  const fila = listaDe(anios).find((otra) => esObjeto(otra) && numeroDe(otra.anio) === buscado);
+  return fila === undefined ? null : horasDeFranquiciaValidas(fila.horas_franquicia);
+};
+
 /**
- * El tope del año de un tipo: las 42 horas de franquicia, los 25 días de atención médica y de grupo familiar, y en estudios
- * los de la carrera de ese año (la de `anioVigente`: 15 universitaria y 10 secundaria). null con «No estudio» o sin ningún
- * año cargado, en la médica extraordinaria (no tiene) y en cualquier otro tipo.
+ * El tope del año de un tipo: en la franquicia, las horas de la fila de ese año (`horas_franquicia`, sin heredar) o, sin
+ * ellas, 42; los 25 días de atención médica y de grupo familiar; y en estudios los de la carrera de ese año (la de
+ * `anioVigente`: 15 universitaria y 10 secundaria). null con «No estudio» o sin ningún año cargado, en la médica
+ * extraordinaria (no tiene) y en cualquier otro tipo.
  */
 export const topeDe = (tipo, anio, anios) => {
+  if (tipo === 'franquicia') return horasDeFranquiciaDel(anios, anio) ?? TOPES.franquicia;
   if (tipo === 'estudios') {
     const carrera = anioVigente(anios, anio)?.estudios ?? null;
     return carrera === null ? null : DIAS_ESTUDIOS[carrera];
@@ -1263,11 +1293,12 @@ export const diasLibresEntre = (desde, hasta, ocupadas, feriados) => contarDiasL
 
 /**
  * Las horas de franquicia del año de hoy, que vencen el 31/12 (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.6), solo
- * en planta: `{ quedan, perdidas, disponibles }`. `quedan` es lo de siempre: las 42 horas menos lo usado y lo cargado del año
- * de hoy (lo de `usoDeLosTopes`: `calculo.topes` o, sin él, el de lo cargado), nunca menos de 0. En cada día libre de hoy al
- * 31/12 (`diasLibresEntre`, con `opciones.ocupadas` o, sin ellas, las licencias del estado) entran hasta 7 horas (`JORNADA`),
- * y lo que no entra se pierde: `perdidas` = máx(0, quedan − 7 × días libres), y `disponibles` es lo que queda. Las perdidas
- * no cuentan en «Vence pronto» ni en el email de vencimiento. En contrato, sin modalidad o sin un hoy válido, null.
+ * en planta: `{ quedan, perdidas, disponibles }`. `quedan` es lo de siempre: las horas del año de hoy (`topeDe`: 42 sin
+ * otra cifra en su fila) menos lo usado y lo cargado del año de hoy (lo de `usoDeLosTopes`: `calculo.topes` o, sin él, el
+ * de lo cargado), nunca menos de 0. En cada día libre de hoy al 31/12 (`diasLibresEntre`, con `opciones.ocupadas` o, sin
+ * ellas, las licencias del estado) entran hasta 7 horas (`JORNADA`), y lo que no entra se pierde: `perdidas` = máx(0,
+ * quedan − 7 × días libres), y `disponibles` es lo que queda. Las perdidas no cuentan en «Vence pronto» ni en el email de
+ * vencimiento. En contrato, sin modalidad o sin un hoy válido, null.
  */
 export const franquiciaQueVence = (estado, calculo, opciones) => {
   const { hoy, feriados, ocupadas } = esObjeto(opciones) ? opciones : {};
@@ -1275,7 +1306,7 @@ export const franquiciaQueVence = (estado, calculo, opciones) => {
   const anio = anioDe(hoy);
   const topes = esObjeto(calculo) && Array.isArray(calculo.topes) ? calculo.topes : usoDeLosTopes(estado, { feriados });
   const usados = numeroDe(topes.find((uso) => esObjeto(uso) && uso.tipo === 'franquicia' && uso.anio === anio)?.usados);
-  const quedan = Math.max(0, TOPES.franquicia - (Number.isFinite(usados) ? usados : 0));
+  const quedan = Math.max(0, topeDe('franquicia', anio, estado.anios) - (Number.isFinite(usados) ? usados : 0));
   // Los días libres hacen falta solo hasta que entra todo lo que queda: con esos, no se pierde nada
   const libres = contarDiasLibres(hoy, fechaDe(anio, '12-31'), Array.isArray(ocupadas) ? ocupadas : estado.licencias, feriados,
     Math.ceil(quedan / JORNADA));
@@ -2767,8 +2798,9 @@ const MAXIMO_NO_UTILIZADAS = 200;
  * - Lo que quedaba sin usar de las licencias ordinarias no vencidas: `vacaciones-<A−2>` y `vacaciones-<A−1>`, hasta los
  *   días vigentes de ese año (`anioVigente`) o, si no hay, 30; y solo con el arranque desde el 1/7, cuando ya se habilitó
  *   la primera mitad, `vacaciones-<A>`, hasta esa mitad.
- * - Lo que ya se usó en el año: en planta, las horas de franquicia (42); los días de estudios, hasta el tope del año (no va
- *   con «No estudio»); y los de atención médica y de grupo familiar (25).
+ * - Lo que ya se usó en el año: en planta, las horas de franquicia, hasta las de A (`topeDe`: las de la fila de A o 42, no
+ *   las de otro año); los días de estudios, hasta el tope del año (no va con «No estudio»); y los de atención médica y de
+ *   grupo familiar (25).
  * - En contrato, las horas acumuladas (el concepto sigue siendo `horas_no_utilizadas`: spec
  *   2026-11-03-mi-espacio-horas-acumuladas, 10), hasta 200 y de a media hora (`paso` 0,5; el resto, 1).
  * `ayuda` dice de dónde sale el máximo de cada licencia ordinaria (spec 2026-10-28-mi-espacio-vacaciones-en-la-carga, 3.8),
@@ -2804,7 +2836,9 @@ export const camposDelSaldoInicial = (datos) => {
     const [primera] = mitadesDe(elegidosDe(anio) ?? DIAS_SIN_ELEGIR);
     campos.push(deVacaciones(anio, `De la ${anio}`, primera, textoSaldoDelArranque(primera, anio)));
   }
-  if (modalidad === 'planta') campos.push(campo('franquicias', 'franquicias', anio, 'Horas de franquicia', TOPES.franquicia));
+  if (modalidad === 'planta') {
+    campos.push(campo('franquicias', 'franquicias', anio, 'Horas de franquicia', topeDe('franquicia', anio, anios)));
+  }
   const estudios = topeDe('estudios', anio, anios);
   if (estudios !== null) campos.push(campo('estudios', 'estudios', anio, 'Días de estudios', estudios));
   campos.push(
@@ -2845,11 +2879,13 @@ export const validarSaldoInicial = (entrada, campos) => {
 };
 
 /**
- * Valida los días y los estudios de un año (`PUT /anio/:anio`; el año, de la dirección: un entero o un texto de cuatro
- * cifras). Devuelve `{ datos: { anio, dias_vacaciones, estudios }, error }`, con los controles en este orden: el año, de dos
- * años antes al siguiente del de hoy (`anio`; sin un hoy válido, ninguno); los días, uno de `DIAS_VACACIONES`
- * (`diasVacaciones`, en `dias_vacaciones`); y los estudios, 'universitario', 'secundario' o null por «No estudio»
- * (`estudios`; que no lleguen también es un error).
+ * Valida los días, los estudios y las horas de franquicia de un año (`PUT /anio/:anio`; el año, de la dirección: un entero o
+ * un texto de cuatro cifras). Devuelve `{ datos: { anio, dias_vacaciones, estudios, horas_franquicia? }, error }`, con los
+ * controles en este orden: el año, de dos años antes al siguiente del de hoy (`anio`; sin un hoy válido, ninguno); los días,
+ * uno de `DIAS_VACACIONES` (`diasVacaciones`, en `dias_vacaciones`); los estudios, 'universitario', 'secundario' o null por
+ * «No estudio» (`estudios`; que no lleguen también es un error); y las horas de franquicia, solo si llegan: un entero de 1 a
+ * 42 (`horasFranquicia`, en `horas_franquicia`; un null que llega no sirve). `datos` lleva `horas_franquicia` solo si llegó:
+ * una pestaña con la página anterior no la manda, y la guardada no cambia (spec 2026-12-18-planta-transitoria).
  */
 export const validarAnio = (anio, entrada, hoy) => {
   const fuente = esObjeto(entrada) ? entrada : {};
@@ -2864,7 +2900,13 @@ export const validarAnio = (anio, entrada, hoy) => {
   if (estudios !== null && !(typeof estudios === 'string' && Object.hasOwn(DIAS_ESTUDIOS, estudios))) {
     return rechazo('estudios', MENSAJES_MI_ESPACIO.estudios);
   }
-  return { datos: { anio: elAnio, dias_vacaciones: dias, estudios }, error: null };
+  const datos = { anio: elAnio, dias_vacaciones: dias, estudios };
+  if (fuente.horas_franquicia !== undefined) {
+    const horas = horasDeFranquiciaValidas(fuente.horas_franquicia);
+    if (horas === null) return rechazo('horas_franquicia', MENSAJES_MI_ESPACIO.horasFranquicia);
+    datos.horas_franquicia = horas;
+  }
+  return { datos, error: null };
 };
 
 // El cálculo completo (spec, sección 3) y lo que deja de cerrar (3.10). Un cambio de modalidad se aplica a todo lo cargado
@@ -3257,7 +3299,8 @@ const textoDeLoQueQueda = (fila, modalidad, calculo, descuentan) => {
     const uso = calculo.topes.find((otro) => otro.tipo === tipo && otro.anio === anio);
     if (uso === undefined || !(uso.tope > 0)) return '';
     const quedan = `Te quedan ${numeroTexto(Math.max(0, uso.tope - uso.usados))} de ${numeroTexto(uso.tope)}`;
-    return tipo === 'franquicia' ? `${quedan} horas de franquicia.` : `${quedan}.`;
+    // La franquicia, con su unidad: «de 1 hora» en singular
+    return tipo === 'franquicia' ? `${quedan} ${esUna(uso.tope) ? 'hora' : 'horas'} de franquicia.` : `${quedan}.`;
   }
   if (tipo === 'horas_a_favor') {
     if (horasAcumuladasDe(fila) > 0) return textoDeLasHorasConAcumuladas(fila, mes, calculo);

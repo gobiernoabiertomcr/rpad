@@ -146,8 +146,15 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
   un `cuenta_desde` en un feriado que es el primer día de la licencia lo toma la reiteración solo si el aviso anticipado se envió (si quedó fallido para siempre no lo toma nadie, igual que cuando la persona autorizada falta desde el primer día);
   una licencia del titular sin días hábiles justo antes de otra (por ejemplo, del 07/12 al 08/12, y otra desde el 09/12): la corrida no adelanta los avisos de la segunda (`anticipoPorLicencia` toma la primera) y Configuración anuncia su víspera igual (pasaba también con los 9 fijos con una licencia de fin de semana;
   Mi espacio no deja cargar una licencia sin días hábiles; decisión del usuario, 28/10/2026); el formulario de Configuración → Licencias, con una fecha de inicio nueva, dice «el último día hábil anterior» sin preguntarle al servidor (en una licencia que sigue a otra anuncia un adelanto que no va a pasar; la fila guardada dice lo real, y Mi espacio lo dice antes de guardar, con su cálculo previo); y lo ya enviado no cambia (las notas, sus anexos y los `cuenta_desde` guardados).
-- Personal contratado (`usuarios.vinculo = 'contrato'`): en su firma, entre el nombre y el cargo, va el renglón más chico `Personal contratado, cumpliendo funciones de`; en los párrafos (leyenda, autorización, "Propuesto por") dice `personal contratado, cumpliendo funciones de {cargo}`.
-  Sale solo de `cargoEnTexto` y `renglonesDeFirma` (`services/notasDigitalesContenido.js`); quien no es contratado sale sin ese renglón y con el cargo solo.
+- Dos renglones propios del vínculo (`usuarios.vinculo`): el del personal contratado (`'contrato'`) y el del personal de planta transitoria (`'planta_transitoria'`).
+  En la firma, entre el nombre y el cargo, va el renglón más chico: `Personal contratado, cumpliendo funciones de` o `Personal de planta transitoria, cumpliendo funciones de` (`RENGLON_FIRMA_CONTRATADO` y `RENGLON_FIRMA_TRANSITORIA`).
+  En los párrafos (leyenda, autorización, "Propuesto por") es el mismo texto con la inicial en minúscula: `personal contratado, cumpliendo funciones de {cargo}` o `personal de planta transitoria, cumpliendo funciones de {cargo}`.
+  Cada persona trae dos booleanos, `contratado` y `transitoria`, de las mismas consultas (`firmaDeUsuario` en `services/firmasService.js`, `cambiosConCanal` en `services/auditoriaService.js`, que los llama `usuario_contratado` y `usuario_transitoria`) o de `marcasDelVinculo(vinculo)`, para quien ya tiene el vínculo (la nota de licencia).
+  El renglón sale solo de `renglonDeFirmaDe`, que usan `cargoEnTexto` y `renglonesDeFirma` (`services/notasDigitalesContenido.js`): con las dos marcas, el de contrato (el vínculo es uno, así que no pasa); sin ninguna, sin renglón y con el cargo solo.
+  Lo que falta se lee `false`: una llamada con solo `contratado` sigue valiendo.
+  Quien tiene otro vínculo, o ninguno, firma sin renglón.
+  La firma de Correos y la de la configuración, sin firmante elegido, no son de una persona: nunca llevan renglón.
+  Una nota nueva o una reiteración sale con el vínculo del día; lo ya enviado no cambia.
 - La redacción de la autorización es del usuario, palabra por palabra (decisión del 05/12/2026), en `services/notasDigitalesContenido.js`; el sistema completa los nombres, los cargos (`cargoEnTexto`), el período (`periodoLicencia`) y el número (`textoNumero`).
   El párrafo de la víspera (`PARRAFO_AUTORIZACION`):
   «Asimismo, autorizo expresamente a {nombre}, {cargo}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, {del … al …}. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.».
@@ -155,7 +162,7 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
   La leyenda (`textoLeyendaAutorizacion`):
   «Nota presentada por {presentante}, {cargo}, a cargo de la presentación de las Notas Digitales durante la licencia de {titular}, {cargo}, {del … al …}, conforme a la autorización conferida mediante Nota Digital N° {N/AA}.».
   No dicen «en nombre de» ni «en mi nombre», a propósito: la persona autorizada no actúa como el titular, presenta las notas por autorización.
-  Tampoco dicen que queda «a cargo de la Dirección»: un contratado no puede quedar a cargo de una Dirección (la misma decisión que la nota de licencia en Word: `docs/temas/mi-espacio-nota-word.md`).
+  Tampoco dicen que queda «a cargo de la Dirección»: ni un contratado ni la planta transitoria pueden quedar a cargo de una Dirección (la misma decisión que la nota de licencia en Word: `docs/temas/mi-espacio-nota-word.md`).
   Sí dejan constancia de que se encarga de la continuidad de las tareas: el trámite de la Dirección sigue y a ella le queda como antecedente.
   La etiqueta del campo, en Configuración → Licencias y en Mi espacio, es «Autorizo a presentar las Notas Digitales a:».
   Lo ya enviado conserva el texto con el que salió; la vista previa y la prueba de Correos se arman con el vigente.
@@ -173,13 +180,15 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
 - La solicitud y la reiteración internas piden gestionar la actualización «ante la Dirección de Investigación Territorial o el área de esta Dirección General responsable de su producción», y el preaviso interno dice que los datasets están «confeccionados por la Dirección de Investigación Territorial»: la DIT confecciona todos los datasets de gestión interna (decisión del usuario, 05/12/2026).
 - Letra de la firma (pedido del usuario el 21/10/2026), en todas las notas y en las dos firmas:
   `renglonesDeFirma` devuelve `{ texto, tipo }` (`nombre`, `contratado` o `cargo`) y cada salida elige la letra por el tipo.
-  PDF (`LETRA_FIRMA`, `services/notasDigitalesPdf.js`): el nombre en Helvetica negrita de 11 pt, el cargo en 10 y el renglón del personal contratado en 8;
+  El tipo del renglón sigue llamándose `contratado` también para la planta transitoria, a propósito: elige la letra, que es la misma para los dos, y no dice el vínculo; separarlo obligaría a duplicar `LETRA_FIRMA` y `RENGLON_FIRMA_HTML` sin cambiar nada de lo que se ve.
+  PDF (`LETRA_FIRMA`, `services/notasDigitalesPdf.js`): el nombre en Helvetica negrita de 11 pt, el cargo en 10 y el renglón del vínculo en 8 (el de la planta transitoria mide 196,6 pt de los 200 de la firma: entra justo en una línea, con una firma y con dos);
   `dibujarFirma` termina en la letra normal de 11 pt, así el aire hasta la leyenda (0,8 renglones) y la línea CC (1,5) se mide igual aunque el cargo vaya en 10, y la reserva del cierre mide cada renglón con su letra (el nombre, en negrita).
   HTML (`RENGLON_FIRMA_HTML`):
   `<b>` en los 15 px de la nota, el cargo en 14 px y el renglón en 11 px.
   El texto plano lleva solo el texto de cada renglón, sin letras.
   Mi Perfil ("Así sale en las notas", `muestraDeFirma`):
   `.firma-muestra-nombre` (15 px, 700), `.firma-muestra-cargo` (14 px) y `.firma-muestra-chico` (11 px).
+  La muestra dibuja el renglón de contrato o el de planta transitoria (copias atadas por paridad: `RENGLON_FIRMA_TRANSITORIA` de `perfil.js`); el de la planta transitoria puede partirse en dos líneas en la muestra.
   `tests/pdf-lector.js` devuelve también la letra de cada texto (`fuente`:
   Helvetica, Helvetica-Bold…).
 - El cierre se mide de verdad (pedido del usuario el 21/10/2026: con un alto fijo de 200 pt, un cierre que entraba pasaba a la hoja siguiente): el remitente, la firma (o las dos, con la leyenda) y la línea CC los dibuja `dibujarCierre`, y `medirCierre` dibuja ese mismo cierre en un documento borrador (sin las imágenes, que no corren el texto) y mide cuánto bajó; se reserva eso más `HOLGURA_CIERRE` (1 pt).

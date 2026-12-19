@@ -569,6 +569,20 @@ describe('la banda «Titular»', () => {
     const politica = resumenDel(PLANTA, { persona: { ...PLANTA.persona, vinculo: 'planta_politica' } });
     assert.equal(politica.titular.encabezado, 'Lunes 26 de octubre, planta política');
     assert.equal(resumenDel(PLANTA, { hoy: '2026-11-03' }).titular.encabezado, 'Martes 3 de noviembre, planta permanente');
+
+    // La planta transitoria (spec 2026-12-18-planta-transitoria): su texto en el encabezado y en la modalidad; lo demás, lo
+    // mismo que la planta permanente
+    const transitoria = { ...PLANTA.persona, vinculo: 'planta_transitoria' };
+    const deTransitoria = resumenDel(PLANTA, { persona: transitoria });
+    const dePermanente = resumenDel(PLANTA);
+    assert.deepEqual(deTransitoria.modalidad, { clave: 'planta', texto: 'Planta transitoria' });
+    assert.equal(deTransitoria.titular.encabezado, 'Lunes 26 de octubre, planta transitoria');
+    for (const clave of ['tanques', 'pastillas', 'tipos', 'vence_pronto']) {
+      assert.deepEqual(deTransitoria[clave], dePermanente[clave], clave);
+    }
+    // Sin arranque, la bienvenida también
+    const sinArranque = resumenDel(PLANTA, { persona: transitoria, estado: { ...PLANTA.estado, arranque: null } });
+    assert.equal(sinArranque.sin_saldos.encabezado, 'Lunes 26 de octubre, planta transitoria');
   });
 
   it('con 1 día disponible: «Te queda», en singular', () => {
@@ -793,6 +807,45 @@ describe('la franquicia que vence (spec 2026-10-28, 3.6)', () => {
       assert.equal(tanqueDe(resumen).perdidas_texto, '');
       sinHuecos(resumen);
     }
+  });
+});
+
+describe('las horas de franquicia de cada año (spec 2026-12-18-planta-transitoria)', () => {
+  // PLANTA con otras horas de franquicia en su fila de 2026: lleva 17 usadas en 2026, las de su saldo inicial
+  const conHorasDelAnio = (horas) => ({
+    ...PLANTA.estado, anios: [{ anio: 2026, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: horas }]
+  });
+
+  it('el tanque, «Cargar licencia» y Vence pronto, con las del año', () => {
+    const resumen = resumenDel(PLANTA, { estado: conHorasDelAnio(30) });
+    assert.deepEqual(resumen.tanques.otros[0], {
+      clave: 'franquicia', nombre: 'Franquicias', numero: '13', unidad: 'horas', de: 'de 30 horas', valor: 13, total: 30,
+      vence: false, pestana: 'licencias', aria: 'Franquicias: quedan 13 de 30 horas. Ver tus licencias', perdidas_texto: ''
+    });
+    assert.equal(resumen.tipos.find((tipo) => tipo.tipo === 'franquicia').queda_texto, 'Quedan 13 h de 30');
+    assert.ok(resumen.vence_pronto.some((cosa) => cosa.titulo === '13 horas de franquicia'));
+  });
+
+  // Review Focus 4: menos horas que las usadas
+  it('menos horas que las usadas: el tanque en 0 y el faltante', () => {
+    const estado = conHorasDelAnio(10);
+    assert.doesNotThrow(() => resumenDel(PLANTA, { estado }));
+    const resumen = resumenDel(PLANTA, { estado });
+    const [tanque] = resumen.tanques.otros;
+    assert.equal(tanque.numero, '0');
+    assert.equal(tanque.valor, 0);
+    assert.equal(tanque.total, 10);
+    assert.equal(tanque.de, 'de 10 horas');
+    assert.ok(resumen.faltantes.includes('Revisá tus franquicias de 2026: suman 17 horas y el tope es 10.'));
+  });
+
+  it('con una sola hora, en singular', () => {
+    const estado = {
+      ...conHorasDelAnio(1), saldos: PLANTA.estado.saldos.filter((saldo) => saldo.concepto !== 'franquicias')
+    };
+    const [tanque] = resumenDel(PLANTA, { estado }).tanques.otros;
+    assert.equal(tanque.de, 'de 1 hora');
+    assert.ok(tanque.aria.endsWith('de 1 hora. Ver tus licencias'), tanque.aria);
   });
 });
 

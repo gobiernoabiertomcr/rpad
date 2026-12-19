@@ -3,8 +3,10 @@
  * Mi Perfil en pestañas: Para revisar y Mis cambios (la gestión de cambios, solo quien administra), Mis datos y Mi firma
  */
 
-// Si quien mira es personal contratado (usuarios.vinculo = 'contrato'): su firma lleva una muestra (cargarPerfil lo lee)
+// Si quien mira es personal contratado (usuarios.vinculo = 'contrato') o de planta transitoria (usuarios.vinculo =
+// 'planta_transitoria'): la muestra de su firma lleva su renglón (cargarPerfil los lee)
 let perfilContratado = false;
+let perfilTransitoria = false;
 
 // Inicialización
 document.addEventListener('DOMContentLoaded', async () => {
@@ -64,6 +66,7 @@ async function cargarPerfil() {
     document.getElementById('perfil-vinculo').value = vinculo;
     document.getElementById('perfil-vinculo-grupo').style.display = vinculo ? '' : 'none';
     perfilContratado = user.vinculo === 'contrato';
+    perfilTransitoria = user.vinculo === 'planta_transitoria';
   } catch (error) {
     console.error('Error cargando perfil:', error);
     Utils.showError('Error al cargar datos del perfil');
@@ -694,24 +697,30 @@ async function cargarMiFirma() {
   }
 }
 
-// Renglón que las notas agregan, más chico, entre el nombre y el cargo de la firma del personal contratado (pedido del
-// usuario el 16/10/2026; es RENGLON_FIRMA_CONTRATADO de services/notasDigitalesContenido.js)
+// Renglones que las notas agregan, más chicos, entre el nombre y el cargo de la firma: el del personal contratado (pedido del
+// usuario el 16/10/2026) y el de la planta transitoria (spec 2026-12-18-planta-transitoria). Son copias de
+// RENGLON_FIRMA_CONTRATADO y RENGLON_FIRMA_TRANSITORIA de services/notasDigitalesContenido.js, atadas por un test de paridad
 const RENGLON_FIRMA_CONTRATADO = 'Personal contratado, cumpliendo funciones de';
+const RENGLON_FIRMA_TRANSITORIA = 'Personal de planta transitoria, cumpliendo funciones de';
 
 // Vista previa "Así sale en las notas", para todos (pedido del usuario el 16/10/2026), como la arma dibujarFirma del PDF:
-// el nombre (en negrita) y el cargo (un punto menos); el personal contratado lleva entre los dos el renglón, el más chico
-// (pedido del usuario el 21/10/2026; la letra de cada clase está en perfil.html). Sin nombre ni cargo, nada.
-function muestraDeFirma(nombre, cargo, contratado) {
+// el nombre (en negrita) y el cargo (un punto menos); el personal contratado y la planta transitoria llevan entre los dos su
+// renglón, el más chico (pedido del usuario el 21/10/2026; la letra de cada clase está en perfil.html). Con las dos marcas (el
+// vínculo es uno, así que no pasa), el de contrato, como renglonDeFirmaDe del servidor. `transitoria` es optativo: sin él, lo
+// de siempre. Sin nombre ni cargo, nada.
+function muestraDeFirma(nombre, cargo, contratado, transitoria = false) {
   if (!nombre && !cargo) return '';
   const renglon = (clase, texto) => `<div class="firma-muestra-${clase}">${Utils.escapeHtml(texto)}</div>`;
-  return renglon('nombre', nombre) + (contratado ? renglon('chico', RENGLON_FIRMA_CONTRATADO) : '') + renglon('cargo', cargo);
+  const delMedio = contratado ? RENGLON_FIRMA_CONTRATADO : transitoria ? RENGLON_FIRMA_TRANSITORIA : null;
+  return renglon('nombre', nombre) + (delMedio ? renglon('chico', delMedio) : '') + renglon('cargo', cargo);
 }
 
 // La muestra con lo que está escrito en los campos de la firma (se actualiza al escribir)
 function actualizarMuestraFirma() {
   const muestra = document.getElementById('firma-muestra');
   muestra.innerHTML = muestraDeFirma(
-    document.getElementById('firma-nombre').value.trim(), document.getElementById('firma-cargo').value.trim(), perfilContratado
+    document.getElementById('firma-nombre').value.trim(), document.getElementById('firma-cargo').value.trim(), perfilContratado,
+    perfilTransitoria
   );
   muestra.hidden = !muestra.innerHTML;
 }

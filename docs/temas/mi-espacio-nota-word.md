@@ -35,7 +35,7 @@ Historia y motivos, en las specs:
   «Asimismo, con el objetivo de mantener el correcto flujo de trabajo, durante mi licencia {nombre}, {cargo}, se encargará de las tareas de la Dirección a mi cargo.».
   No dice que la persona queda a cargo, a propósito (el «a mi cargo» del final es del titular): ni un contratado ni la planta transitoria pueden quedar a cargo de una Dirección (decisión del usuario).
   «se encargará» es neutro: el sistema no sabe el género de nadie.
-  El cargo de un contratado, como en las Notas Digitales: «personal contratado, cumpliendo funciones de {cargo}» (`cargoEnTexto` de `notasDigitalesContenido.js`); sin cargo (también un contratado), solo el nombre y sin comas («… durante mi licencia {nombre} se encargará …»).
+  El cargo de un contratado o de la planta transitoria, como en las Notas Digitales: «personal contratado, cumpliendo funciones de {cargo}» o «personal de planta transitoria, cumpliendo funciones de {cargo}» (`cargoEnTexto` de `notasDigitalesContenido.js`, con las marcas de `marcasDelVinculo`); sin cargo (con cualquier vínculo), solo el nombre y sin comas («… durante mi licencia {nombre} se encargará …»).
   La persona es la `autorizado_id` de la licencia de Configuración enlazada (`licencia_oficial_id`), de la misma persona y sin anular, con su nombre y su cargo de `usuarios` (como la firma de la nota, no la de Mi Perfil); no mira el tipo, ni si la de Configuración todavía cubre las fechas (una unida que después se acortó, o una corrección que Configuración rechazó), ni si la persona todavía sirve para las Notas Digitales: la nota dice lo que está cargado.
   Sin ella (nadie, la de Configuración anulada o sin enlazar), o con una que no sirve (sin nombre), la nota sale sin el párrafo y nunca da error por esto.
   La nota de un pedido de restitución (la B) no lo lleva: `encargo` es siempre null.
@@ -62,8 +62,8 @@ Historia y motivos, en las specs:
   `mi_espacio_licencias.updated_at`, que la base mueve solo cuando un guardado cambia algo (una corrección sin cambios no la mueve), leído con `UNIX_TIMESTAMP` y pasado con `hoyArgentina(new Date(…))`, como `subido_el` de Proyectos (un guardado a las 22:30 sale con ese día, no con el siguiente).
   Con persona a cargo, cuenta también cuándo se eligió o se cambió: la fecha es el día más nuevo entre ese y el de `usuarios_licencias.autorizado_at`, un DATETIME ya en hora argentina, que se toma tal cual (corregir solo la persona no mueve `updated_at`).
   Límite sabido: quitar la persona deja `autorizado_at` en NULL, y la nota, ya sin el párrafo, vuelve a la fecha del último guardado de Mi espacio.
-  La firma, leída al armar la nota: el nombre (`nombre_completo`); en un contratado (`vinculo = 'contrato'`), el renglón chico «Personal contratado, cumpliendo funciones de» (`RENGLON_FIRMA_CONTRATADO` de `notasDigitalesContenido.js`, como en las Notas Digitales); y el cargo.
-  Sin cargo, solo el nombre, también en un contratado («cumpliendo funciones de» necesita un cargo).
+  La firma, leída al armar la nota: el nombre (`nombre_completo`); en un contratado (`vinculo = 'contrato'`) o en la planta transitoria (`'planta_transitoria'`), su renglón chico, «Personal contratado, cumpliendo funciones de» o «Personal de planta transitoria, cumpliendo funciones de» (`renglonDeFirmaDe(marcasDelVinculo(vinculo))` de `notasDigitalesContenido.js`, como en las Notas Digitales); y el cargo.
+  Sin cargo, solo el nombre, con cualquier vínculo («cumpliendo funciones de» necesita un cargo).
   El archivo:
   «Nota de licencia - <tipo> - <desde>.docx» (decisión del usuario;
   `NOMBRES_DEL_ARCHIVO`:
@@ -76,7 +76,8 @@ Historia y motivos, en las specs:
   `convertMillimetersToTwip` redondea para abajo y daría 11905 × 16837), 2,5 cm arriba y abajo y 3 cm a los costados (1417 y 1701), sin encabezado, pie, membrete ni marca de agua;
   Arial 11 (`size: 22`) e interlineado 1,15 (`line: 276`, `lineRule: auto`), sin espacio entre párrafos, en el estilo por defecto del documento y no en cada párrafo (los renglones vacíos miden lo mismo que los escritos).
   El orden, el de `htmlDeLaNota`: la fecha a la derecha y dos renglones vacíos; el destinatario, el «S / D» y uno vacío; el saludo y uno; el cuerpo, justificado y con sangría de 1,25 cm en el primer renglón (709), y uno; si hay quien se encargue de las tareas (`encargo` con texto), su párrafo, como el cuerpo, y uno; el cierre, con la misma sangría, y cuatro; y la firma, centrada en la mitad derecha (sangría izquierda de 8 cm, 4535):
-  `LINEA_DE_LA_FIRMA` (30 guiones bajos, exportada para que la vista y el Word tengan la misma), el nombre, el renglón del contratado en 9 pt y el cargo.
+  `LINEA_DE_LA_FIRMA` (30 guiones bajos, exportada para que la vista y el Word tengan la misma), el nombre, el renglón del vínculo en 9 pt y el cargo.
+  El renglón de la planta transitoria no entra en una línea de la firma en Arial 9 y el Word lo parte en dos, a propósito (decisión del usuario): el diseño de la firma no se toca para que entre.
   Todo texto pasa por `textoParaWord` (`services/notasWord.js`).
   `TIPO_WORD`, el MIME de Word.
 - La API (`controllers/miEspacioController.js`, solo lectura; con `authMiddleware`, sobre `req.user.userId`, en `RUTAS_MI_ESPACIO` de `tests/permisos.test.js`: sin sesión, 401):

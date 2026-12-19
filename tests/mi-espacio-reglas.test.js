@@ -51,6 +51,7 @@ import { feriadosDelRango, calendarioCon, diasHabilesDe } from '../services/feri
 import { sumarDias, diasEntre } from '../services/notasDigitalesCalendario.js';
 import { HOY, SIN_FERIADOS, PLANTA, CONTRATO, JULIETA, ASUETOS } from './fixtures/mi-espacio-casos.js';
 import { FILAS_PRECARGA } from './fixtures/feriados-precarga.js';
+import { VINCULOS } from '../services/usuariosReglas.js';
 
 // El calendario con la precarga de 2026 y 2027 (spec 2026-10-27-feriados-en-notas, 1): el 07/12/2026 no es laborable, y el 08/02
 // y el 09/02/2027 son Carnaval
@@ -94,10 +95,16 @@ describe('las constantes', () => {
     assert.equal(modalidadDe('planta_permanente'), 'planta');
     assert.equal(modalidadDe('planta_politica'), 'planta');
     assert.equal(modalidadDe('contrato'), 'contrato');
+    // La planta transitoria (spec 2026-12-18-planta-transitoria) es planta: las mismas licencias que la planta permanente
+    assert.equal(modalidadDe('planta_transitoria'), 'planta');
     for (const otro of [null, undefined, '', 'planta', 'otro', 3, {}]) assert.equal(modalidadDe(otro), null);
     assert.deepEqual(TEXTO_MODALIDAD, {
-      planta_permanente: 'Planta permanente', planta_politica: 'Planta política', contrato: 'Contrato'
+      planta_permanente: 'Planta permanente', planta_politica: 'Planta política', contrato: 'Contrato',
+      planta_transitoria: 'Planta transitoria'
     });
+    // Las dos tablas tienen todos los vínculos de usuarios: ninguna queda atrás de la otra
+    assert.deepEqual(Object.keys(TEXTO_MODALIDAD).sort(), [...VINCULOS].sort());
+    for (const vinculo of VINCULOS) assert.ok(MODALIDADES.includes(modalidadDe(vinculo)), vinculo);
   });
 
   it('los tipos de licencia, los de cada modalidad y sus nombres', () => {
@@ -152,7 +159,7 @@ describe('las constantes', () => {
 describe('los textos', () => {
   it('MENSAJES_MI_ESPACIO, tal cual', () => {
     assert.deepEqual(MENSAJES_MI_ESPACIO, {
-      sinModalidad: 'Pedile a administración que cargue tu modalidad (planta permanente, planta política o contrato) en Configuración → Usuarios.',
+      sinModalidad: 'Pedile a administración que cargue tu modalidad (planta permanente, planta transitoria, planta política o contrato) en Configuración → Usuarios.',
       sinArranque: 'Para empezar, completá «Mis vacaciones y saldos».',
       tipo: 'Elegí el tipo de licencia.',
       fecha: 'Elegí una fecha válida.',
@@ -168,6 +175,7 @@ describe('los textos', () => {
       horario: 'Elegí de qué hora a qué hora, de a media hora.',
       diasVacaciones: 'Elegí 10, 15, 20, 25 o 30 días.',
       estudios: 'Elegí universitaria, secundaria o «No estudio».',
+      horasFranquicia: 'Escribí un número entero de 1 a 42.',
       anio: 'Elegí un año válido.',
       saldoMedias: 'Escribí las horas de a media hora.',
       noEncontrada: 'Licencia no encontrada',
@@ -203,6 +211,11 @@ describe('los textos', () => {
       maternidadFija: 'La licencia por maternidad no cambia de tipo.',
       maternidadEmpezada: 'Ya empezó: la licencia por maternidad no se puede mover.'
     });
+  });
+
+  // Las horas de franquicia de un año van de 1 al tope (spec 2026-12-18-planta-transitoria): si cambia el tope, el mensaje
+  it('el mensaje de las horas de franquicia dice el tope', () => {
+    assert.ok(MENSAJES_MI_ESPACIO.horasFranquicia.includes(String(TOPES.franquicia)));
   });
 
   it('las funciones de texto de las cargas', () => {
@@ -4640,6 +4653,12 @@ const conSaldo = (estado, concepto, cantidad) => ({
   saldos: [...estado.saldos.filter((saldo) => saldo.concepto !== concepto), { concepto, anio: 2026, cantidad }]
 });
 
+// PLANTA con otras horas de franquicia en su fila de 2026 (spec 2026-12-18-planta-transitoria): lleva 17 usadas en 2026, las
+// de su saldo inicial
+const conHorasDelAnio = (horas) => ({
+  ...PLANTA.estado, anios: [{ anio: 2026, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: horas }]
+});
+
 // Los saldos de «Para arrancar» de los dos casos, como los manda el modal
 const SALDOS_PLANTA = {
   'vacaciones-2024': 8, 'vacaciones-2025': 20, 'vacaciones-2026': 10, franquicias: 17, estudios: 6, medica: 3, familiar: 2
@@ -4745,6 +4764,25 @@ describe('«Mis vacaciones y saldos»: los campos del saldo inicial', () => {
     assert.deepEqual(camposDelSaldoInicial({ ...PLANTA.estado, modalidad: null }), []);
     assert.deepEqual(camposDelSaldoInicial({ ...PLANTA.estado, arranque: null }), []);
     assert.deepEqual(camposDelSaldoInicial(null), []);
+  });
+
+  // El máximo de «Horas de franquicia» son las horas del año del arranque (spec 2026-12-18-planta-transitoria)
+  it('las horas de franquicia, hasta las del año del arranque', () => {
+    const franquicias = (estado) => camposDelSaldoInicial(estado).find((campo) => campo.clave === 'franquicias');
+    assert.deepEqual(franquicias(conHorasDelAnio(30)), {
+      clave: 'franquicias', concepto: 'franquicias', anio: 2026, rotulo: 'Horas de franquicia', maximo: 30, paso: 1, ayuda: ''
+    });
+    // Review Focus 6: con el arranque en 2026, las de 2027 no cuentan
+    const conLasDe2027 = {
+      ...PLANTA.estado,
+      anios: [
+        { anio: 2026, dias_vacaciones: 20, estudios: 'universitario' },
+        { anio: 2027, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: 21 }
+      ]
+    };
+    assert.equal(franquicias(conLasDe2027).maximo, 42);
+    assert.deepEqual(validarSaldoInicial({ saldos: { ...SALDOS_PLANTA, franquicias: 31 } },
+      camposDelSaldoInicial(conHorasDelAnio(30))).error, { campo: 'franquicias', mensaje: 'Escribí un número de 0 a 30.' });
   });
 });
 
@@ -6124,6 +6162,122 @@ describe('lo que una carga hace perder o reacomoda (spec 2026-10-28, 3.2 y 3.4)'
   });
 });
 
+describe('las horas de franquicia de cada año (spec 2026-12-18-planta-transitoria)', () => {
+  const evaluar = (estado, entrada) => evaluarLicencia(estado, entrada, A_HOY);
+  const franquicia = (horas) => ({ tipo: 'franquicia', desde: '2026-11-10', horas });
+  const delAnio = (horas) => [{ anio: 2026, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: horas }];
+
+  it('el tope: las horas de la fila del año o, sin ellas, 42', () => {
+    assert.equal(topeDe('franquicia', 2026, []), 42);
+    assert.equal(topeDe('franquicia', 2026, delAnio(21)), 21);
+    assert.equal(topeDe('franquicia', 2026, delAnio(null)), 42);
+    assert.equal(topeDe('franquicia', 2026, PLANTA.estado.anios), 42);
+    // Un número como texto sirve
+    assert.equal(topeDe('franquicia', 2026, delAnio('21')), 21);
+    // Los demás tipos, como siempre
+    assert.equal(topeDe('medica', 2026, delAnio(21)), 25);
+    assert.equal(topeDe('familiar', 2026, delAnio(21)), 25);
+    assert.equal(topeDe('estudios', 2026, delAnio(21)), 15);
+  });
+
+  it('no se hereda del año anterior, a diferencia de los días y los estudios', () => {
+    const anios = [{ anio: 2025, dias_vacaciones: 25, estudios: 'universitario', horas_franquicia: 21 }];
+    assert.equal(topeDe('franquicia', 2025, anios), 21);
+    assert.equal(topeDe('franquicia', 2026, anios), 42);
+    const vigente = anioVigente(anios, 2026);
+    assert.deepEqual(vigente, { anio: 2025, dias_vacaciones: 25, estudios: 'universitario' });
+    assert.equal(Object.hasOwn(vigente, 'horas_franquicia'), false);
+  });
+
+  // Review Focus 2: un tope de 0 o menos se leería «sin tope»
+  it('un número raro en la base se lee 42', () => {
+    for (const raro of [0, -5, 43, 7.5, 'x', {}, [], true]) {
+      assert.equal(topeDe('franquicia', 2026, delAnio(raro)), 42, String(raro));
+    }
+  });
+
+  it('lo usado contra el tope', () => {
+    assert.deepEqual(usoDeLosTopes(conHorasDelAnio(30), { feriados: SIN_FERIADOS })
+      .find((uso) => uso.tipo === 'franquicia'), { tipo: 'franquicia', anio: 2026, usados: 17, tope: 30 });
+  });
+
+  it('lo que vence: las horas del año de hoy menos lo usado', () => {
+    const queVence = (estado, hoy = HOY) =>
+      franquiciaQueVence(estado, calcular(estado, { hoy, feriados: SIN_FERIADOS }), { hoy, feriados: SIN_FERIADOS });
+    assert.equal(queVence(conHorasDelAnio(30)).quedan, 13);
+    assert.deepEqual(queVence(conHorasDelAnio(10)), { quedan: 0, perdidas: 0, disponibles: 0 });
+    // En 2027, las de la fila de 2027: las de 2026 no pasan
+    assert.equal(queVence(conHorasDelAnio(21), '2027-02-01').quedan, 42);
+    const con2027 = {
+      ...PLANTA.estado,
+      anios: [...delAnio(21), { anio: 2027, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: 21 }]
+    };
+    assert.equal(queVence(con2027, '2027-02-01').quedan, 21);
+  });
+
+  it('una carga, contra las horas del año', () => {
+    const con30 = evaluar(conHorasDelAnio(30), franquicia(7));
+    assert.equal(con30.error, null);
+    assert.equal(con30.vista.queda_texto, 'Te quedan 6 de 30 horas de franquicia.');
+    assert.equal(evaluar(conHorasDelAnio(21), franquicia(4)).vista.queda_texto, 'Te quedan 0 de 21 horas de franquicia.');
+    assert.deepEqual(evaluar(conHorasDelAnio(21), franquicia(7)).error,
+      { campo: 'horas', mensaje: 'Con esta licencia pasarías las 21 horas de franquicia de 2026.' });
+  });
+
+  // Review Focus 4: bajar las horas por debajo de lo usado no frena nada más que otra franquicia del año
+  it('menos horas que las usadas: queda en «Revisá …» y frena solo otra franquicia del año', () => {
+    const estado = conHorasDelAnio(10);
+    assert.deepEqual(calcular(estado, A_HOY).faltantes.find((faltante) => faltante.clave === 'tope:franquicia:2026'), {
+      clave: 'tope:franquicia:2026', campo: 'horas', medida: 17,
+      texto: 'Revisá tus franquicias de 2026: suman 17 horas y el tope es 10.',
+      mensaje: 'Con esta licencia pasarías las 10 horas de franquicia de 2026.'
+    });
+    assert.equal(evaluar(estado, { tipo: 'vacaciones', desde: '2026-11-16', hasta: '2026-11-17' }).error, null);
+    assert.equal(evaluar(estado, { tipo: 'medica', desde: '2026-11-16', hasta: '2026-11-17' }).error, null);
+    assert.deepEqual(evaluar(estado, franquicia(1)).error,
+      { campo: 'horas', mensaje: 'Con esta licencia pasarías las 10 horas de franquicia de 2026.' });
+  });
+
+  it('en contrato, las horas guardadas no cambian nada', () => {
+    const conHoras = { ...CONTRATO.estado, anios: CONTRATO.estado.anios.map((fila) => ({ ...fila, horas_franquicia: 21 })) };
+    assert.deepEqual(calcular(conHoras, A_HOY), calcular(CONTRATO.estado, A_HOY));
+    const avisos = (estado, hoy) => avisosDeVencimiento(calcular(estado, { hoy, feriados: SIN_FERIADOS }),
+      { hoy, feriados: SIN_FERIADOS, modalidad: estado.modalidad, ocupadas: estado.licencias });
+    for (const hoy of [HOY, '2026-12-01']) assert.deepEqual(avisos(conHoras, hoy), avisos(CONTRATO.estado, hoy));
+  });
+
+  it('validarAnio: las horas, si llegan, un entero de 1 a 42', () => {
+    const conHoras = (horas) => validarAnio(2026, { dias_vacaciones: 20, estudios: null, horas_franquicia: horas }, HOY);
+    assert.deepEqual(conHoras(21),
+      { datos: { anio: 2026, dias_vacaciones: 20, estudios: null, horas_franquicia: 21 }, error: null });
+    assert.equal(conHoras('21').datos.horas_franquicia, 21);
+    assert.equal(conHoras(1).error, null);
+    assert.equal(conHoras(42).error, null);
+    // Sin la clave (una pestaña con la página anterior), los datos de siempre
+    const { datos } = validarAnio(2026, { dias_vacaciones: 20, estudios: null }, HOY);
+    assert.deepEqual(datos, { anio: 2026, dias_vacaciones: 20, estudios: null });
+    assert.equal(Object.hasOwn(datos, 'horas_franquicia'), false);
+    // Un null que llega no es «no llegó»: no sirve
+    for (const mala of [0, 43, -1, 7.5, '', 'x', null, [], {}, true]) {
+      assert.deepEqual(conHoras(mala),
+        { datos: null, error: { campo: 'horas_franquicia', mensaje: 'Escribí un número entero de 1 a 42.' } }, String(mala));
+    }
+    // El orden: los días y los estudios antes
+    assert.equal(validarAnio(2026, { dias_vacaciones: 12, estudios: null, horas_franquicia: 0 }, HOY).error.campo,
+      'dias_vacaciones');
+    assert.equal(validarAnio(2026, { dias_vacaciones: 20, estudios: 'otro', horas_franquicia: 0 }, HOY).error.campo,
+      'estudios');
+  });
+
+  it('con una sola hora, en singular', () => {
+    const estado = {
+      ...conHorasDelAnio(1), saldos: PLANTA.estado.saldos.filter((saldo) => saldo.concepto !== 'franquicias')
+    };
+    assert.equal(evaluar(estado, franquicia(1)).vista.queda_texto, 'Te quedan 0 de 1 hora de franquicia.');
+    assert.equal(evaluar(estado, franquicia(2)).error.mensaje, 'Con esta licencia pasarías la hora de franquicia de 2026.');
+  });
+});
+
 describe('nada tira', () => {
   const raros = [undefined, null, '', 'x', 0, -3, 2.5, NaN, {}, [], new Date('2026-10-26T12:00:00Z')];
 
@@ -6136,6 +6290,9 @@ describe('nada tira', () => {
         esDiaEntero(valor);
         topeDe(valor, valor, valor);
         topeDe('estudios', valor, valor);
+        topeDe('franquicia', valor, valor);
+        topeDe('franquicia', 2026, [valor, { anio: 2026, horas_franquicia: valor }]);
+        validarAnio(2026, { dias_vacaciones: 20, estudios: null, horas_franquicia: valor }, HOY);
         usoDeLosTopes(valor, valor);
         usoDeLosTopes(PLANTA.estado, valor);
         usoDeLosTopes({ arranque: HOY, anios: valor, saldos: [valor], licencias: [valor, { tipo: 'medica', desde: valor }] });
@@ -7665,6 +7822,15 @@ describe('avisosDeVencimiento', () => {
       const hoy = '2026-12-01';
       assert.equal(avisosDeVencimiento(calcular(PLANTA.estado, { hoy, feriados: SIN_FERIADOS }),
         { hoy, feriados: SIN_FERIADOS, modalidad: 'contrato' }).some((aviso) => aviso.clave.startsWith('franquicia-')), false);
+    });
+
+    // Con las horas del año (spec 2026-12-18-planta-transitoria): 30 menos las 20 del saldo inicial
+    it('con otras horas de franquicia en el año, lo que queda de ellas', () => {
+      const conTreinta = {
+        ...conSaldo(20), anios: [{ anio: 2026, dias_vacaciones: 20, estudios: 'universitario', horas_franquicia: 30 }]
+      };
+      assert.deepEqual(franquicias('2026-12-01', conTreinta),
+        [{ clave: 'franquicia-2026', texto: 'Tenés 10 horas de franquicia: vencen el 31/12/2026.' }]);
     });
   });
 

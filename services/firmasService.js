@@ -7,16 +7,18 @@ const TEXTOS = [
   { campo: 'cargo', maximo: 200, etiqueta: 'El cargo de la firma' }
 ];
 
-// La firma de un usuario, o null. contratado: si es personal contratado (usuarios.vinculo = 'contrato'): las notas lo
-// presentan así (pedido del usuario el 16/10/2026). El cargo de la firma sigue siendo solo el cargo.
+// La firma de un usuario, o null. contratado: si es personal contratado (usuarios.vinculo = 'contrato'; pedido del usuario el
+// 16/10/2026); transitoria: si es personal de planta transitoria ('planta_transitoria', spec 2026-12-18-planta-transitoria).
+// Las notas presentan a cada uno con su renglón. El cargo de la firma sigue siendo solo el cargo.
 export const firmaDeUsuario = async (usuarioId, conexion = pool) => {
   if (!usuarioId) return null;
   const [[fila]] = await conexion.query(
-    `SELECT f.usuario_id, f.nombre, f.cargo, f.imagen, f.mime, (u.vinculo <=> 'contrato') AS contratado
+    `SELECT f.usuario_id, f.nombre, f.cargo, f.imagen, f.mime, (u.vinculo <=> 'contrato') AS contratado,
+            (u.vinculo <=> 'planta_transitoria') AS transitoria
      FROM usuarios_firmas f LEFT JOIN usuarios u ON u.id = f.usuario_id WHERE f.usuario_id = ?`,
     [usuarioId]
   );
-  return fila ? { ...fila, contratado: Number(fila.contratado) === 1 } : null;
+  return fila ? { ...fila, contratado: Number(fila.contratado) === 1, transitoria: Number(fila.transitoria) === 1 } : null;
 };
 
 // Los dos textos van al PDF: obligatorios, en NFC y sin caracteres que Helvetica no puede escribir

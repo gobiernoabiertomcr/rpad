@@ -183,6 +183,20 @@ describe('cambiosConCanal (spec 9.1 y Decisiones del plan 3)', () => {
     ]);
   });
 
+  // "Propuesto por" presenta también al personal de planta transitoria (spec 2026-12-18-planta-transitoria)
+  it('dice si quien propuso es personal contratado o de planta transitoria (usuarios.vinculo = contrato o planta_transitoria)', async () => {
+    await query("UPDATE usuarios SET vinculo = 'contrato' WHERE id = ?", [editor.id]);
+    await query("UPDATE usuarios SET vinculo = 'planta_transitoria' WHERE id = ?", [titular.id]);
+    await query("UPDATE usuarios SET vinculo = 'planta_permanente' WHERE id = ?", [auditor.id]);
+    await proponer(editor, { titulo: 'Del editor' });
+    await proponer(titular, { titulo: 'Del titular', creado: '2026-10-16 11:00:00' });
+    await proponer(auditor, { titulo: 'Del auditor', creado: '2026-10-16 12:00:00' });
+    const cambios = await servicio.cambiosConCanal('2026-10-19');
+    assert.deepEqual(cambios.map(c => [c.datos_nuevos.titulo, c.usuario_contratado, c.usuario_transitoria]), [
+      ['Del editor', true, false], ['Del titular', false, true], ['Del auditor', false, false]
+    ]);
+  });
+
   it('la antigüedad se mide con el reloj de la base: 61 minutos son 61 minutos, en UTC o en hora argentina', async () => {
     const id = await proponer(editor);
     await query('UPDATE cambios_pendientes SET created_at = NOW() - INTERVAL 61 MINUTE WHERE id = ?', [id]);

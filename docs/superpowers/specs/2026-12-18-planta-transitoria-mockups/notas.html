@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- MAQUETA (18/12/2026), spec 2026-12-18-planta-transitoria: las piezas de las notas armadas con renderHtml y htmlDeLaNota (main 388da2e) sobre una copia con el renglón de la planta transitoria. Personas inventadas -->
+    <title>Las notas con la planta transitoria - RPAD (maqueta)</title>
+    <meta name="description" content="Maqueta: la firma, «Propuesto por» y la nota de licencia de la planta transitoria">
+    <link rel="icon" type="image/png" href="img/icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/main.css?v=20261109">
+    <link rel="stylesheet" href="css/maqueta.css?v=1">
+    <style>
+        /* MAQUETA: las piezas, lado a lado (de 1000 px para abajo, una debajo de la otra) */
+        [hidden] { display: none !important; }
+        .mq-intro { max-width: 80ch; margin: 0 0 20px; color: var(--gray-600); }
+        .mq-pieza { margin: 0 0 32px; }
+        .mq-pieza h2 { margin: 0 0 4px; font-size: 1.15rem; }
+        .mq-ayuda { margin: 0 0 12px; max-width: 90ch; color: var(--gray-600); font-size: 0.92rem; }
+        .mq-lado { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+        @media (max-width: 1000px) { .mq-lado { grid-template-columns: 1fr; } }
+        .mq-caso { margin: 0; min-width: 0; }
+        .mq-caso figcaption { margin: 0 0 8px; font-weight: 700; }
+        .mq-caso figcaption span { margin-left: 6px; font-weight: 500; color: var(--gray-600); }
+        .mq-bajar { margin: 10px 0 0; text-align: center; }
+        .mq-bajar a { font-weight: 600; color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+        .mq-bajar a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+        .mq-nota { overflow-x: auto; padding: 20px; border: 1px solid var(--border-color); border-radius: 8px; background: #ffffff; font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.45; color: #000000; }
+        /* La hoja de la nota de licencia (las reglas de mi-espacio.html) */
+        .me-hoja { container-type: inline-size; aspect-ratio: 210 / 297; width: 100%; max-width: 560px; margin: 0 auto; background: #fff; box-shadow: 0 1px 3px rgba(26, 54, 93, 0.18), 0 6px 18px rgba(26, 54, 93, 0.08); color: #111; }
+        .me-hoja-texto { padding: 11.9cqw 14.29cqw; font: 1.848cqw/1.32 Arial, Helvetica, sans-serif; }
+        .me-hoja-texto p { margin: 0; min-height: 1.32em; }
+        .me-hoja-texto .derecha { text-align: right; }
+        .me-hoja-texto .sangria { text-indent: 5.95cqw; }
+        .me-hoja-texto .justificado { text-align: justify; }
+        .me-hoja-texto .sd { white-space: pre; }
+        .me-hoja-texto .firma { margin-left: 38.1cqw; text-align: center; }
+        .me-hoja-texto .chico { font-size: 0.82em; }
+        /* La muestra de Mi perfil (la letra de perfil.html) */
+        .mq-perfil-hoja { padding: 28px 20px; border: 1px solid var(--border-color); border-radius: 10px; background: #ffffff; text-align: center; color: #1f2933; }
+        .mq-perfil-muestra { max-width: 267px; margin: 0 auto; line-height: 1.4; }
+        .mq-perfil-nombre { font-size: 0.9375rem; font-weight: 700; }
+        .mq-perfil-cargo { font-size: 0.875rem; }
+        .mq-perfil-chico { font-size: 0.6875rem; }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-left">
+                <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Abrir el menú" aria-controls="sidebar" aria-expanded="false">
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <a href="index.html" class="header-marca">
+                    <img src="img/logo.png" alt="Municipalidad de Comodoro Rivadavia" class="header-logo">
+                    <span class="header-marca-texto">
+                        <span class="header-title">RPAD</span>
+                        <span class="header-subtitle">Registro Permanente de Actualización de Datasets</span>
+                    </span>
+                </a>
+            </div>
+            <nav class="header-nav" aria-label="Principal">
+                <a href="index.html">Inicio</a>
+                <a href="datasets.html">Datasets</a>
+                <a href="calendario.html">Calendario</a>
+                <a href="contacto.html">Contacto</a>
+            </nav>
+            <div class="header-right" id="header-actions">
+                <a href="login.html" class="btn btn-primary btn-sm"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" x2="3" y1="12" y2="12"/></svg> Ingresar</a>
+            </div>
+        </header>
+
+        <!-- Sidebar Overlay -->
+        <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar" aria-label="Menú">
+            <div class="sidebar-header">
+                <img src="img/logo-2025-blanco.png" alt="Municipalidad de Comodoro Rivadavia" class="sidebar-logo">
+            </div>
+            <nav class="sidebar-nav">
+                <div class="sidebar-section hidden" id="sidebarPrincipal">
+                    <div class="sidebar-section-title">Principal</div>
+                    <a href="index.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Inicio</span></a>
+                    <a href="datasets.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg><span>Datasets</span></a>
+                    <a href="calendario.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg><span>Calendario</span></a>
+                    <a href="contacto.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><span>Contacto</span></a>
+                </div>
+                <div class="sidebar-section hidden" id="sidebarAdmin">
+                    <div class="sidebar-section-title">Administración</div>
+                    <a href="admin.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg><span>Gestión de Datasets</span></a>
+                    <a href="correos.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg><span>Correos</span></a>
+                    <a href="configuracion.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span>Configuración</span></a>
+                </div>
+                <div class="sidebar-section hidden" id="sidebarTools">
+                    <div class="sidebar-section-title">Herramientas</div>
+                    <a href="reportes.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg><span>Métricas y Reportes</span></a>
+                    <a href="notas.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>Notas</span></a>
+                    <a href="proyectos.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M8 10v4"/><path d="M12 10v2"/><path d="M16 10v6"/></svg><span>Proyectos</span></a>
+                    <a href="seguimiento.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>Seguimiento</span></a>
+                    <a href="dato-quincena.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18h-5"/><path d="M18 14h-8"/><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="10" y="6" rx="1"/></svg><span>El dato de la quincena</span></a>
+                </div>
+                <div class="sidebar-section hidden" id="sidebarAccount">
+                    <div class="sidebar-section-title">Mi cuenta</div>
+                    <a href="perfil.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Mi Perfil</span></a>
+                    <a href="mi-espacio.html" class="sidebar-link"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg><span>Mi espacio</span></a>
+                </div>
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="mq-franja" role="note"><strong>Maqueta. Todos los nombres, fechas y números son inventados.</strong><span>Cada pieza la armó el código real de las notas, con el renglón nuevo sumado solo para la maqueta.</span><a class="mq-franja-volver" href="index.html">Volver a la portada de la maqueta</a></div>
+            <div class="page-header">
+                <h1 class="page-title"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg> Las notas con la planta transitoria</h1>
+            </div>
+            <p class="mq-intro">En cada pieza, a la izquierda, una persona de contrato, como sale hoy; a la derecha, la misma persona como planta transitoria. El renglón va en el mismo lugar y con la misma letra que el de contrato; solo cambia el texto.</p>
+
+            <section class="mq-pieza" aria-labelledby="mq-firma">
+                <h2 id="mq-firma">La firma de la persona autorizada, en una Nota Digital</h2>
+                <p class="mq-ayuda">Durante la licencia del titular, la nota sale con las dos firmas: a la izquierda, quien la presenta; a la derecha, el titular. Debajo, la leyenda. (En el PDF, con su letra de 8 puntos, el renglón entra en una línea.)</p>
+                <div class="mq-lado">
+                    <figure class="mq-caso">
+                        <figcaption>Contrato <span>como sale hoy</span></figcaption>
+                        <div class="mq-nota"><p style="margin:24px 0 0;"><b><u>DIRECCIÓN DE DATOS PÚBLICOS Y COMUNICACIÓN</u></b>, 15 de febrero de 2027.</p>
+<table cellspacing="0" cellpadding="0" style="width:100%;margin:32px 0 0;"><tr><td style="width:50%;text-align:center;vertical-align:top;"><b>Persona de Ejemplo</b><br><span style="font-size:11px">Personal contratado, cumpliendo funciones de</span><br><span style="font-size:14px">Analista de datos</span></td><td style="width:50%;text-align:center;vertical-align:top;"><b>Persona Titular</b><br><span style="font-size:14px">Titular de la Dirección de Datos Públicos y Comunicación</span></td></tr></table>
+<p style="margin:12px 0 0;font-size:12px;font-style:italic;text-align:justify;">Nota presentada por Persona de Ejemplo, personal contratado, cumpliendo funciones de Analista de datos, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Titular de la Dirección de Datos Públicos y Comunicación, del 15/02/2027 al 05/03/2027, conforme a la autorización conferida mediante Nota Digital N° 3/27.</p></div>
+                    </figure>
+                    <figure class="mq-caso mq-nuevo">
+                        <figcaption>Planta transitoria <span>lo nuevo</span></figcaption>
+                        <div class="mq-nota"><p style="margin:24px 0 0;"><b><u>DIRECCIÓN DE DATOS PÚBLICOS Y COMUNICACIÓN</u></b>, 15 de febrero de 2027.</p>
+<table cellspacing="0" cellpadding="0" style="width:100%;margin:32px 0 0;"><tr><td style="width:50%;text-align:center;vertical-align:top;"><b>Persona de Ejemplo</b><br><span style="font-size:11px">Personal de planta transitoria, cumpliendo funciones de</span><br><span style="font-size:14px">Analista de datos</span></td><td style="width:50%;text-align:center;vertical-align:top;"><b>Persona Titular</b><br><span style="font-size:14px">Titular de la Dirección de Datos Públicos y Comunicación</span></td></tr></table>
+<p style="margin:12px 0 0;font-size:12px;font-style:italic;text-align:justify;">Nota presentada por Persona de Ejemplo, personal de planta transitoria, cumpliendo funciones de Analista de datos, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Titular de la Dirección de Datos Públicos y Comunicación, del 15/02/2027 al 05/03/2027, conforme a la autorización conferida mediante Nota Digital N° 3/27.</p></div>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="mq-pieza" aria-labelledby="mq-propuesto">
+                <h2 id="mq-propuesto">«Propuesto por», en la nota de auditoría</h2>
+                <p class="mq-ayuda">La tabla de los cambios pendientes nombra a quien propuso cada cambio, con su cargo.</p>
+                <div class="mq-lado">
+                    <figure class="mq-caso">
+                        <figcaption>Contrato <span>como sale hoy</span></figcaption>
+                        <div class="mq-nota"><p style="margin:16px 0 6px;"><b>Cambios pendientes de auditoría</b></p><table cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:13px;margin:0 0 16px;"><tr><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Conjunto de datos</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Tipo de cambio</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Propuesto por</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Fecha de la propuesta</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Días hábiles pendiente</th></tr><tr><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Conjunto de datos de ejemplo</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Actualización</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Persona de Ejemplo, personal contratado, cumpliendo funciones de Analista de datos</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">11/02/2027</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">2</td></tr></table></div>
+                    </figure>
+                    <figure class="mq-caso mq-nuevo">
+                        <figcaption>Planta transitoria <span>lo nuevo</span></figcaption>
+                        <div class="mq-nota"><p style="margin:16px 0 6px;"><b>Cambios pendientes de auditoría</b></p><table cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:13px;margin:0 0 16px;"><tr><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Conjunto de datos</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Tipo de cambio</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Propuesto por</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Fecha de la propuesta</th><th style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;font-weight:bold;">Días hábiles pendiente</th></tr><tr><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Conjunto de datos de ejemplo</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Actualización</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">Persona de Ejemplo, personal de planta transitoria, cumpliendo funciones de Analista de datos</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">11/02/2027</td><td style="border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;">2</td></tr></table></div>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="mq-pieza" aria-labelledby="mq-autorizacion">
+                <h2 id="mq-autorizacion">La nota de autorización</h2>
+                <p class="mq-ayuda">El primer párrafo de la nota que el titular firma antes de su licencia (el de los avisos de la víspera dice lo mismo, empezando por «Asimismo, autorizo expresamente a…»).</p>
+                <div class="mq-lado">
+                    <figure class="mq-caso">
+                        <figcaption>Contrato <span>como sale hoy</span></figcaption>
+                        <div class="mq-nota"><p style="margin:0 0 12px;text-align:justify;">Por medio de la presente autorizo expresamente a Persona de Ejemplo, personal contratado, cumpliendo funciones de Analista de datos, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 15/02/2027 al 05/03/2027. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.</p></div>
+                    </figure>
+                    <figure class="mq-caso mq-nuevo">
+                        <figcaption>Planta transitoria <span>lo nuevo</span></figcaption>
+                        <div class="mq-nota"><p style="margin:0 0 12px;text-align:justify;">Por medio de la presente autorizo expresamente a Persona de Ejemplo, personal de planta transitoria, cumpliendo funciones de Analista de datos, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 15/02/2027 al 05/03/2027. Quede asimismo constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.</p></div>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="mq-pieza" aria-labelledby="mq-encargo">
+                <h2 id="mq-encargo">La nota de licencia en Word: «se encargará de las tareas»</h2>
+                <p class="mq-ayuda">La nota de licencia del titular, con la persona autorizada a cargo en Configuración → Licencias. Es la vista del segundo paso de «Cargar licencia»; debajo, el Word que arma el RPAD.</p>
+                <div class="mq-lado">
+                    <figure class="mq-caso">
+                        <figcaption>Contrato <span>como sale hoy</span></figcaption>
+                        <div class="me-hoja"><div class="me-hoja-texto"><p class="derecha">Comodoro Rivadavia, 10 de febrero de 2027</p><p></p><p></p><p>Al Señor Director General de</p><p>Modernización e Investigación Territorial</p><p class="sd">S               /               D</p><p></p><p>De mi mayor consideración:</p><p></p><p class="sangria justificado">Me dirijo a Ud. a fin de solicitarle tenga a bien autorizar el usufructo de catorce (14) días hábiles correspondientes a mi licencia anual ordinaria, a partir del día lunes 15 de febrero de 2027.</p><p></p><p class="sangria justificado">Asimismo, con el objetivo de mantener el correcto flujo de trabajo, durante mi licencia Persona de Ejemplo, personal contratado, cumpliendo funciones de Analista de datos, se encargará de las tareas de la Dirección a mi cargo.</p><p></p><p class="sangria">Sin otro particular, saludo a Ud. atentamente.</p><p></p><p></p><p></p><p></p><div class="firma"><p>______________________________</p><p>Persona Titular</p><p>Titular de la Dirección de Datos Públicos y Comunicación</p></div></div></div><p class="mq-bajar"><a href="word/titular-contrato.docx" download>Bajar el Word</a></p>
+                    </figure>
+                    <figure class="mq-caso mq-nuevo">
+                        <figcaption>Planta transitoria <span>lo nuevo</span></figcaption>
+                        <div class="me-hoja"><div class="me-hoja-texto"><p class="derecha">Comodoro Rivadavia, 10 de febrero de 2027</p><p></p><p></p><p>Al Señor Director General de</p><p>Modernización e Investigación Territorial</p><p class="sd">S               /               D</p><p></p><p>De mi mayor consideración:</p><p></p><p class="sangria justificado">Me dirijo a Ud. a fin de solicitarle tenga a bien autorizar el usufructo de catorce (14) días hábiles correspondientes a mi licencia anual ordinaria, a partir del día lunes 15 de febrero de 2027.</p><p></p><p class="sangria justificado">Asimismo, con el objetivo de mantener el correcto flujo de trabajo, durante mi licencia Persona de Ejemplo, personal de planta transitoria, cumpliendo funciones de Analista de datos, se encargará de las tareas de la Dirección a mi cargo.</p><p></p><p class="sangria">Sin otro particular, saludo a Ud. atentamente.</p><p></p><p></p><p></p><p></p><div class="firma"><p>______________________________</p><p>Persona Titular</p><p>Titular de la Dirección de Datos Públicos y Comunicación</p></div></div></div><p class="mq-bajar"><a href="word/titular-transitoria.docx" download>Bajar el Word</a></p>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="mq-pieza" aria-labelledby="mq-propia">
+                <h2 id="mq-propia">La nota de licencia en Word: la firma de quien la pide</h2>
+                <p class="mq-ayuda">La nota de licencia de la propia persona. En el Word (Arial 9) el renglón de la planta transitoria no entra en el ancho de la firma: va en dos líneas chicas. En la maqueta de Mi espacio se ve con «Word» en la lista de Licencias.</p>
+                <div class="mq-lado">
+                    <figure class="mq-caso">
+                        <figcaption>Contrato <span>como sale hoy</span></figcaption>
+                        <div class="me-hoja"><div class="me-hoja-texto"><p class="derecha">Comodoro Rivadavia, 1 de febrero de 2027</p><p></p><p></p><p>Al Señor Director General de</p><p>Modernización e Investigación Territorial</p><p class="sd">S               /               D</p><p></p><p>De mi mayor consideración:</p><p></p><p class="sangria justificado">Me dirijo a Ud. a fin de solicitarle tenga a bien autorizar el usufructo de cuatro (4) días hábiles correspondientes a mi licencia anual ordinaria, a partir del día lunes 22 de febrero de 2027.</p><p></p><p class="sangria">Sin otro particular, saludo a Ud. atentamente.</p><p></p><p></p><p></p><p></p><div class="firma"><p>______________________________</p><p>Persona de Ejemplo</p><p class="chico">Personal contratado, cumpliendo funciones de</p><p>Analista de datos</p></div></div></div><p class="mq-bajar"><a href="word/propia-contrato.docx" download>Bajar el Word</a></p>
+                    </figure>
+                    <figure class="mq-caso mq-nuevo">
+                        <figcaption>Planta transitoria <span>lo nuevo</span></figcaption>
+                        <div class="me-hoja"><div class="me-hoja-texto"><p class="derecha">Comodoro Rivadavia, 1 de febrero de 2027</p><p></p><p></p><p>Al Señor Director General de</p><p>Modernización e Investigación Territorial</p><p class="sd">S               /               D</p><p></p><p>De mi mayor consideración:</p><p></p><p class="sangria justificado">Me dirijo a Ud. a fin de solicitarle tenga a bien autorizar el usufructo de cuatro (4) días hábiles correspondientes a mi licencia anual ordinaria, a partir del día lunes 22 de febrero de 2027.</p><p></p><p class="sangria">Sin otro particular, saludo a Ud. atentamente.</p><p></p><p></p><p></p><p></p><div class="firma"><p>______________________________</p><p>Persona de Ejemplo</p><p class="chico">Personal de planta transitoria,</p><p class="chico">cumpliendo funciones de</p><p>Analista de datos</p></div></div></div><p class="mq-bajar"><a href="word/propia-transitoria.docx" download>Bajar el Word</a></p>
+                    </figure>
+                </div>
+            </section>
+
+            <section class="mq-pieza" aria-labelledby="mq-perfil">
+                <h2 id="mq-perfil">Mi perfil: «Así sale en las notas»</h2>
+                <p class="mq-ayuda">La vista previa de la firma en Mi perfil (esta muestra está imitada a mano, con la letra de perfil.html).</p>
+                <div class="mq-lado">
+                    <figure class="mq-caso">
+                        <figcaption>Contrato <span>como sale hoy</span></figcaption>
+                        <div class="mq-perfil-hoja"><div class="mq-perfil-muestra"><div class="mq-perfil-nombre">Persona de Ejemplo</div><div class="mq-perfil-chico">Personal contratado, cumpliendo funciones de</div><div class="mq-perfil-cargo">Analista de datos</div></div></div>
+                    </figure>
+                    <figure class="mq-caso mq-nuevo">
+                        <figcaption>Planta transitoria <span>lo nuevo</span></figcaption>
+                        <div class="mq-perfil-hoja"><div class="mq-perfil-muestra"><div class="mq-perfil-nombre">Persona de Ejemplo</div><div class="mq-perfil-chico">Personal de planta transitoria, cumpliendo funciones de</div><div class="mq-perfil-cargo">Analista de datos</div></div></div>
+                    </figure>
+                </div>
+            </section>
+
+            <!-- Footer -->
+            <footer class="footer">
+                <div class="footer-cuerpo">
+                    <div class="footer-marca">
+                        <img src="img/logo-2025-blanco.png" alt="Municipalidad de Comodoro Rivadavia" class="footer-logo">
+                        <p class="footer-direccion">Dirección de Datos Públicos y Comunicación</p>
+                        <p>D. G. de Modernización e Investigación Territorial<br>Subsecretaría de Modernización y Transparencia</p>
+                    </div>
+                    <div class="footer-columna">
+                        <h2 class="footer-titulo">El registro</h2>
+                        <ul>
+                            <li><a href="index.html">Inicio</a></li>
+                            <li><a href="datasets.html">Datasets</a></li>
+                            <li><a href="calendario.html">Calendario</a></li>
+                            <li><a href="contacto.html">Contacto</a></li>
+                        </ul>
+                    </div>
+                    <div class="footer-columna">
+                        <h2 class="footer-titulo">Datos abiertos</h2>
+                        <ul>
+                            <li><a href="https://datos.comodoro.gov.ar" target="_blank" rel="noopener">datos.comodoro.gov.ar</a></li>
+                            <li>Licencia CC BY-SA 4.0</li>
+                        </ul>
+                    </div>
+                    <div class="footer-columna">
+                        <h2 class="footer-titulo">Marco legal</h2>
+                        <ul>
+                            <li>Ordenanza N° 17.662/23, artículo 8°</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="footer-bottom">
+                    <span>© <span id="footer-anio">2026</span> Secretaría de Gobierno, Modernización y Transparencia. Municipalidad de Comodoro Rivadavia</span>
+                    <span>RPAD v2.0.0</span>
+                </div>
+            </footer>
+        </main>
+    </div>
+    </div>
+
+    <script src="js/config.js"></script>
+    <script src="js/auth.js?v=20261204"></script>
+    <script src="js/main.js?v=20261204"></script>
+    <script src="js/api.js?v=20261204"></script>
+    <script src="js/maqueta-sesion.js?v=1"></script>
+</body>
+</html>

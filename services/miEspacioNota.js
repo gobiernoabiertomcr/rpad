@@ -28,7 +28,7 @@
  */
 import { diasHabilesDe, diaDeLaSemana } from './feriadosReglas.js';
 import { esFechaIso, formatoCorto, formatoLargo, diasEntre } from './notasDigitalesCalendario.js';
-import { RENGLON_FIRMA_CONTRATADO, cargoEnTexto, escapeHtml } from './notasDigitalesContenido.js';
+import { marcasDelVinculo, renglonDeFirmaDe, cargoEnTexto, escapeHtml } from './notasDigitalesContenido.js';
 import {
   TIPOS_LICENCIA, MESES_HASTA_LAS_HORAS, mesMas, mesEnFrase, nombreDelMes, horasDeLaSalida, TIPOS_CON_RESTITUIBLES,
   horasAcumuladasDe, mesHorasDe
@@ -308,28 +308,32 @@ const restitucionDe = (restitucion) => {
   return fechas.length === 0 ? null : { anio: restitucion.anio, fechas, durante };
 };
 
-// La firma, de arriba abajo: el nombre, en un contratado el renglón chico del personal contratado (como en las Notas
-// Digitales) y el cargo. Sin cargo, solo el nombre: «cumpliendo funciones de» necesita un cargo. Sin vínculo, como planta
+// La firma, de arriba abajo: el nombre, el renglón chico de un contratado o de la planta transitoria (el de las Notas
+// Digitales: `renglonDeFirmaDe` con las marcas del vínculo) y el cargo. Sin cargo, solo el nombre, con cualquier vínculo:
+// «cumpliendo funciones de» necesita un cargo. Sin vínculo, como planta. En el Word el renglón es un párrafo más; el de la planta
+// transitoria, más ancho que la firma, Word lo parte solo en dos líneas (decisión del usuario, 18/12/2026)
 const firmaDe = ({ nombre, cargo, vinculo }) => {
   if (!cargo) return [{ texto: nombre, chico: false }];
+  const renglon = renglonDeFirmaDe(marcasDelVinculo(vinculo));
   return [
     { texto: nombre, chico: false },
-    ...(vinculo === 'contrato' ? [{ texto: RENGLON_FIRMA_CONTRATADO, chico: true }] : []),
+    ...(renglon ? [{ texto: renglon, chico: true }] : []),
     { texto: cargo, chico: false }
   ];
 };
 
 // El párrafo de quien se encarga de las tareas: `encargo` = { nombre, cargo, vinculo }, la persona a cargo de la licencia en
-// Configuración. El cargo de un contratado, como en las Notas Digitales (`cargoEnTexto`); sin cargo, solo el nombre y sin comas
-// («cumpliendo funciones de» necesita un cargo). «se encargará» es neutro: el sistema no sabe el género. Sin persona, o con una
-// que no sirve (no es un objeto, o sin nombre), null: la nota sale sin el párrafo
+// Configuración. El cargo de un contratado o de la planta transitoria, como en las Notas Digitales (`cargoEnTexto` con las
+// marcas del vínculo); sin cargo, solo el nombre y sin comas («cumpliendo funciones de» necesita un cargo). «se encargará» es
+// neutro: el sistema no sabe el género. Sin persona, o con una que no sirve (no es un objeto, o sin nombre), null: la nota sale
+// sin el párrafo
 const textoDelEncargo = (encargo) => {
   if (!esObjeto(encargo)) return null;
   const nombre = textoDe(encargo.nombre);
   if (!nombre) return null;
   const cargo = textoDe(encargo.cargo);
   if (!cargo) return `${ASIMISMO}${nombre} ${LAS_TAREAS}`;
-  return `${ASIMISMO}${nombre}, ${cargoEnTexto({ cargo, contratado: encargo.vinculo === 'contrato' })}, ${LAS_TAREAS}`;
+  return `${ASIMISMO}${nombre}, ${cargoEnTexto({ cargo, ...marcasDelVinculo(encargo.vinculo) })}, ${LAS_TAREAS}`;
 };
 
 // La nota armada, con lo fijo, el cuerpo (lo que sigue a PIDO), el párrafo de quien se encarga de las tareas (o null) y el

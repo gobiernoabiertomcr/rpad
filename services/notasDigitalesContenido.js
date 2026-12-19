@@ -87,29 +87,57 @@ export const AVISO_ADJUNTO = { conAnexo: 'SE ADJUNTAN NOTA Y ANEXO EN PDF', solo
 // Seguimiento (spec 2026-10-20-requiere-nota-y-anexo-reiteracion, 2.3)
 const ANEXO_DE = { aviso: 'reporte', reiteracion: 'seguimiento' };
 
-// Personal contratado (usuarios.vinculo = 'contrato', sin designación formal; pedido del usuario el 16/10/2026): en la firma,
-// un renglón más chico entre el nombre y el cargo; dentro de los párrafos, en minúscula. Quien no es contratado (o no tiene
-// el dato) sale como siempre. La palabra es neutra: el sistema no infiere el género.
+// Dos renglones propios del vínculo, con el mismo lugar y la misma letra: el del personal contratado (usuarios.vinculo =
+// 'contrato', sin designación formal; pedido del usuario el 16/10/2026) y el del personal de planta transitoria
+// ('planta_transitoria', spec 2026-12-18-planta-transitoria). En la firma, un renglón más chico entre el nombre y el cargo;
+// dentro de los párrafos, en minúscula. Quien no tiene ninguno de los dos vínculos (o no tiene el dato) sale como siempre.
+// La palabra es neutra: el sistema no infiere el género.
 export const RENGLON_FIRMA_CONTRATADO = 'Personal contratado, cumpliendo funciones de';
-const CONTRATADO_EN_TEXTO = 'personal contratado, cumpliendo funciones de';
+export const RENGLON_FIRMA_TRANSITORIA = 'Personal de planta transitoria, cumpliendo funciones de';
 
-// El cargo de una persona como se nombra dentro de un párrafo
-export const cargoEnTexto = ({ cargo, contratado }) => (contratado ? `${CONTRATADO_EN_TEXTO} ${cargo}` : cargo);
+// Las dos marcas que viajan con una persona (contratado y transitoria), del vínculo de usuarios.vinculo: cualquier otro valor,
+// o ninguno, las deja en false. Las consultas de las notas las leen en SQL (firmasService, auditoriaService); esto es para
+// quien ya tiene el vínculo (la nota de licencia, services/miEspacioNota.js). Mi perfil no puede importarlo (perfil.js es del
+// navegador): compara el vínculo por su cuenta y copia los dos renglones, atados por tests de paridad
+export const marcasDelVinculo = (vinculo) => ({ contratado: vinculo === 'contrato', transitoria: vinculo === 'planta_transitoria' });
 
-// Los renglones de una firma, en orden: el nombre, el renglón del personal contratado y el cargo. Los dibujan el HTML, el
-// texto y el PDF; cada renglón dice cuál es (tipo) y cada uno elige su letra: el nombre en negrita, el cargo un punto menos y
-// el renglón del personal contratado, el más chico (pedido del usuario el 21/10/2026).
-export const renglonesDeFirma = ({ nombre, cargo, contratado }) => [
-  { texto: nombre, tipo: 'nombre' },
-  ...(contratado ? [{ texto: RENGLON_FIRMA_CONTRATADO, tipo: 'contratado' }] : []),
-  { texto: cargo, tipo: 'cargo' }
-];
+// El renglón de una persona según sus marcas: el de contrato, el de la planta transitoria o null. Con las dos (el vínculo es
+// uno, así que no pasa), el de contrato
+export const renglonDeFirmaDe = ({ contratado, transitoria }) => {
+  if (contratado) return RENGLON_FIRMA_CONTRATADO;
+  if (transitoria) return RENGLON_FIRMA_TRANSITORIA;
+  return null;
+};
+
+// La frase de un párrafo es el renglón con la inicial en minúscula
+const enTexto = (renglon) => renglon[0].toLowerCase() + renglon.slice(1);
+
+// El cargo de una persona como se nombra dentro de un párrafo: con el renglón del personal contratado o el de planta
+// transitoria, en minúscula, antes del cargo; sin ninguno, el cargo solo
+export const cargoEnTexto = ({ cargo, contratado, transitoria }) => {
+  const renglon = renglonDeFirmaDe({ contratado, transitoria });
+  return renglon ? `${enTexto(renglon)} ${cargo}` : cargo;
+};
+
+// Los renglones de una firma, en orden: el nombre, el renglón del vínculo (personal contratado o de planta transitoria) y el
+// cargo. Los dibujan el HTML, el texto y el PDF; cada renglón dice cuál es (tipo) y cada uno elige su letra: el nombre en
+// negrita, el cargo un punto menos y el del vínculo, el más chico (pedido del usuario el 21/10/2026). Los dos renglones del
+// vínculo llevan tipo 'contratado': el tipo elige la letra (LETRA_FIRMA del PDF, RENGLON_FIRMA_HTML), que es la misma para
+// los dos; no es el vínculo.
+export const renglonesDeFirma = ({ nombre, cargo, contratado, transitoria }) => {
+  const renglon = renglonDeFirmaDe({ contratado, transitoria });
+  return [
+    { texto: nombre, tipo: 'nombre' },
+    ...(renglon ? [{ texto: renglon, tipo: 'contratado' }] : []),
+    { texto: cargo, tipo: 'cargo' }
+  ];
+};
 
 // Autorización para presentar las notas durante la licencia del firmante (spec 2026-10-15-dias-habiles-licencias-auditoria, 7.2).
-// a: { nombre, cargo, contratado, desde, hasta } de la persona autorizada y la licencia
+// a: { nombre, cargo, contratado, transitoria, desde, hasta } de la persona autorizada y la licencia
 // La redacción es del usuario, palabra por palabra (05/12/2026): sin «en mi nombre» ni «a cargo de la Dirección», porque la persona
-// autorizada no actúa como el titular y un contratado no puede quedar a cargo de una Dirección; sí deja constancia de que se encarga
-// de la continuidad de las tareas (docs/temas/notas-digitales.md)
+// autorizada no actúa como el titular y ni el personal contratado ni el de planta transitoria pueden quedar a cargo de una
+// Dirección; sí deja constancia de que se encarga de la continuidad de las tareas (docs/temas/notas-digitales.md)
 const periodoLicencia = ({ desde, hasta }) => `del ${formatoCorto(desde)} al ${formatoCorto(hasta)}`;
 const PARRAFO_AUTORIZACION = (a) => `Asimismo, autorizo expresamente a ${a.nombre}, ${cargoEnTexto(a)}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, ${periodoLicencia(a)}. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.`;
 
@@ -157,15 +185,19 @@ export const textoLeyendaAutorizacion = ({ presentante, titular, nota, licencia 
   `Nota presentada por ${presentante.nombre}, ${cargoEnTexto(presentante)}, a cargo de la presentación de las Notas Digitales durante la licencia de `
   + `${titular.nombre}, ${cargoEnTexto(titular)}, ${periodoLicencia(licencia)}, conforme a la autorización conferida mediante Nota Digital N° ${textoNumero(nota)}.`;
 
-// La firma de la nota: la del titular (o la de la configuración, sin firmante elegido: nunca de personal contratado) y,
-// durante su licencia con autorización, la de quien la presenta con la leyenda (spec 2026-10-15, 7.2). Cada una dice si es
-// de personal contratado.
+// La firma de la nota: la del titular (o la de la configuración, sin firmante elegido: nunca de personal contratado ni de
+// planta transitoria) y, durante su licencia con autorización, la de quien la presenta con la leyenda (spec 2026-10-15, 7.2).
+// Cada una dice si es de personal contratado o de planta transitoria.
 const firmaDeLaNota = (firma, config) => ({
   nombre: firma?.titular?.nombre ?? config?.firma_nombre ?? '',
   cargo: firma?.titular?.cargo ?? config?.firma_cargo ?? '',
   contratado: Boolean(firma?.titular?.contratado),
+  transitoria: Boolean(firma?.titular?.transitoria),
   presentante: firma?.presentante
-    ? { nombre: firma.presentante.nombre, cargo: firma.presentante.cargo, contratado: Boolean(firma.presentante.contratado) }
+    ? {
+      nombre: firma.presentante.nombre, cargo: firma.presentante.cargo,
+      contratado: Boolean(firma.presentante.contratado), transitoria: Boolean(firma.presentante.transitoria)
+    }
     : null,
   leyenda: firma?.presentante ? firma.leyenda ?? null : null
 });
@@ -499,12 +531,15 @@ const tituloDelCambio = (cambio) =>
 const filaSimple = (valores) => ({ valores, url: null, antecedente: null, informadoAnterior: null });
 
 // Fila de las tablas de nuevos y reiterados (spec 10.3, punto 3). "Propuesto por": el nombre y, si tiene, el cargo (con
-// "personal contratado, cumpliendo funciones de" si quien propuso es contratado). "Días hábiles pendiente": el que trae el
+// "personal contratado, cumpliendo funciones de" o "personal de planta transitoria, cumpliendo funciones de", según su
+// vínculo: usuario_contratado y usuario_transitoria de auditoriaService.cambiosConCanal). "Días hábiles pendiente": el que trae el
 // cambio, calculado con el calendario de la corrida (auditoriaService.seleccionarParaAuditoria), así el contenido sigue puro;
 // sin él, con los 9 fijos (los cambios de ejemplo de la vista previa y la prueba también lo traen: ejemploAuditoria)
 const filaDeCambio = (cambio, fecha, conSolicitud) => {
   const proponente = cambio.usuario_cargo
-    ? `${cambio.usuario_nombre}, ${cargoEnTexto({ cargo: cambio.usuario_cargo, contratado: cambio.usuario_contratado })}`
+    ? `${cambio.usuario_nombre}, ${cargoEnTexto({
+      cargo: cambio.usuario_cargo, contratado: cambio.usuario_contratado, transitoria: cambio.usuario_transitoria
+    })}`
     : cambio.usuario_nombre;
   const diasPendiente = cambio.dias_habiles_pendiente ?? CALENDARIO_FIJO.diasHabilesTranscurridos(cambio.fecha_propuesta, fecha);
   const valores = [
@@ -683,7 +718,7 @@ export const construirAnexo = ({ numero = null, anio = null, esPrueba = false, f
 const ESTILO_CELDA = 'border:1px solid #000000;padding:5px 6px;vertical-align:top;text-align:left;';
 
 // Los renglones de una firma, uno por línea: el nombre en negrita, en los 15px de la nota; el cargo, en 14px, y el del
-// personal contratado, en 11px (pedido del usuario el 21/10/2026)
+// vínculo (personal contratado o de planta transitoria: los dos son tipo 'contratado'), en 11px (pedido del usuario el 21/10/2026)
 const RENGLON_FIRMA_HTML = {
   nombre: (texto) => `<b>${texto}</b>`,
   contratado: (texto) => `<span style="font-size:11px">${texto}</span>`,

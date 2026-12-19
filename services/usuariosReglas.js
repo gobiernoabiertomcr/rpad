@@ -1,7 +1,8 @@
 // Reglas de usuarios y roles (spec 2026-10-15-usuarios-superadmin): funciones puras, sin base de datos
 
 export const ROLES_ASIGNABLES = ['admin', 'editor', 'colaborador', 'lector'];
-export const VINCULOS = ['planta_permanente', 'planta_politica', 'contrato'];
+// En el orden del enum de usuarios.vinculo (la planta transitoria, al final: spec 2026-12-18-planta-transitoria)
+export const VINCULOS = ['planta_permanente', 'planta_politica', 'contrato', 'planta_transitoria'];
 export const MINIMO_APROBADORES = 2;
 export const TEXTO_ROL = {
   superadmin: 'Superadmin', admin: 'Administrador', editor: 'Editor', colaborador: 'Colaborador', lector: 'Lector'
