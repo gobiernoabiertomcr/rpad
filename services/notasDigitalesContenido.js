@@ -194,11 +194,12 @@ export const textoNumero = ({ numero, anio, esPrueba = false }) => {
   return `${numero}/${String(anio).slice(-2)}`;
 };
 
-// Leyenda de una nota presentada por la persona autorizada (spec 2026-10-15, 7.2): cita la nota de autorización. Sin «en nombre
-// de», con el período antes de «conforme» (redacción del usuario, 05/12/2026)
+// Leyenda de una nota presentada por la persona autorizada (spec 2026-10-15, 7.2): cita la nota de autorización y dice, con las palabras
+// de ella, que se encarga de la continuidad de las tareas: no solo presenta las notas. Sin «en nombre de» ni «a cargo», como la
+// autorización (arriba): no está a cargo formalmente (redacción del usuario, 21/12/2026)
 export const textoLeyendaAutorizacion = ({ presentante, titular, nota, licencia }) =>
-  `Nota presentada por ${presentante.nombre}, ${cargoEnTexto(presentante)}, a cargo de la presentación de las Notas Digitales durante la licencia de `
-  + `${titular.nombre}, ${cargoEnTexto(titular)}, ${periodoLicencia(licencia)}, conforme a la autorización conferida mediante Nota Digital N° ${textoNumero(nota)}.`;
+  `Nota presentada por ${presentante.nombre}, ${cargoEnTexto(presentante)}, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de `
+  + `${titular.nombre}, ${cargoEnTexto(titular)}, ${periodoLicencia(licencia)}, conforme a la autorización de la Nota Digital N° ${textoNumero(nota)}.`;
 
 // La firma de la nota: la del titular (o la de la configuración, sin firmante elegido: nunca de personal contratado ni de
 // planta transitoria) y, durante su licencia con autorización, la de quien la presenta con la leyenda (spec 2026-10-15, 7.2).

@@ -1009,7 +1009,7 @@ describe('textos del 15/10/2026', () => {
 
 const AUTORIZADA = { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', desde: '2026-11-26', hasta: '2027-01-14' };
 const PARRAFO_AUTORIZACION = 'Asimismo, autorizo expresamente a Persona Autorizada, Cargo Autorizado, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, del 26/11/2026 al 14/01/2027. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.';
-const LEYENDA = 'Nota presentada por Persona Autorizada, Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+const LEYENDA = 'Nota presentada por Persona Autorizada, Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
 
 describe('firma con autorización (spec 2026-10-15-dias-habiles-licencias-auditoria, 7.2)', () => {
   const firma = {
@@ -1038,7 +1038,7 @@ describe('firma con autorización (spec 2026-10-15-dias-habiles-licencias-audito
     const izquierda = html.indexOf('<b>Persona &lt;b&gt;Autorizada&lt;/b&gt;</b><br><span style="font-size:14px">Cargo Autorizado</span>');
     const derecha = html.indexOf('<b>Persona Titular</b><br><span style="font-size:14px">Cargo Titular</span>');
     assert.ok(izquierda > 0 && derecha > izquierda, 'quien presenta va antes (a la izquierda) que el titular');
-    assert.ok(html.includes('conforme a la autorización conferida mediante Nota Digital N° 15/26'));
+    assert.ok(html.includes('conforme a la autorización de la Nota Digital N° 15/26'));
   });
 
   // (desde el 21/10/2026, a pedido del usuario, el nombre va en negrita y el cargo en 14px)
@@ -1707,7 +1707,7 @@ describe('nota de auditoría (spec 2026-10-15-dias-habiles-licencias-auditoria, 
   it('presentada por la persona autorizada: las dos firmas y la leyenda (spec 7.2)', () => {
     const firma = {
       titular: { nombre: 'Firma Titular', cargo: 'Director' }, presentante: { nombre: 'Firma Autorizada', cargo: 'Coordinadora' },
-      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, a cargo de la presentación de las Notas Digitales durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización conferida mediante Nota Digital N° 3/26.'
+      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización de la Nota Digital N° 3/26.'
     };
     const html = renderHtml(auditoria({ firma }));
     assert.ok(html.includes(firma.leyenda));
@@ -1730,7 +1730,7 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
   const RENGLON = 'Personal contratado, cumpliendo funciones de';
   const titular = (contratado = false) => ({ nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado });
   const autorizada = (contratado = false) => ({ nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado });
-  const LEYENDA_CONTRATADA = 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+  const LEYENDA_CONTRATADA = 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
   const dosFirmas = (presentante, deTitular = titular()) => ({ titular: deTitular, presentante, leyenda: LEYENDA_CONTRATADA });
 
   it('cargoEnTexto: "personal contratado, cumpliendo funciones de {cargo}" solo para quien es contratado', () => {
@@ -1744,7 +1744,7 @@ describe('personal contratado (pedido del usuario el 16/10/2026)', () => {
     assert.equal(leyenda(autorizada(true), titular()), LEYENDA_CONTRATADA);
     assert.equal(leyenda(autorizada(false), titular()), LEYENDA);
     assert.equal(leyenda(autorizada(true), titular(true)),
-      'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, personal contratado, cumpliendo funciones de Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.');
+      'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, personal contratado, cumpliendo funciones de Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.');
   });
 
   it('párrafo de autorización de los avisos de la víspera', () => {
@@ -1799,7 +1799,7 @@ describe('personal de planta transitoria (spec 2026-12-18-planta-transitoria)', 
   const RENGLON = 'Personal de planta transitoria, cumpliendo funciones de';
   const titular = (transitoria = false) => ({ nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria });
   const autorizada = (transitoria = false) => ({ nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', transitoria });
-  const LEYENDA_TRANSITORIA = 'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+  const LEYENDA_TRANSITORIA = 'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
   const dosFirmas = (presentante, deTitular = titular()) => ({ titular: deTitular, presentante, leyenda: LEYENDA_TRANSITORIA });
   const minuscula = (texto) => texto[0].toLowerCase() + texto.slice(1);
 
@@ -1844,7 +1844,7 @@ describe('personal de planta transitoria (spec 2026-12-18-planta-transitoria)', 
     const leyenda = (presentante, deTitular) => textoLeyendaAutorizacion({ presentante, titular: deTitular, nota: { numero: 15, anio: 2026 }, licencia: AUTORIZADA });
     assert.equal(leyenda(autorizada(true), titular()), LEYENDA_TRANSITORIA);
     assert.equal(leyenda(autorizada(true), titular(true)),
-      'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, personal de planta transitoria, cumpliendo funciones de Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.');
+      'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, personal de planta transitoria, cumpliendo funciones de Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.');
   });
 
   it('párrafo de autorización de los avisos de la víspera y texto de la nota de autorización', () => {

@@ -257,7 +257,7 @@ describe('licencia con autorizado (spec 7.2)', () => {
     const [reiteracion] = (await notas()).filter(n => n.tipo === 'reiteracion' && n.fecha === '2027-01-04');
     assert.equal(reiteracion.firmante_id, titular.id);
     assert.equal(reiteracion.presentada_por_id, autorizado.id);
-    assert.ok(reiteracion.html.includes(`Nota presentada por Firma admin, Cargo admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° ${autorizacion.numero}/26.`));
+    assert.ok(reiteracion.html.includes(`Nota presentada por Firma admin, Cargo admin, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° ${autorizacion.numero}/26.`));
     const ultima = lineasPorHoja(reiteracion.pdf).at(-1).join(' ');
     assert.ok(ultima.includes('Firma admin') && ultima.includes('Firma superadmin'));
   });
@@ -273,7 +273,7 @@ describe('licencia con autorizado (spec 7.2)', () => {
     assert.equal(await notaDeAutorizacionDe(licenciaId), autorizacion.id);
     assert.equal(aviso.tipo, 'aviso');
     assert.equal(aviso.presentada_por_id, autorizado.id);
-    assert.ok(aviso.html.includes(`del 26/10/2026 al 13/11/2026, conforme a la autorización conferida mediante Nota Digital N° ${autorizacion.numero}/26.`));
+    assert.ok(aviso.html.includes(`del 26/10/2026 al 13/11/2026, conforme a la autorización de la Nota Digital N° ${autorizacion.numero}/26.`));
     assert.ok(!aviso.html.includes('Asimismo'), 'el aviso de un día de licencia no repite el párrafo');
   });
 
@@ -336,7 +336,7 @@ describe('aviso en su fecha con persona autorizada (spec 7.6), licencia del 10/1
     assert.equal(enSuFecha.firmante_id, titular.id);
     assert.equal(enSuFecha.presentada_por_id, autorizado.id);
     assert.equal(enSuFecha.asunto, asuntoExterno(enSuFecha.numero), 'el asunto lleva el mes de la nota, no el rango de vencimientos');
-    assert.ok(enSuFecha.html.includes(`Nota presentada por Firma admin, Cargo admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 10/12/2026 al 08/01/2027, conforme a la autorización conferida mediante Nota Digital N° ${anticipado.numero}/26.`));
+    assert.ok(enSuFecha.html.includes(`Nota presentada por Firma admin, Cargo admin, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 10/12/2026 al 08/01/2027, conforme a la autorización de la Nota Digital N° ${anticipado.numero}/26.`));
     const adelanto = `Este pedido ya se había adelantado por Nota Digital N° ${anticipado.numero}/26 del 09/12/2026.`;
     assert.ok(enSuFecha.html.includes(adelanto));
     assert.ok(enSuFecha.html.indexOf(adelanto) < enSuFecha.html.indexOf('<table'), 'el párrafo va antes de las tablas');
@@ -363,7 +363,7 @@ describe('aviso en su fecha con persona autorizada (spec 7.6), licencia del 10/1
 
     assert.deepEqual([vista.fecha, vista.motivo, vista.cantidad, vista.ejemplo], ['2026-12-22', null, 1, false]);
     assert.ok(vista.html.includes(`Este pedido ya se había adelantado por Nota Digital N° ${anticipado.numero}/26 del 09/12/2026.`));
-    assert.ok(vista.html.includes(`Nota presentada por Firma admin, Cargo admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 10/12/2026 al 08/01/2027, conforme a la autorización conferida mediante Nota Digital N° ${anticipado.numero}/26.`));
+    assert.ok(vista.html.includes(`Nota presentada por Firma admin, Cargo admin, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 10/12/2026 al 08/01/2027, conforme a la autorización de la Nota Digital N° ${anticipado.numero}/26.`));
     assert.equal(vista.asunto, asuntoExterno(0).replace('N° 0/26', 'N° XX'), 'el asunto lleva el mes de la nota, no el rango de vencimientos');
     assert.ok(!vista.html.includes('Asimismo'), 'no repite el párrafo de autorización');
     assert.equal((await notas()).length, 1, 'la vista previa no genera nada');
@@ -963,7 +963,7 @@ describe('persona autorizada contratada (pedido del usuario el 16/10/2026)', () 
     await correr('2027-01-04');
     const [reiteracion] = (await notas()).filter(n => n.tipo === 'reiteracion' && n.fecha === '2027-01-04');
     assert.equal(reiteracion.presentada_por_id, autorizado.id);
-    assert.ok(reiteracion.html.includes(`Nota presentada por ${CONTRATADA}, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° ${autorizacion.numero}/26.`));
+    assert.ok(reiteracion.html.includes(`Nota presentada por ${CONTRATADA}, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° ${autorizacion.numero}/26.`));
     assert.ok(reiteracion.html.includes(`><b>Firma admin</b><br><span style="font-size:11px">${RENGLON}</span><br><span style="font-size:14px">Cargo admin</span></td>`));
     assert.ok(reiteracion.html.includes('><b>Firma superadmin</b><br><span style="font-size:14px">Cargo superadmin</span></td>'));
     assert.ok(lineasPorHoja(reiteracion.pdf).at(-1).includes(RENGLON));
@@ -1012,7 +1012,7 @@ describe('persona autorizada de planta transitoria (spec 2026-12-18-planta-trans
     await correr('2027-01-04');
     const [reiteracion] = (await notas()).filter(n => n.tipo === 'reiteracion' && n.fecha === '2027-01-04');
     assert.equal(reiteracion.presentada_por_id, autorizado.id);
-    assert.ok(reiteracion.html.includes(`Nota presentada por ${TRANSITORIA}, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° ${autorizacion.numero}/26.`));
+    assert.ok(reiteracion.html.includes(`Nota presentada por ${TRANSITORIA}, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° ${autorizacion.numero}/26.`));
     assert.ok(reiteracion.html.includes(`><b>Firma admin</b><br><span style="font-size:11px">${RENGLON}</span><br><span style="font-size:14px">Cargo admin</span></td>`));
     assert.ok(reiteracion.html.includes('><b>Firma superadmin</b><br><span style="font-size:14px">Cargo superadmin</span></td>'));
     assert.ok(lineasPorHoja(reiteracion.pdf).at(-1).includes(RENGLON));
@@ -1143,7 +1143,7 @@ describe('persona autorizada con una licencia que se superpone en parte (del 22/
     const [reiteracion] = del04;
     assert.equal(reiteracion.firmante_id, titular.id);
     assert.equal(reiteracion.presentada_por_id, autorizado.id);
-    assert.ok(reiteracion.html.includes(`Nota presentada por Firma admin, Cargo admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 01/03/2027 al 31/03/2027, conforme a la autorización conferida mediante Nota Digital N° ${autorizaciones[0].numero}/27.`));
+    assert.ok(reiteracion.html.includes(`Nota presentada por Firma admin, Cargo admin, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 01/03/2027 al 31/03/2027, conforme a la autorización de la Nota Digital N° ${autorizaciones[0].numero}/27.`));
     const ultima = lineasPorHoja(reiteracion.pdf).at(-1).join(' ');
     assert.ok(ultima.includes('Firma admin') && ultima.includes('Firma superadmin'));
   });
@@ -1243,7 +1243,7 @@ describe('persona autorizada con una licencia que se superpone en parte (del 22/
     assert.equal(demas.length, 0);
     assert.equal(reiteracion.tipo, 'reiteracion');
     assert.equal(reiteracion.presentada_por_id, autorizado.id);
-    assert.ok(reiteracion.html.includes(`Nota presentada por ${CONTRATADA}, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 01/03/2027 al 31/03/2027, conforme a la autorización conferida mediante Nota Digital N° ${aviso.numero}/27.`));
+    assert.ok(reiteracion.html.includes(`Nota presentada por ${CONTRATADA}, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 01/03/2027 al 31/03/2027, conforme a la autorización de la Nota Digital N° ${aviso.numero}/27.`));
     assert.ok(reiteracion.html.includes(`><b>Firma admin</b><br><span style="font-size:11px">${RENGLON}</span><br><span style="font-size:14px">Cargo admin</span></td>`));
     // En el PDF, el renglón chico va en su firma, entre su nombre y su cargo, más chico que el cargo
     const ultima = textosPorHoja(reiteracion.pdf).at(-1);
@@ -1670,7 +1670,7 @@ describe('vista previa y prueba de Correos: la nota como saldría (spec 7.7)', (
     // El 01/01 es feriado y el 02 y 03 son fin de semana: vuelve el lunes 04/01
     assert.deepEqual([vista.fecha, vista.motivo], ['2027-01-04', 'la persona autorizada está de licencia']);
     // Sale presentada por ella
-    assert.ok(vista.html.includes('Nota presentada por Firma admin, Cargo admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin'));
+    assert.ok(vista.html.includes('Nota presentada por Firma admin, Cargo admin, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin'));
   });
 
   it('con la persona autorizada de licencia todos los días de la del titular muestra la vuelta del titular', async () => {
@@ -1785,7 +1785,7 @@ describe('vista previa y prueba de Correos: la nota como saldría (spec 7.7)', (
     // La persona autorizada se carga con la licencia en curso
     await query("UPDATE usuarios_licencias SET autorizado_id = ?, autorizado_at = '2026-11-01 10:00:00' WHERE id = ?", [autorizado.id, licenciaId]);
 
-    const leyenda = 'Nota presentada por Firma admin, Cargo admin, a cargo de la presentación de las Notas Digitales durante la licencia de Firma superadmin, Cargo superadmin, del 26/10/2026 al 13/11/2026, conforme a la autorización conferida mediante Nota Digital N° XX.';
+    const leyenda = 'Nota presentada por Firma admin, Cargo admin, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma superadmin, Cargo superadmin, del 26/10/2026 al 13/11/2026, conforme a la autorización de la Nota Digital N° XX.';
     const vista = await motor.previewNota({ tipo: 'aviso', gestion: 'interna', hoy: '2026-11-02' });
     assert.deepEqual([vista.fecha, vista.motivo, vista.cantidad], ['2026-11-02', null, 1]);
     assert.ok(vista.html.includes(leyenda), 'la leyenda cita la nota de autorización que todavía no salió');
@@ -1793,7 +1793,7 @@ describe('vista previa y prueba de Correos: la nota como saldría (spec 7.7)', (
     for (const tipo of ['reiteracion', 'auditoria']) {
       assert.ok((await motor.previewNota({ tipo, gestion: 'interna', hoy: '2026-11-02' })).html.includes(leyenda), tipo);
     }
-    assert.ok(lineasPorHoja(await motor.previewPdf({ tipo: 'aviso', gestion: 'interna', hoy: '2026-11-02' })).flat().join(' ').includes('del 26/10/2026 al 13/11/2026, conforme a la autorización conferida mediante Nota Digital N° XX.'));
+    assert.ok(lineasPorHoja(await motor.previewPdf({ tipo: 'aviso', gestion: 'interna', hoy: '2026-11-02' })).flat().join(' ').includes('del 26/10/2026 al 13/11/2026, conforme a la autorización de la Nota Digital N° XX.'));
 
     // No genera la nota de autorización ni toca la licencia
     assert.deepEqual(await todasLasNotas(), []);
@@ -1804,7 +1804,7 @@ describe('vista previa y prueba de Correos: la nota como saldría (spec 7.7)', (
     assert.equal(autorizacion.tipo, 'autorizacion');
     assert.equal(aviso.tipo, 'aviso');
     assert.equal(aviso.asunto.replace(/N° \S+/, 'N° XX'), vista.asunto);
-    assert.ok(aviso.html.includes(`del 26/10/2026 al 13/11/2026, conforme a la autorización conferida mediante Nota Digital N° ${autorizacion.numero}/26.`));
+    assert.ok(aviso.html.includes(`del 26/10/2026 al 13/11/2026, conforme a la autorización de la Nota Digital N° ${autorizacion.numero}/26.`));
   });
 
   it('si falla la búsqueda de lo que sale en su fecha, la vista previa falla (500) en vez de mostrar otra nota', async () => {

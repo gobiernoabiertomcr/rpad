@@ -177,10 +177,11 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
   El párrafo de la víspera (`PARRAFO_AUTORIZACION`):
   «Asimismo, autorizo expresamente a {nombre}, {cargo}, a presentar las Notas Digitales de esta Dirección que resulten necesarias para mantener el correcto flujo de trabajo durante mi licencia, {del … al …}. Quede la presente como constancia de que, durante dicho período, se encargará efectivamente de la continuidad de las tareas y gestiones de esta Dirección.».
   La nota de autorización (`TEXTO_NOTA_AUTORIZACION`) dice lo mismo, con «Por medio de la presente autorizo expresamente a …» y «Quede asimismo constancia de que, …».
-  La leyenda (`textoLeyendaAutorizacion`):
-  «Nota presentada por {presentante}, {cargo}, a cargo de la presentación de las Notas Digitales durante la licencia de {titular}, {cargo}, {del … al …}, conforme a la autorización conferida mediante Nota Digital N° {N/AA}.».
+  La leyenda (`textoLeyendaAutorizacion`; decisión del 21/12/2026):
+  «Nota presentada por {presentante}, {cargo}, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de {titular}, {cargo}, {del … al …}, conforme a la autorización de la Nota Digital N° {N/AA}.».
+  Usa las palabras de la constancia de la autorización, a propósito: la persona no solo presenta las notas, lleva adelante el trabajo.
   No dicen «en nombre de» ni «en mi nombre», a propósito: la persona autorizada no actúa como el titular, presenta las notas por autorización.
-  Tampoco dicen que queda «a cargo de la Dirección»: ni un contratado ni la planta transitoria pueden quedar a cargo de una Dirección (la misma decisión que la nota de licencia en Word: `docs/temas/mi-espacio-nota-word.md`).
+  Tampoco dicen que queda «a cargo», ni de la Dirección ni de otra cosa: ni un contratado ni la planta transitoria pueden quedar a cargo de una Dirección (la misma decisión que la nota de licencia en Word: `docs/temas/mi-espacio-nota-word.md`).
   Sí dejan constancia de que se encarga de la continuidad de las tareas: el trámite de la Dirección sigue y a ella le queda como antecedente.
   La etiqueta del campo, en Configuración → Licencias y en Mi espacio, es «Autorizo a presentar las Notas Digitales a:».
   Lo ya enviado conserva el texto con el que salió; la vista previa y la prueba de Correos se arman con el vigente.

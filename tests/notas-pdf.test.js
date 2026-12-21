@@ -1218,7 +1218,7 @@ describe('renderPdf: autorización (spec 2026-10-15-dias-habiles-licencias-audit
   const firma = {
     titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular' },
     presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado' },
-    leyenda: 'Nota presentada por Persona Autorizada, Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.'
+    leyenda: 'Nota presentada por Persona Autorizada, Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.'
   };
   const FIRMA_A = pngRgba({ ancho: 40, alto: 20 });
   const FIRMA_B = pngRgba({ ancho: 60, alto: 20 });
@@ -1230,7 +1230,7 @@ describe('renderPdf: autorización (spec 2026-10-15-dias-habiles-licencias-audit
     const de = (texto) => textos.find(t => t.texto === texto);
     assert.ok(de('Persona Autorizada') && de('Persona Titular'));
     assert.ok(de('Persona Autorizada').x < de('Persona Titular').x, 'quien presenta va a la izquierda');
-    assert.ok(todo(pdf).includes('conforme a la autorización conferida mediante Nota Digital N° 15/26'));
+    assert.ok(todo(pdf).includes('conforme a la autorización de la Nota Digital N° 15/26'));
     assert.equal(imagenesPorHoja(pdf).flat().length, 2);
   });
 
@@ -1358,7 +1358,7 @@ describe('renderPdf: párrafo del adelanto (spec 2026-10-15-dias-habiles-licenci
 describe('renderPdf: firmas a la misma altura y cierre con nombres o cargos largos', () => {
   const titular = { nombre: 'Persona Titular', cargo: 'Cargo Titular' };
   const presentante = { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado' };
-  const leyenda = 'Nota presentada por Persona Autorizada, Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+  const leyenda = 'Nota presentada por Persona Autorizada, Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
   const FIRMA_A = pngRgba({ ancho: 40, alto: 20 });
   const FIRMA_B = pngRgba({ ancho: 60, alto: 20 });
 
@@ -1440,7 +1440,7 @@ const FIRMA_TITULAR = { titular: TITULAR, presentante: null, leyenda: null };
 const FIRMA_CON_LEYENDA = {
   titular: TITULAR,
   presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado: true },
-  leyenda: 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.'
+  leyenda: 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.'
 };
 const notaDeAutorizacion = (firma) => construirNotaDeAutorizacion({
   numero: 15, anio: 2026, fecha: '2026-11-25', firma, config,
@@ -1565,7 +1565,7 @@ describe('renderPdf: la letra de la firma (pedido del usuario el 21/10/2026)', (
   const FIRMA_B = pngRgba({ ancho: 60, alto: 20 });
   const titular = { nombre: 'Persona Titular', cargo: 'Cargo Titular' };
   const presentante = { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado' };
-  const leyenda = 'Nota presentada por Persona Autorizada, Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+  const leyenda = 'Nota presentada por Persona Autorizada, Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
   const unica = (textos, texto) => {
     const encontrados = textos.filter(t => t.texto === texto);
     assert.equal(encontrados.length, 1, `"${texto}": ${encontrados.length} veces`);
@@ -1647,7 +1647,7 @@ describe('renderPdf: la letra de la firma (pedido del usuario el 21/10/2026)', (
 // Personal contratado (pedido del usuario el 16/10/2026): en la firma, entre el nombre y el cargo, el renglón "Personal
 // contratado, cumpliendo funciones de", más chico que el cargo (8 pt desde el 21/10/2026)
 const RENGLON_CONTRATADO = 'Personal contratado, cumpliendo funciones de';
-const LEYENDA_CONTRATADA = 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+const LEYENDA_CONTRATADA = 'Nota presentada por Persona Autorizada, personal contratado, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
 const firmasContratadas = ({ titular = false, autorizada = false } = {}) => ({
   titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular', contratado: titular },
   presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', contratado: autorizada },
@@ -1775,7 +1775,7 @@ describe('renderPdf: personal contratado en la firma (pedido del usuario el 16/1
 // funciones de", con la letra del de contrato (8 pt). Es el más largo: mide unos 196,6 pt y la firma tiene 200, así que entra
 // en una línea; si no entrara, no se cambia la letra ni el ancho (se pregunta)
 const RENGLON_TRANSITORIA = 'Personal de planta transitoria, cumpliendo funciones de';
-const LEYENDA_TRANSITORIA = 'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, a cargo de la presentación de las Notas Digitales durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización conferida mediante Nota Digital N° 15/26.';
+const LEYENDA_TRANSITORIA = 'Nota presentada por Persona Autorizada, personal de planta transitoria, cumpliendo funciones de Cargo Autorizado, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Persona Titular, Cargo Titular, del 26/11/2026 al 14/01/2027, conforme a la autorización de la Nota Digital N° 15/26.';
 const firmasTransitorias = ({ titular = false, autorizada = false } = {}) => ({
   titular: { nombre: 'Persona Titular', cargo: 'Cargo Titular', transitoria: titular },
   presentante: { nombre: 'Persona Autorizada', cargo: 'Cargo Autorizado', transitoria: autorizada },
@@ -1907,7 +1907,7 @@ describe('renderPdf: nota de auditoría (spec 2026-10-15-dias-habiles-licencias-
   it('el remitente y la firma no quedan solos en una hoja: "Importancia" viaja con ellos (1 a 12 cambios, una y dos firmas)', async () => {
     const dos = {
       titular: { nombre: 'Firma Titular', cargo: 'Director' }, presentante: { nombre: 'Firma Autorizada', cargo: 'Coordinadora' },
-      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, a cargo de la presentación de las Notas Digitales durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización conferida mediante Nota Digital N° 3/26.'
+      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización de la Nota Digital N° 3/26.'
     };
     const importancia = auditoria(1).apartados.at(-1).parrafos[0].slice(0, 30);
     let conVariasHojas = 0;
@@ -2047,7 +2047,7 @@ describe('renderPdf: nota de auditoría (spec 2026-10-15-dias-habiles-licencias-
     const firma = {
       titular: { nombre: 'Firma Titular', cargo: 'Director', imagen: PNG },
       presentante: { nombre: 'Firma Autorizada', cargo: 'Coordinadora', imagen: PNG },
-      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, a cargo de la presentación de las Notas Digitales durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización conferida mediante Nota Digital N° 3/26.'
+      leyenda: 'Nota presentada por Firma Autorizada, Coordinadora, quien se encarga efectivamente de la continuidad de las tareas y gestiones de esta Dirección durante la licencia de Firma Titular, Director, del 19/10/2026 al 30/10/2026, conforme a la autorización de la Nota Digital N° 3/26.'
     };
     const pdf = await renderPdf(auditoria(1, { firma }), { firmaImagen: PNG, presentanteImagen: PNG });
     const ultima = lineasPorHoja(pdf).at(-1).join(' ');
