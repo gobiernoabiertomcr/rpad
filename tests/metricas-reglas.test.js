@@ -27,7 +27,8 @@ const CLAVES = [
   'nota_dgmit', 'reiteraciones_dgmit',
   'recibido', 'origen', 'carga', 'cambio_id',
   'avisos_rpad', 'reiteraciones_rpad',
-  'alta', 'aviso_que', 'emails_rpad'
+  'alta', 'aviso_que', 'emails_rpad',
+  'preaviso', 'aviso_anterior'
 ];
 
 // Los casos de un dataset (por defecto, el real), en el orden de sus ciclos
@@ -193,7 +194,8 @@ describe('casosDe', () => {
       recibido: '2026-02-02', origen: 'area', carga: '2026-02-04', cambio_id: 7,
       // El externo-40, el externo-5 y el de vencidos (el email al área no es un aviso a la DGMIT)
       avisos_rpad: ['2025-12-22', '2026-01-26', '2026-02-01'], reiteraciones_rpad: 2,
-      alta: '2025-12-01', aviso_que: 'email de 40 días', emails_rpad: ['2025-12-22', '2026-01-26', '2026-02-01']
+      alta: '2025-12-01', aviso_que: 'email de 40 días', emails_rpad: ['2025-12-22', '2026-01-26', '2026-02-01'],
+      preaviso: null, aviso_anterior: null
     });
     // La anticipación del aviso de la regla es justo la ventana
     assert.equal(duracion(caso.aviso_regla, caso.venc, 'corridos'), VENTANA_DE_LA_REGLA.externa);
@@ -695,11 +697,83 @@ describe('casosDe', () => {
     assert.deepEqual(coberturaAl(casos, '2026-08-01'), { si: 1, total: 1, faltan: [] });
   });
 
-  it('con la nota adelantada y otra en su fecha, el aviso de la regla es el primero', () => {
-    const [caso] = casosDel(venceEnAgosto({
-      notas: [notaDeAviso(905, '2026-07-15', '2026-08-31'), notaDeAviso(906, '2026-07-22', '2026-08-31')]
-    }), '2026-08-01');
-    assert.equal(caso.aviso_regla, '2026-07-15');
+  describe('el preaviso y el pedido formal (spec 2026-12-21-metricas-preaviso-y-pedido-formal, 4)', () => {
+    const PREAVISO = notaDeAviso(905, '2026-07-15', '2026-08-31');
+    const PEDIDO = notaDeAviso(906, '2026-07-22', '2026-08-31');
+    const lo = (caso) => [caso.aviso_regla, caso.inicio_tramos, caso.preaviso, caso.primer_aviso, caso.reiteraciones_rpad];
+    const conNotas = (notas, hoy = '2026-08-01') => casosDel(venceEnAgosto({ notas }), hoy)[0];
+
+    it('con los dos, cuenta el pedido formal, y no es una reiteración', () => {
+      assert.deepEqual(lo(conNotas([PREAVISO, PEDIDO])), ['2026-07-22', '2026-07-22', '2026-07-15', '2026-07-15', 0]);
+      assert.equal(conNotas([PREAVISO, { ...PEDIDO, numero: 6 }]).aviso_que, 'Nota Digital 6/26');
+      const [aviso] = vistaDe([conNotas([PREAVISO, PEDIDO])], { anio: 2026, al: '2026-08-01', dias: 'corridos' }).circuito.externa;
+      assert.equal(aviso.cifra.valor, 40);
+    });
+
+    it('hasta que sale el pedido, cuenta el preaviso; y si es el único aviso, no es un preaviso', () => {
+      assert.deepEqual(lo(conNotas([PREAVISO, PEDIDO], '2026-07-21')), ['2026-07-15', '2026-07-15', null, '2026-07-15', 0]);
+      assert.deepEqual(lo(conNotas([PREAVISO])), ['2026-07-15', '2026-07-15', null, '2026-07-15', 0]);
+    });
+
+    it('uno que no se envió no es un aviso: cuenta el otro', () => {
+      for (const estado of ['fallida', 'pendiente']) {
+        assert.deepEqual(lo(conNotas([{ ...PREAVISO, estado, enviada: null }, PEDIDO])), ['2026-07-22', '2026-07-22', null, '2026-07-22', 0], estado);
+        assert.deepEqual(lo(conNotas([PREAVISO, { ...PEDIDO, estado, enviada: null }])), ['2026-07-15', '2026-07-15', null, '2026-07-15', 0], estado);
+      }
+    });
+
+    it('el pedido presentado un hábil antes de la fecha de la regla también es el pedido', () => {
+      assert.deepEqual(lo(conNotas([PREAVISO, notaDeAviso(906, '2026-07-21', '2026-08-31')])), ['2026-07-21', '2026-07-21', '2026-07-15', '2026-07-15', 0]);
+    });
+
+    it('las reiteraciones se cuentan desde el pedido', () => {
+      const reiteracion = nota({ id: 907, tipo: 'reiteracion', seccion: 'proximo', fecha: '2026-08-13', enviada: '2026-08-13 08:15:00', vencimiento: '2026-08-31' });
+      assert.deepEqual(lo(conNotas([PREAVISO, PEDIDO, reiteracion], '2026-08-20')), ['2026-07-22', '2026-07-22', '2026-07-15', '2026-07-15', 1]);
+    });
+
+    it('dos notas del mismo día no son un preaviso y su pedido', () => {
+      assert.deepEqual(lo(conNotas([PREAVISO, notaDeAviso(906, '2026-07-15', '2026-08-31')])), ['2026-07-15', '2026-07-15', null, '2026-07-15', 0]);
+    });
+
+    it('dos avisos sin preaviso (el primero salió en su fecha): cuenta el primero, como siempre', () => {
+      assert.deepEqual(lo(conNotas([PEDIDO, notaDeAviso(908, '2026-07-29', '2026-08-31')])), ['2026-07-22', '2026-07-22', null, '2026-07-22', 1]);
+    });
+
+    it('con un tercer aviso del mismo vencimiento, el pedido es el segundo', () => {
+      assert.deepEqual(lo(conNotas([PREAVISO, PEDIDO, notaDeAviso(908, '2026-07-29', '2026-08-31')])), ['2026-07-22', '2026-07-22', '2026-07-15', '2026-07-15', 1]);
+    });
+
+    it('una nota de otro vencimiento no es el pedido de ese preaviso', () => {
+      assert.deepEqual(lo(conNotas([PREAVISO, notaDeAviso(906, '2026-07-22', '2026-09-30')])), ['2026-07-15', '2026-07-15', null, '2026-07-15', 1]);
+    });
+
+    it('en la interna, igual, con la regla de los 60 días', () => {
+      const interna = (notas) => casosDel(solo({ id: 900, alta: '2026-01-05 09:00:00', proxima: '2026-08-31', ultima: '2025-12-31', tipo_gestion: 'interna' }, { notas }), '2026-08-01')[0];
+      const notas = [notaDeAviso(905, '2026-06-24', '2026-08-31'), notaDeAviso(906, '2026-07-02', '2026-08-31')];
+      assert.deepEqual(lo(interna(notas)), ['2026-07-02', '2026-07-02', '2026-06-24', '2026-06-24', 0]);
+    });
+
+    it('aviso_anterior: el que contaba con el vencimiento de antes de corregirlo', () => {
+      const viejo = (id, dia) => notaDeAviso(id, dia, '2026-05-31');
+      const de = (notas, hoy = '2026-08-01') => casosDel(reprogramado({ notas }), hoy)[0];
+      // Con preaviso y pedido del anterior, el pedido; con uno solo, ese; el del vencimiento que rige no es anterior
+      assert.deepEqual([de([viejo(905, '2026-04-14'), viejo(906, '2026-04-21')]).aviso_anterior, de([viejo(905, '2026-04-14')]).aviso_anterior], ['2026-04-21', '2026-04-14']);
+      const conElNuevo = de([viejo(905, '2026-04-21'), notaDeAviso(907, '2026-07-22', '2026-08-31')]);
+      assert.deepEqual([conElNuevo.aviso_regla, conElNuevo.preaviso, conElNuevo.aviso_anterior], ['2026-07-22', null, '2026-04-21']);
+      assert.deepEqual([de([]).aviso_anterior, conNotas([PREAVISO, PEDIDO]).aviso_anterior], [null, null]);
+      // Se mira con la fecha de la regla del vencimiento anterior: el del 21/04 salió en su fecha, y no es un preaviso
+      assert.equal(de([viejo(905, '2026-04-21'), viejo(906, '2026-04-28')]).aviso_anterior, '2026-04-21');
+      // Con dos vencimientos anteriores, el del último
+      assert.equal(de([notaDeAviso(904, '2026-03-20', '2026-04-30'), viejo(905, '2026-04-21')]).aviso_anterior, '2026-04-21');
+      // Una reiteración del vencimiento anterior no es su pedido formal
+      const reiteracion = nota({ id: 906, tipo: 'reiteracion', seccion: 'proximo', fecha: '2026-05-04', enviada: '2026-05-04 08:15:00', vencimiento: '2026-05-31' });
+      assert.equal(de([viejo(905, '2026-04-14'), reiteracion]).aviso_anterior, '2026-04-14');
+      // Una Nota Digital que no dice su vencimiento, tampoco
+      assert.equal(de([viejo(905, '2026-04-21'), notaDeAviso(906, '2026-04-28', null)], '2026-05-10').aviso_anterior, '2026-04-21');
+      // Los emails de antes no dicen de qué vencimiento son: siguen como estaban
+      assert.equal(casosDel(reprogramado({ emails: [de40(901, '2026-04-21 08:00:00')] }), '2026-05-10')[0].aviso_anterior, null);
+      assert.equal(casosDel(reprogramado({ notas: [viejo(905, '2026-04-21')], emails: [de40(901, '2026-04-25 08:00:00')] }), '2026-05-10')[0].aviso_anterior, '2026-04-21');
+    });
   });
 
   it('en un ciclo reprogramado, la Nota Digital de aviso del vencimiento que rige sí es el aviso', () => {
@@ -4123,5 +4197,202 @@ describe('la nota DGMIT anterior al aviso que cuenta (spec 2026-12-17-nota-dgmit
     assert.deepEqual([etapa.n, etapa.corridos, etapa.habiles], [1, { mediana: 11, promedio: 11 }, { mediana: 6, promedio: 6 }]);
     assert.deepEqual([etapa.largo.rotulo, etapa.largo.numero, etapa.largo.unidad, etapa.largo.habiles_texto], ['El único caso', '11', 'días corridos', '6 días hábiles']);
     assert.equal(etapa.textos.indice, '11');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Desde dónde se cuenta, con preaviso o con el vencimiento corregido (spec 2026-12-21-metricas-preaviso-y-pedido-formal, 4 a 6 y 9)
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('desde dónde se cuenta, con preaviso o con el vencimiento corregido (spec 2026-12-21-metricas-preaviso-y-pedido-formal)', () => {
+  const AL_01_10 = '2026-10-01';
+  const enCorridos = (casos, opciones = {}) => vista(casos, { dias: 'corridos', al: AL_01_10, ...opciones });
+  const conPreaviso = (datos = {}) => caso({
+    dataset_id: 940, titulo: 'Dataset inventado', venc: '2026-08-31', aviso_regla: '2026-07-22', primer_aviso: '2026-07-15', inicio_tramos: '2026-07-22',
+    fecha_regla: '2026-07-22', avisos_rpad: ['2026-07-15', '2026-07-22'], emails_rpad: [], aviso_que: 'Nota Digital 6/26',
+    preaviso: '2026-07-15', aviso_anterior: null, ...datos
+  });
+  const conNota = (recibida, datos = {}) => conPreaviso({ nota_dgmit: notaDe(recibida, { numero: '90/26' }), ...datos });
+  const interno = (recibido, datos = {}) => conPreaviso({
+    gestion: 'interna', requiere_nota: null, aviso_regla: '2026-07-02', inicio_tramos: '2026-07-02', fecha_regla: '2026-07-02', primer_aviso: '2026-06-24',
+    preaviso: '2026-06-24', avisos_rpad: ['2026-06-24', '2026-07-02'], cierre: '2026-08-03', como: 'actualizacion', abierto: false,
+    aprobado: '2026-08-03 10:00:00', recibido, carga: '2026-08-03', cambio_id: 500, ...datos
+  });
+  const filas = (v, gestion, clave) => tramoDe(v, gestion, clave).modal.ciclos.map((c) => [c.desde, c.hasta, c.dias_texto, c.nota]);
+  const DEL_PREAVISO = 'preaviso: la nota es anterior al pedido del 22/07/2026';
+
+  it('la nota entre el preaviso y el pedido se cuenta desde el preaviso; después, desde el pedido', () => {
+    const de = (recibida) => filas(enCorridos([conNota(recibida)]), 'externa', 'tramite')[0];
+    assert.deepEqual(de('2026-07-15'), ['2026-07-15', '2026-07-15', 'En el día', DEL_PREAVISO]);
+    assert.deepEqual(de('2026-07-17'), ['2026-07-15', '2026-07-17', '2 días corridos (2 hábiles)', DEL_PREAVISO]);
+    assert.deepEqual(de('2026-07-21'), ['2026-07-15', '2026-07-21', '6 días corridos (4 hábiles)', DEL_PREAVISO]);
+    assert.deepEqual(de('2026-07-22'), ['2026-07-22', '2026-07-22', 'En el día', '']);
+    assert.deepEqual(de('2026-07-30'), ['2026-07-22', '2026-07-30', '8 días corridos (6 hábiles)', '']);
+    // Anterior a todo aviso: el piso de 0, desde el pedido
+    assert.deepEqual(de('2026-07-10'), ['2026-07-22', '2026-07-10', 'En el día', '']);
+  });
+
+  it('«Los casos», «Cómo se cuenta» y la respuesta del área', () => {
+    const v = enCorridos([conNota('2026-07-17')]);
+    assert.deepEqual(v.casos[0].aviso, { fecha: '2026-07-22', texto: '40 días corridos (28 hábiles) antes del vencimiento', que: 'Nota Digital 6/26' });
+    assert.equal(v.casos[0].nota.texto, '2 días corridos (2 hábiles) desde el preaviso, del 15/07/2026');
+    assert.deepEqual(tramoDe(v, 'externa', 'tramite').modal.como_se_cuenta, ['1 nota se entregó antes del pedido formal: se cuenta desde el preaviso.']);
+    const dos = enCorridos([conNota('2026-07-17'), conNota('2026-07-20', { dataset_id: 941 }), conNota('2026-07-30', { dataset_id: 942 })]);
+    assert.deepEqual(tramoDe(dos, 'externa', 'tramite').modal.como_se_cuenta, ['2 notas se entregaron antes del pedido formal: se cuentan desde el preaviso.']);
+    // La respuesta sigue desde la entrega de la nota (17/07), y el pedido formal no es una reiteración
+    assert.equal(tramoDe(v, 'externa', 'respuesta').en_curso.valor, duracion('2026-07-17', AL_01_10, 'corridos'));
+    assert.deepEqual(v.resultados.reiteraciones.rpad, { ninguna: 1, una: 0, dos_o_mas: 0, total: 1 });
+  });
+
+  it('el relevamiento interno entre el preaviso y el pedido se cuenta desde el preaviso', () => {
+    const v = enCorridos([interno('2026-06-30')]);
+    assert.deepEqual(filas(v, 'interna', 'produccion'), [['2026-06-24', '2026-06-30', '6 días corridos (4 hábiles)', 'preaviso: el relevamiento es anterior al pedido del 02/07/2026']]);
+    assert.deepEqual(tramoDe(v, 'interna', 'produccion').modal.como_se_cuenta, ['1 relevamiento se entregó antes del pedido formal: se cuenta desde el preaviso.']);
+    assert.equal(v.casos[0].recibido.texto, '6 días corridos (4 hábiles) desde el preaviso, del 24/06/2026');
+    assert.deepEqual(filas(enCorridos([interno('2026-07-13')]), 'interna', 'produccion').map((f) => [f[0], f[3]]), [['2026-07-02', '']]);
+    // Sin preaviso ni aviso anterior (los emails de antes), la producción no mira el primer aviso
+    assert.deepEqual(filas(enCorridos([interno('2026-06-30', { preaviso: null })]), 'interna', 'produccion'), [['2026-07-02', '2026-06-30', 'En el día', '']]);
+  });
+
+  it('en curso, el relevamiento interno va desde el pedido', () => {
+    const abierto = interno(null, { cierre: null, como: null, abierto: true, aprobado: null, carga: null, cambio_id: null });
+    assert.equal(tramoDe(enCorridos([abierto]), 'interna', 'produccion').en_curso.valor, duracion('2026-07-02', AL_01_10, 'corridos'));
+  });
+
+  it('con el vencimiento corregido, la nota sigue contando antes y después del aviso nuevo (con las fuentes)', () => {
+    const viejo = (id, dia) => notaDeAviso(id, dia, '2026-05-31');
+    const de = (notas, recibida, hoy) => {
+      const v = vista(casosDel(reprogramado({ notas, notasDgmit: [notaDgmit({ id: 5, numero: '90/26', recibida })] }), hoy), { al: hoy, dias: 'corridos' });
+      return [...filas(v, 'externa', 'tramite')[0], v.casos[0].nota.texto];
+    };
+    const PENDIENTE = 'aviso del vencimiento anterior: el del nuevo todavía no salió';
+    const DESDE = 'desde el aviso del vencimiento anterior, del 21/04/2026';
+    assert.deepEqual(de([viejo(905, '2026-04-21')], '2026-05-02', '2026-05-10'),
+      ['2026-04-21', '2026-05-02', '11 días corridos (7 hábiles)', PENDIENTE, `11 días corridos (7 hábiles) ${DESDE}`]);
+    assert.deepEqual(de([viejo(905, '2026-04-21'), notaDeAviso(907, '2026-07-22', '2026-08-31')], '2026-05-02', '2026-08-01'),
+      ['2026-04-21', '2026-05-02', '11 días corridos (7 hábiles)', 'aviso del vencimiento anterior: la nota es anterior al del 22/07/2026', `11 días corridos (7 hábiles) ${DESDE}`]);
+    // Con preaviso y pedido del vencimiento anterior: después del pedido, desde el pedido; antes, desde el preaviso
+    const losDos = [viejo(905, '2026-04-14'), viejo(906, '2026-04-21')];
+    assert.equal(de(losDos, '2026-05-02', '2026-05-10')[0], '2026-04-21');
+    assert.deepEqual([de(losDos, '2026-04-16', '2026-05-10')[0], de(losDos, '2026-04-16', '2026-05-10')[3]], ['2026-04-14', PENDIENTE]);
+    // Una nota anterior a todo aviso no tiene desde dónde contar
+    const anterior = vista(casosDel(reprogramado({ notas: [viejo(905, '2026-04-21')], notasDgmit: [notaDgmit({ id: 5, recibida: '2026-04-10' })] }), '2026-05-10'), { al: '2026-05-10', dias: 'corridos' });
+    assert.equal(cifraDel(anterior, 'externa', 'tramite'), null);
+  });
+
+  it('el vencimiento corregido para atrás: cuentan los avisos que ya habían salido, y la nota no se pierde (con las fuentes)', () => {
+    // Vencía el 31/08 (o el 30/11) y el 25/07 se corrige al 31/07: su regla, el 21/06
+    const paraAtras = (antes, notas, recibida) => {
+      const fuentes = solo({ id: 900, alta: '2026-01-05 09:00:00', proxima: '2026-07-31', ultima: '2025-12-31' }, {
+        cambios: [cambio({ id: 70, creado: '2026-07-25 10:00:00', revisado: '2026-07-25 11:00:00', dataset_id: 900,
+          nuevos: { proxima_actualizacion: '2026-07-31', ultima_actualizacion: '2025-12-31' }, anteriores: { proxima_actualizacion: antes, ultima_actualizacion: '2025-12-31' } })],
+        notas, notasDgmit: [notaDgmit({ id: 5, recibida })]
+      });
+      const [suyo] = casosDel(fuentes, '2026-07-30');
+      return [suyo.aviso_regla, suyo.preaviso, suyo.reiteraciones_rpad, ...filas(vista([suyo], { al: '2026-07-30', dias: 'corridos' }), 'externa', 'tramite')[0]];
+    };
+    // Los dos avisos del 31/08 caen en la ventana del 31/07: ninguno es de ese vencimiento, y cuenta el primero, como siempre
+    assert.deepEqual(paraAtras('2026-08-31', [notaDeAviso(905, '2026-07-15', '2026-08-31'), notaDeAviso(906, '2026-07-22', '2026-08-31')], '2026-07-27'),
+      ['2026-07-15', null, 1, '2026-07-15', '2026-07-27', '12 días corridos (8 hábiles)', '']);
+    // Un aviso adelantado de antes de esa ventana: el del vencimiento anterior
+    assert.deepEqual(paraAtras('2026-11-30', [notaDeAviso(905, '2026-06-16', '2026-11-30')], '2026-06-18'),
+      [null, null, null, '2026-06-16', '2026-06-18', '2 días corridos (2 hábiles)', 'aviso del vencimiento anterior: el del nuevo todavía no salió']);
+  });
+
+  it('con el vencimiento corregido y preaviso del nuevo, manda el preaviso (con las fuentes)', () => {
+    const notas = [notaDeAviso(905, '2026-04-21', '2026-05-31'), notaDeAviso(906, '2026-07-15', '2026-08-31'), notaDeAviso(907, '2026-07-22', '2026-08-31')];
+    const de = (recibida) => filas(vista(casosDel(reprogramado({ notas, notasDgmit: [notaDgmit({ id: 5, recibida })] }), '2026-08-01'),
+      { al: '2026-08-01', dias: 'corridos' }), 'externa', 'tramite')[0];
+    assert.deepEqual(de('2026-07-17'), ['2026-07-15', '2026-07-17', '2 días corridos (2 hábiles)', DEL_PREAVISO]);
+    assert.deepEqual(de('2026-05-02'), ['2026-04-21', '2026-05-02', '11 días corridos (7 hábiles)', 'aviso del vencimiento anterior: la nota es anterior al del 22/07/2026']);
+  });
+
+  it('un interno con el vencimiento corregido: el relevamiento cuenta desde el aviso del anterior; en curso, espera el aviso nuevo', () => {
+    const corregido = { preaviso: null, aviso_regla: null, inicio_tramos: null, reiteraciones_rpad: null, primer_aviso: '2026-06-24', avisos_rpad: ['2026-06-24'], aviso_anterior: '2026-06-24' };
+    const v = enCorridos([interno('2026-06-30', corregido)]);
+    assert.deepEqual(filas(v, 'interna', 'produccion'), [['2026-06-24', '2026-06-30', '6 días corridos (4 hábiles)', 'aviso del vencimiento anterior: el del nuevo todavía no salió']]);
+    assert.equal(v.casos[0].recibido.texto, '6 días corridos (4 hábiles) desde el aviso del vencimiento anterior, del 24/06/2026');
+    assert.deepEqual(tramoDe(v, 'interna', 'produccion').modal.como_se_cuenta, []);
+    const conElNuevo = interno('2026-06-30', { preaviso: null, aviso_anterior: '2026-06-24' });
+    assert.deepEqual(filas(enCorridos([conElNuevo]), 'interna', 'produccion')[0][3], 'aviso del vencimiento anterior: el relevamiento es anterior al del 02/07/2026');
+    const abierto = interno(null, { ...corregido, cierre: null, como: null, abierto: true, aprobado: null, carga: null, cambio_id: null });
+    assert.equal(tramoDe(enCorridos([abierto]), 'interna', 'produccion').en_curso, null);
+    assert.equal(enCorridos([abierto]).casos[0].recibido.texto, 'en curso');
+    // Con `al` anterior a ese aviso, todavía no pasó
+    assert.deepEqual(enCorridos([interno('2026-06-30', corregido)], { al: '2026-06-20' }).casos, []);
+    const [antesDelAviso] = enCorridos([conNota('2026-06-10', { ...corregido, gestion: 'externa', requiere_nota: 1 })], { al: '2026-06-20' }).casos;
+    assert.equal(antesDelAviso.nota.texto, '');
+  });
+
+  it('con `al` entre el preaviso y el pedido, el pedido todavía no pasó: cuenta el preaviso', () => {
+    const al = '2026-07-20';
+    const v = enCorridos([conNota('2026-07-17')], { al });
+    assert.equal(cifraDel(v, 'externa', 'aviso').valor, 47);
+    assert.deepEqual(v.resultados.reiteraciones.rpad, { ninguna: 1, una: 0, dos_o_mas: 0, total: 1 });
+    assert.deepEqual(filas(v, 'externa', 'tramite'), [['2026-07-15', '2026-07-17', '2 días corridos (2 hábiles)', '']]);
+    assert.deepEqual(tramoDe(v, 'externa', 'tramite').modal.como_se_cuenta, []);
+    // Qué fue el aviso, en el caso, es el pedido: el preaviso no lo dice
+    assert.deepEqual(v.casos[0].aviso, { fecha: '2026-07-15', texto: '47 días corridos (33 hábiles) antes del vencimiento', que: '' });
+    assert.equal(v.casos[0].nota.texto, '2 días corridos (2 hábiles) desde el aviso');
+    // Con las fuentes: el caso de agosto leído al 20/07 da los mismos días que el de ese día
+    const fuentes = venceEnAgosto({ notas: [notaDeAviso(905, '2026-07-15', '2026-08-31'), notaDeAviso(906, '2026-07-22', '2026-08-31')], notasDgmit: [notaDgmit({ id: 5, recibida: '2026-07-17' })] });
+    const [despues, eseDia] = ['2026-08-01', al].map((hoy) => vista(casosDel(fuentes, hoy), { al, dias: 'corridos' }));
+    assert.deepEqual(despues.circuito, eseDia.circuito);
+    assert.deepEqual(despues.resultados, eseDia.resultados);
+  });
+
+  it('el vencimiento corregido al año siguiente: la nota cuenta en el año en que se entregó', () => {
+    // Vencía el 28/02/2027 (su regla, el 19/01), con el aviso adelantado al 15/12/2026 y la nota del 17/12; el 05/01/2027 se corrigió al 31/05
+    const corregido = (notas) => solo({ id: 900, alta: '2026-01-05 09:00:00', proxima: '2027-05-31', ultima: '2025-12-31' }, {
+      cambios: [cambio({ id: 70, creado: '2027-01-05 10:00:00', revisado: '2027-01-05 11:00:00', dataset_id: 900,
+        nuevos: { proxima_actualizacion: '2027-05-31', ultima_actualizacion: '2025-12-31' }, anteriores: { proxima_actualizacion: '2027-02-28', ultima_actualizacion: '2025-12-31' } })],
+      notas, notasDgmit: [notaDgmit({ id: 5, recibida: '2026-12-17' })]
+    });
+    const viejo = notaDeAviso(905, '2026-12-15', '2027-02-28');
+    const foto = vista(casosDel(corregido([viejo]), '2026-12-31'), { anio: 2026, al: '2026-12-31', dias: 'corridos' });
+    assert.deepEqual([cifraDel(foto, 'externa', 'tramite').valor, cifraDel(foto, 'externa', 'tramite').ciclos], [2, 1]);
+    const siguiente = vista(casosDel(corregido([viejo, notaDeAviso(907, '2027-04-21', '2027-05-31')]), '2027-05-01'), { anio: 2027, al: '2027-05-01', dias: 'corridos' });
+    assert.equal(cifraDel(siguiente, 'externa', 'tramite'), null);
+    assert.equal(siguiente.casos[0].nota.texto, '2 días corridos (2 hábiles) desde el aviso del vencimiento anterior, del 15/12/2026');
+  });
+
+  it('el pedido formal en enero: en la foto del año, la nota de diciembre cuenta desde el preaviso; en 2027 no se repite', () => {
+    const enero = (datos) => conPreaviso({ venc: '2027-02-14', fecha_regla: '2027-01-05', aviso_regla: '2027-01-05', inicio_tramos: '2027-01-05',
+      primer_aviso: '2026-12-30', preaviso: '2026-12-30', avisos_rpad: ['2026-12-30', '2027-01-05'], nota_dgmit: notaDe('2026-12-31'), ...datos });
+    const foto = vista([enero()], { anio: 2026, al: '2026-12-31', dias: 'corridos' });
+    assert.deepEqual(filas(foto, 'externa', 'tramite'), [['2026-12-30', '2026-12-31', '1 día corrido (1 hábil)', '']]);
+    const de2027 = vista([enero()], { anio: 2027, al: '2027-01-10', dias: 'corridos' });
+    assert.deepEqual([filas(de2027, 'externa', 'tramite'), tramoDe(de2027, 'externa', 'tramite').modal.como_se_cuenta], [[], []]);
+    assert.equal(de2027.casos[0].nota.texto, '1 día corrido (1 hábil) desde el preaviso, del 30/12/2026');
+  });
+
+  it('la foto y el Ciclo de vida salen de los mismos días', () => {
+    const opciones = { anio: 2026, al: '2026-12-31' };
+    const casos = [conNota('2026-07-17'), interno('2026-06-30', { dataset_id: 941 }),
+      // De otro año: no toca 2026
+      conPreaviso({ dataset_id: 942, inicio: '2027-01-05', venc: '2027-08-31', fecha_regla: '2027-07-22', aviso_regla: '2027-07-22', inicio_tramos: '2027-07-22', primer_aviso: '2027-07-15', preaviso: '2027-07-15', avisos_rpad: ['2027-07-15', '2027-07-22'] })];
+    const delAnio = casosQueTocanElAnio(casos, opciones);
+    assert.deepEqual(delAnio.map((c) => c.dataset_id), [940, 941]);
+    assert.deepEqual(vistaDe(delAnio, { ...opciones, dias: 'corridos' }), vistaDe(casos, { ...opciones, dias: 'corridos' }));
+    const etapas = etapasDe(delAnio, opciones);
+    const dias = (gestion, clave) => { const e = etapas[gestion].find((x) => x.clave === clave); return [e.n, e.corridos.mediana, e.habiles.mediana]; };
+    assert.deepEqual([dias('externa', 'aviso'), dias('externa', 'tramite'), dias('interna', 'aviso'), dias('interna', 'produccion')],
+      [[1, 40, 28], [1, 2, 2], [1, 60, 41], [1, 6, 4]]);
+  });
+
+  it('un caso sin las claves nuevas (de antes) se lee como siempre, y ningún texto sale con null', () => {
+    const deAntes = conNota('2026-07-17');
+    delete deAntes.preaviso;
+    delete deAntes.aviso_anterior;
+    const v = enCorridos([deAntes]);
+    assert.deepEqual(filas(v, 'externa', 'tramite')[0][3], 'primer aviso: la nota es anterior al del 22/07/2026');
+    assert.equal(v.casos[0].nota.texto, '2 días corridos (2 hábiles) desde el primer aviso, del 15/07/2026');
+    for (const casos of [[deAntes], [conNota('2026-07-17')], [interno('2026-06-30')], [conPreaviso()]]) {
+      for (const al of [AL_01_10, '2026-07-20']) {
+        const w = enCorridos(casos, { al });
+        sinNadaNulo(w);
+        assert.doesNotMatch(JSON.stringify([w.casos, w.circuito.externa[1].modal.ciclos.map((c) => c.nota), w.circuito.interna[1].modal.ciclos.map((c) => c.nota)]), /del —/);
+      }
+    }
   });
 });

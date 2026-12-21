@@ -14,6 +14,7 @@ Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-11-08-metricas-recorrido-tipico-design.md`
 - `docs/superpowers/specs/2026-11-24-metricas-avisado-ya-vencido-design.md`
 - `docs/superpowers/specs/2026-12-17-nota-dgmit-fecha-corregida-design.md`
+- `docs/superpowers/specs/2026-12-21-metricas-preaviso-y-pedido-formal-design.md`
 
 ## Archivos
 
@@ -42,9 +43,13 @@ reportesController: los reportes PDF, con sus consultas.
   El aviso de la regla es el del vencimiento que rige (`casoDelCiclo`, decisión del usuario del 06/11/2026; spec 2026-11-06-metricas-anticipacion-y-corridos, 3): `dia <= venc && (vencimiento === venc || dia >= fecha_regla)`.
   Un cambio que solo mueve la próxima antes de vencer sigue en el mismo ciclo (`docs/temas/seguimiento.md`): sin esa condición, el email del vencimiento anterior quedaría como el aviso del nuevo, y la anticipación mediría días que nadie tuvo.
   La Nota Digital dice de qué vencimiento es (`vencimiento`, en `avisosPorCiclo`) y puede salir antes de la fecha de la regla, adelantada por la licencia del firmante o para que la firme la persona autorizada: sigue siendo el aviso de su ciclo, y sin ella el ciclo figuraría sin aviso.
+  Con preaviso y pedido formal, el aviso de la regla es el pedido (`avisoQueCuenta`; decisión del usuario del 21/12/2026, spec 2026-12-21-metricas-preaviso-y-pedido-formal): dos Notas Digitales de aviso enviadas del mismo vencimiento, la primera anterior a la fecha de la regla.
+  El preaviso dice que «cada solicitud será presentada en su fecha»: el trámite empieza con el pedido, que por eso no es una reiteración.
+  Hasta que sale el pedido, cuenta el preaviso; sin persona autorizada hay un solo aviso, que ya es el pedido, y cuenta desde ese día.
+  El caso trae los dos días que no son el de la regla: `preaviso` y `aviso_anterior` (el aviso que contaba con el vencimiento de antes, si se corrigió dentro del ciclo; solo de las Notas Digitales, porque el email no dice de cuál es); `VERSION_DE_LA_FOTO` sigue en 1 con ellas, y un caso sin ellas se lee igual.
   El email no dice su vencimiento, y por eso le queda la ventana: de la fecha de la regla al vencimiento.
-  Un ciclo al que le movieron la próxima antes de vencer y que todavía no tuvo el aviso del vencimiento nuevo no tiene aviso de la regla: no cuenta en la anticipación ni en los tramos que empiezan en el aviso hasta que salga y, si su fecha de la regla todavía no llegó, tampoco falta en la cobertura.
-  Con el aviso nuevo, lo que muestran «Los casos» y «Para completar» es ese, las reiteraciones del RPAD se cuentan desde él, un email anterior que no se pudo enviar no da el motivo «el email no se pudo enviar» y una nota DGMIT anterior a él se cuenta desde el primer aviso del ciclo (`inicioNota`, abajo).
+  Un ciclo al que le movieron la próxima antes de vencer y que todavía no tuvo el aviso del vencimiento nuevo no tiene aviso de la regla: no cuenta en la anticipación hasta que salga, ni en los tramos que empiezan en el aviso, salvo una entrega que ya respondió al aviso del vencimiento anterior (`inicioDeLaEntrega`, abajo), y, si su fecha de la regla todavía no llegó, tampoco falta en la cobertura.
+  Con el aviso nuevo, lo que muestran «Los casos» y «Para completar» es ese, las reiteraciones del RPAD se cuentan desde él, un email anterior que no se pudo enviar no da el motivo «el email no se pudo enviar» y una nota DGMIT anterior a él se cuenta desde un aviso que ya había salido (abajo).
   Los tramos: aviso anticipado (aviso de la regla → vencimiento;
   DDPC), redacción y entrega de nota (aviso → nota DGMIT recibida;
   DGMIT y DA; su clave interna es `tramite`; el nombre, «Redacción y entrega de nota», con «redactan» en la descripción del Ciclo de vida, es decisión del usuario del 28/10/2026) y respuesta del área (nota → datos recibidos;
@@ -52,11 +57,17 @@ reportesController: los reportes PDF, con sus consultas.
   DGMIT y DIT; interna); preparación y carga (datos → carga;
   DDPC; las dos).
   `duracion(desde, hasta, dias, calendario)` con piso 0 (`diasHabilesTranscurridos` del calendario o `diasEntre`).
-  La redacción empieza en `inicioNota` (`hechosDe`; decisión del usuario del 17/12/2026, spec 2026-12-17-nota-dgmit-fecha-corregida, 4): el primer aviso del ciclo, si hay `inicioTramos`, la nota se entregó antes de ese día y el primer aviso salió antes que la nota o el mismo día; si no, `inicioTramos`.
-  Sin esto, esa nota da «En el día» con cualquier fecha, y el 0 entra en el promedio y es «El caso más corto» del Ciclo de vida.
-  La usan `medir`, el modal de la redacción y la fila de «Los casos» («11 días corridos (6 hábiles) desde el primer aviso, del 02/07/2026»; el aviso que se muestra sigue siendo el de la regla).
-  `inicio_tramos` no cambia (las reiteraciones, el aviso anticipado, la cobertura, la respuesta y la carga siguen igual) ni la forma del caso: la regla sale de `primer_aviso`, `inicio_tramos` y la nota.
+  La redacción empieza en `inicioNota` y la producción, en `inicioProduccion` (`hechosDe`), y cuentan lo que se tardó de verdad (`inicioDeLaEntrega`; decisiones del usuario del 17/12 y del 21/12/2026).
+  Una entrega del día del aviso que cuenta (`inicioTramos`) o posterior se cuenta desde ese aviso.
+  Una anterior, desde un aviso que ya había salido, en este orden: el preaviso; el aviso del vencimiento anterior, haya salido o no el del nuevo; o el primer aviso del ciclo, si hay `inicioTramos` o aviso del vencimiento anterior.
+  Sin esto, esa entrega da «En el día» con cualquier fecha, y el 0 entra en el promedio y es «El caso más corto» del Ciclo de vida; y con el vencimiento corregido y el aviso nuevo ya en otro año, no contaría en ninguno.
+  En la producción, solo con preaviso o con el vencimiento corregido: los emails de antes no le cambian el inicio.
+  Una nota del día anterior al pedido puede dar 6 días y una del mismo día, 0: es a propósito, cada una se cuenta desde el último aviso que ya había salido.
+  Las usan `medir`, el modal y la fila de «Los casos», que dice desde cuál («2 días corridos (2 hábiles) desde el preaviso, del 15/07/2026»; el aviso que se muestra sigue siendo el que cuenta).
+  Las reiteraciones, el aviso anticipado, la cobertura y lo que está en curso siguen en `inicio_tramos`; la respuesta del área, en la entrega de la nota, aunque sea anterior al pedido.
+  Con un `al` entre el preaviso y el pedido, el pedido todavía no pasó y cuenta el preaviso.
   Una nota anterior a todo aviso del ciclo, o del mismo día que el primero, sigue en «En el día».
+  Límites sabidos: una nota anterior a todo aviso, con el aviso ya en el año siguiente, no cuenta en ningún año; y una entregada antes de que se apruebe la actualización anterior es del ciclo anterior.
   Un avisado ya vencido no cuenta en la anticipación (el resto se cuenta desde ese primer aviso); un ciclo sin el aviso de la regla que no estaba vencido en su primer aviso, o que se pudo avisar a tiempo y le falló un email de la regla, no cuenta en los tramos que empiezan en el aviso; con origen `fuente_publica` no cuenta la respuesta del área (y la carga cuenta desde que se obtuvo la fuente);
   `venc` null no cuenta en nada que necesite el vencimiento; una reprogramación no tiene datos ni carga.
   Cada duración se cuenta en las dos unidades, con las mismas fechas y el mismo calendario; «En el día» y «el mismo día» se deciden con los corridos, porque los hábiles nunca son más.
@@ -177,11 +188,11 @@ reportesController: los reportes PDF, con sus consultas.
   `controllers/reportesController.js`, todos con `authMiddleware` sin `adminOnly`): ocho tarjetas en dos grupos (`htmlDeReportes`, `pedidoDeReporte`), cada una baja su PDF con `API.pedirArchivo` + `descargarBlob`.
   **Para presentar** (`rp-grilla g4`):
   Métricas del año (`GET /api/metricas/pdf`, `services/reportesMetricasPdf.js`: en A4 apaisado, el circuito; los resultados con «Cómo se cuenta» y los destildados; el contexto y el trabajo; y las áreas y temas, cada parte desde una hoja nueva, «Unas 5 hojas», Ruling 24; la píldora dice el estadístico y lo destildado;
-  un año con foto sale de la foto; ver «El PDF apaisado»), Ciclo de vida del dato (`GET /api/reportes/ciclo-de-vida?anio=`, `reportesCicloDeVidaPdf.js`: cuánto tarda cada etapa del circuito, con todos los ciclos, en dos hojas, la gestión externa y la interna; ver `docs/temas/ciclo-de-vida.md`),
+  un año con foto sale de la foto; ver `docs/temas/metricas-pdf.md`), Ciclo de vida del dato (`GET /api/reportes/ciclo-de-vida?anio=`, `reportesCicloDeVidaPdf.js`: cuánto tarda cada etapa del circuito, con todos los ciclos, en dos hojas, la gestión externa y la interna; ver `docs/temas/ciclo-de-vida.md`),
   Informe anual (`GET /api/reportes/informe-anual?anio=`, `reportesInformeAnualPdf.js`: solo para un año con foto —sin ella, 404—, con mediana en días corridos y, entre paréntesis, hábiles, en todas sus hojas (lee de la foto la vista `mediana-corridos`, `COMBINACION_DEL_INFORME`), las mismas hojas que Métricas del año, la comparación con la foto del año anterior —`comparacionDe`;
   El Informe anual: las cifras salen de la foto y los logros, de los hitos en vivo (un hito borrado o cargado después cambia el PDF de un año cerrado).
   sin foto del año anterior, la hoja se llama «Logros del año», con la píldora «Primer año con foto»— y los logros del año: los hitos de Herramientas → Proyectos con fecha en el año —los de los proyectos activos y los logros del área—, por proyecto, `logrosPorProyecto`, en dos columnas, con «Los hitos de AAAA cargados en Proyectos» a la derecha;
-  sin las métricas manuales, que no están en la foto; ver «El PDF apaisado») y Estado general de los datasets (`GET /api/reportes/estado-general`, `reportesEstadoGeneralPdf.js`: la píldora del índice, las cinco tarjetas, la tasa con sus aclaraciones y la tabla de todos los datasets activos —Título, Área, Frecuencia, Datos al, Próx. Act. y Estado—).
+  sin las métricas manuales, que no están en la foto; ver `docs/temas/metricas-pdf.md`) y Estado general de los datasets (`GET /api/reportes/estado-general`, `reportesEstadoGeneralPdf.js`: la píldora del índice, las cinco tarjetas, la tasa con sus aclaraciones y la tabla de todos los datasets activos —Título, Área, Frecuencia, Datos al, Próx. Act. y Estado—).
   **Para trabajar:** Por área (`GET /api/reportes/por-area/:areaId`, `reportesPorAreaPdf.js`: una portada con el área, sus contactos —los de `CAMPOS_CONTACTO`, Ruling 25—, las cinco tarjetas y sus datasets por grupo, y detrás una hoja del Seguimiento por cada dataset activo; sin hojas de los dados de baja;
   pie «Reporte por área · Hoja k de N»), Avisos del RPAD (`GET /api/reportes/avisos?desde=&hasta=`, por defecto del 1/1 a hoy, `reportesAvisosPdf.js`: los emails viejos a la DGMIT y al área y las Notas Digitales de aviso y de reiteración, con la fecha, qué fue —los títulos del Seguimiento:
   `tituloDeEmail`, `tituloDeNotaADgmit`—, la gestión, los datasets —«24 datasets: …», Ruling 29— y el estado —`ESTADO_DE_NOTA`, `RESULTADO_DE_EMAIL`—; el título, los totales y la píldora cuentan solo lo enviado, con la regla del Seguimiento, y lo que no salió va en la tabla con su estado y un renglón aparte, Ruling 28; sin direcciones de email, sin las notas de prueba, sin el texto técnico de los errores y sin las de auditoría y autorización;
@@ -216,46 +227,7 @@ reportesController: los reportes PDF, con sus consultas.
 
 ## El PDF apaisado
 
-Métricas del año y el Informe anual, en A4 apaisado (spec 2026-11-05-metricas-pdf-apaisado).
-Son solo del PDF: la página no cambia.
-
-- **El circuito** (`dibujarElCircuito`): las dos gestiones juntas en la hoja 1.
-  Cada una con su solapa, su frase y su panel (`prepararGestion`): la externa llena y la interna hueca, en `COLOR.tinta`, para que se distingan en blanco y negro sin usar un color de actor.
-  Las frases son del dibujo (`FRASES_DE_LA_GESTION`), no de la pestaña.
-  El Portal mide lo justo para su texto y las demás columnas son iguales dentro de cada gestión.
-  Dibuja la misma banda que la página, con las siglas; el color del Área, `COLOR_DEL_AREA`, no está en `NODOS` para no cambiar el Ciclo de vida.
-- **La letra** (`LETRAS_DEL_CIRCUITO`): tres escalones (la cifra en 21, 19 o 17 pt; los textos de las tarjetas en 8,6, 8,3 o 7,7), y va el más grande con el que las dos gestiones entran en la hoja.
-  Hay escalones porque una tarjeta crece con su texto (el orientativo, «En el día» con sus ciclos, una frase de tres renglones o, sin cifra, el porqué del vacío): sin ellos, la interna se iría de hoja, y el usuario las quiere juntas.
-  Los pendientes y los en curso no van en las tarjetas (van en «Cómo se cuenta»): con los datos de la copia local del 07/11 y del 08/11/2026, las dos gestiones entran con el primero (8,6 pt, lo que pidió el usuario).
-  Una externa con una tarjeta que junta el orientativo y una frase de tres renglones baja al segundo: es a propósito, porque la spec 2026-11-07-metricas-cajones-y-ciclos (6) no cambia los escalones ni el aire entre las dos gestiones («Un año con más texto puede bajar de escalón»).
-  Si con la más chica tampoco entran, la interna pasa entera a la hoja siguiente.
-- **Las dos unidades** (spec 2026-11-06-metricas-anticipacion-y-corridos, 6, y 2026-11-07-metricas-cajones-y-ciclos, 4): todo el PDF va en días corridos con los hábiles entre paréntesis, sin selector.
-  En la hoja 1, cada cifra va en días corridos y, pegados debajo, los hábiles entre paréntesis (`habiles_texto` del tramo: «(53 días hábiles)»; con corridos y 0 hábiles, «(En el día, en días hábiles)»; nada si las dos son «En el día»).
-  El aire va entre los hábiles y «mediana de…», no entre las dos cifras: `grupoDeLaCifra` le resta a los hábiles lo que la cifra deja debajo de su letra y lo suma después, y la tarjeta mide lo mismo.
-  La solapa de cada gestión y la píldora dicen «Mediana en días corridos y hábiles» («Promedio en…»); la píldora sigue diciendo lo destildado.
-  Salen de `datos.circuito_en_corridos` y `datos.circuito_en_habiles`, con la forma de `vista.circuito` (`circuitoDeLaHoja`).
-  En vivo, `enVivo` con `conCircuitos`: la misma regla (`vistaDe`) con los mismos casos y destildados, sin volver a leer la base, y la vista en corridos no se calcula de nuevo.
-  Con foto, `circuitosDeLaFoto` (`controllers/metricasController.js`, que usa también el Informe anual), de las cuatro combinaciones que la foto ya guarda.
-  Una foto sin `habiles_texto` saca el paréntesis de la otra vista (`textoDeHabiles(cifra, habil)`, de `services/metricasReglas.js`); si además falta la otra vista, no tira: va sin paréntesis y la solapa dice «Mediana en días corridos».
-  Solo las piden los PDF: `GET /api/metricas` no las manda.
-  Los en curso y las notas pendientes de carga no van en la hoja 1: van en «Cómo se cuenta» (abajo).
-  Las otras hojas imprimen los textos del servidor, que ya traen las dos unidades: «Los casos» destildados, el «después» de «Actualizados a tiempo» y los en curso.
-- **El aviso anticipado:** su cajón tiene otro cuerpo; ver la sección del cajón «Aviso anticipado», abajo.
-- **Los resultados** (`dibujarLosResultados`): «Cómo se cuenta» empieza con la oración de los días («Los días van corridos y, entre paréntesis, hábiles: de lunes a viernes, sin feriados ni días no laborables.», `T.bajada`), el pie del circuito (`T.pieDelCircuito`), «Un tramo cuenta en el año en que terminó; el aviso, en el año de su vencimiento.» (`EN_EL_ANIO`, del dibujo: no queda en la foto) y las siglas.
-  Debajo, las aclaraciones de cada gestión, con su nombre (`aclaracionesDe` del PDF): primero lo que salió de los cajones y después los avisados ya vencidos, los resueltos con una fuente pública y los de datasets que no requieren nota DGMIT.
-  Lo que salió de los cajones: en la externa, «6 notas DGMIT de ciclos abiertos están pendientes de carga: cuentan en la redacción y entrega de nota cuando se cargan.»; en las dos, «3 ciclos abiertos todavía no tienen datos registrados, hace 150 días corridos (102 hábiles, mediana): cuentan en la respuesta del área cuando se registra la actualización.» (o «en la producción del relevamiento»).
-  Las arma el servidor con su singular (`circuito.aclaraciones`); las de 0 no van, y una gestión sin ninguna no lleva su nombre.
-  Una foto sin `pendientes` ni `en_curso` en sus aclaraciones no tiene esas líneas.
-  No se sacan del PDF, aunque parezcan de más: son lo único que avisa que hay ciclos que no cuentan en una cifra, y sin eso un número se puede tomar por el total.
-  «Cómo se cuenta» no viaja con los resultados, porque juntos pueden no entrar en una hoja; si no entra, salta con el título repetido.
-- **El contexto** (`elementosDelContexto`): el índice a la izquierda; la antigüedad y la doble verificación a la derecha.
-  El Informe lleva su propio pie del índice (`TEXTOS_DEL_INFORME.pieDelIndice`), sin «el de hoy».
-- **Las áreas** (`dibujarLasAreas`): el ranking en dos columnas (`nuevoFlujo`), con los temas y las frecuencias en la columna libre o en otra hoja.
-- **Sin recorrido típico:** ver «El recorrido típico», arriba.
-
-Un hito del Informe lleva hasta 35 renglones de descripción, para que el nombre del proyecto y el hito más alto entren debajo del título de la hoja.
-`nuevoFlujo` no corta una pieza: los temas y las frecuencias son catálogos cortos (hoy, 12 temas, sin API que los cargue); una lista de más de unos 35 renglones se saldría de la hoja.
-La cantidad de hojas de la tarjeta de Reportes, «Unas 5 hojas», es la de los datos del 05/11/2026.
+Métricas del año y el Informe anual van en A4 apaisado: ver `docs/temas/metricas-pdf.md`.
 
 ## El cajón «Aviso anticipado»
 

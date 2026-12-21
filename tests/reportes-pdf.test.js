@@ -1023,9 +1023,9 @@ describe('Métricas del año con el diseño del anexo', () => {
     }
   });
 
-  it('los casos destildados: la frase «desde el primer aviso, del …» entra entera', async () => {
-    const frases = ['308 días corridos (221 hábiles) desde el primer aviso, del 02/07/2026',
-      '4 días corridos (en el día, en días hábiles) desde el primer aviso, del 02/07/2026'];
+  it('los casos destildados: las frases que dicen desde qué aviso se cuenta entran enteras', async () => {
+    const frases = ['el primer aviso', 'el preaviso', 'el aviso del vencimiento anterior'].flatMap((aviso) => [
+      `308 días corridos (221 hábiles) desde ${aviso}, del 02/07/2026`, `4 días corridos (en el día, en días hábiles) desde ${aviso}, del 02/07/2026`]);
     const datos = conFilasLargas();
     const filas = frases.map((texto, i) => ({ ...FILAS_LARGAS[0], dataset_id: 910 + i, nota: { numero: '1234/26', tipo: 'Reiteración', texto } }));
     const hojas = lineasPorHoja(await renderMetricas({ ...datos, vista: { ...datos.vista, casos: filas } }));

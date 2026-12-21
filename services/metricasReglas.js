@@ -221,23 +221,45 @@ const motivoSinAviso = ({ emailDeLaReglaFallido, fechaRegla, altaDia, primerAvis
   return 'sin-aviso';
 };
 
+// El aviso que cuenta y, si lo hubo, su preaviso (spec 2026-12-21-metricas-preaviso-y-pedido-formal, 4; decisión del usuario del
+// 21/12/2026): { cuenta, preaviso }, los dos de `avisos` o null. La víspera de la licencia del firmante sale un preaviso («cada solicitud
+// será presentada en su fecha») y, en su fecha, el pedido formal: dos Notas Digitales de aviso del mismo vencimiento, la primera anterior
+// a la fecha de la regla. Cuenta el pedido, que es cuando empieza el trámite; el preaviso queda aparte, para la entrega que se hizo antes
+// (inicioDeLaEntrega). Con un solo aviso, cuenta ese: el pedido todavía no salió o, sin persona autorizada, ya era el pedido. `avisos`:
+// los de la regla que cuentan para un vencimiento, enviados y en orden; `fechaRegla`: la de ese vencimiento
+const avisoQueCuenta = (avisos, fechaRegla) => {
+  const primero = avisos[0] ?? null;
+  const pedido = primero !== null && primero.clase === 'nota' && primero.dia < fechaRegla
+    ? avisos.find((a) => a.clase === 'nota' && a.vencimiento === primero.vencimiento && a.dia > primero.dia) : undefined;
+  return pedido === undefined ? { cuenta: primero, preaviso: null } : { cuenta: pedido, preaviso: primero };
+};
+
 // El caso de un ciclo (ver casosDe). `datos`: los del dataset (casosDelDataset), con el `calendario` del día del aviso; `avisos`: los
 // del ciclo (avisosPorCiclo); `notasDgmit`: las suyas (notasDgmitPorCiclo); `cerro`: el cambio que lo cerró, o null. El aviso de la regla
 // es del vencimiento que rige: un cambio que mueve la próxima antes de vencer sigue en el mismo ciclo, y el aviso del vencimiento
 // anterior mediría una anticipación que nadie tuvo. La Nota Digital dice de qué vencimiento es y puede adelantarse (la licencia del
 // firmante, la persona autorizada): con ese vencimiento, cuenta aunque salga antes de la fecha de la regla. El email no lo dice: le
-// queda la ventana, de la fecha de la regla al vencimiento (spec 2026-11-06-metricas-anticipacion-y-corridos, 3)
+// queda la ventana, de la fecha de la regla al vencimiento (spec 2026-11-06-metricas-anticipacion-y-corridos, 3). Con preaviso y pedido
+// formal, el aviso de la regla es el pedido (avisoQueCuenta)
 const casoDelCiclo = (datos, ciclo, avisos, notasDgmit, cerro, hoy) => {
   const { dataset, gestion, requiereNota, altaDia, calendario } = datos;
   const venc = esFechaIso(ciclo.venc) ? ciclo.venc : null;
   const enviados = avisos.filter((a) => a.enviado);
   const avisosRpad = enviados.map((a) => a.dia);
   const primerAviso = avisosRpad[0] ?? null;
-  const fechaRegla = venc === null ? null : sumarDias(venc, -VENTANA_DE_LA_REGLA[gestion]);
+  const fechaDeLaRegla = (vencimiento) => sumarDias(vencimiento, -VENTANA_DE_LA_REGLA[gestion]);
+  const fechaRegla = venc === null ? null : fechaDeLaRegla(venc);
   const deLaRegla = (a) => a.regla && venc !== null && a.dia <= venc && (a.vencimiento === venc || a.dia >= fechaRegla);
-  const avisoRegla = enviados.find(deLaRegla)?.dia ?? null;
+  const { cuenta, preaviso } = avisoQueCuenta(enviados.filter(deLaRegla), fechaRegla);
+  const avisoRegla = cuenta?.dia ?? null;
+  // El que contaba con el vencimiento de antes, si se corrigió dentro del ciclo: solo por las Notas Digitales, que dicen de cuál son
+  // (los emails, no). Con más de un vencimiento anterior, el del último
+  const anteriores = venc === null ? [] : enviados.filter((a) => a.regla && a.clase === 'nota' && a.vencimiento !== null && a.vencimiento !== venc);
+  const vencAnterior = anteriores.at(-1)?.vencimiento ?? null;
+  const avisoAnterior = vencAnterior === null ? null
+    : avisoQueCuenta(anteriores.filter((a) => a.vencimiento === vencAnterior), fechaDeLaRegla(vencAnterior)).cuenta.dia;
   // El aviso que muestran la lista de casos y «Para completar»: el de la regla o, si no lo hubo, el primero
-  const avisoQueSeMuestra = enviados.find(deLaRegla) ?? enviados[0] ?? null;
+  const avisoQueSeMuestra = cuenta ?? enviados[0] ?? null;
   const pudoAvisar = fechaRegla !== null && fechaRegla >= INICIO_DEL_REGISTRO && (altaDia === null || fechaRegla >= altaDia);
   // Un email de la regla del ciclo que no se pudo enviar (el motivo 'email-fallido')
   const emailDeLaReglaFallido = avisos.some((a) => !a.enviado && deLaRegla(a));
@@ -268,7 +290,8 @@ const casoDelCiclo = (datos, ciclo, avisos, notasDgmit, cerro, hoy) => {
     recibido: diaDe(nuevos.recibido_el), origen, carga: actualizacion ? ciclo.cierre ?? null : null, cambio_id: cerro?.id ?? null,
     avisos_rpad: avisosRpad,
     reiteraciones_rpad: inicioTramos === null ? null : avisosRpad.filter((dia) => dia > inicioTramos).length,
-    alta: altaDia, aviso_que: avisoQueSeMuestra?.que ?? null, emails_rpad: enviados.filter((a) => a.clase === 'email').map((a) => a.dia)
+    alta: altaDia, aviso_que: avisoQueSeMuestra?.que ?? null, emails_rpad: enviados.filter((a) => a.clase === 'email').map((a) => a.dia),
+    preaviso: preaviso?.dia ?? null, aviso_anterior: avisoAnterior
   };
 };
 
@@ -302,7 +325,7 @@ const casosDelDataset = (fuentes, hoy, calendario) => {
 //   abierto (como null) y aprobado (el `hasta` del ciclo: el momento en que dejó de regir en el RPAD);
 // - el aviso: aviso_regla (el día del primer aviso de la regla del ciclo con fecha ≤ venc que dice ser de ese venc o tiene fecha desde
 //   fecha_regla, spec 2026-11-06-metricas-anticipacion-y-corridos, 3: el email de 40 o 60 días que se envió, o la Nota Digital de aviso
-//   en próximos a vencer, también adelantada), primer_aviso (el día del primer aviso del ciclo, de cualquier clase), fecha_regla (venc
+//   en próximos a vencer, también adelantada; con preaviso y pedido formal, el pedido, avisoQueCuenta), primer_aviso (el día del primer aviso del ciclo, de cualquier clase), fecha_regla (venc
 //   − 40 o 60 días corridos), pudo_avisar (fecha_regla ≥ INICIO_DEL_REGISTRO y ≥ el día del alta), heredado (avisado ya
 //   vencido: sin aviso de la regla, con el primer aviso después del venc, y sin poder avisarse a tiempo o sin ningún email de la regla
 //   que fallara; spec 2026-11-24-metricas-avisado-ya-vencido), inicio_tramos (desde dónde
@@ -322,7 +345,11 @@ const casosDelDataset = (fuentes, hoy, calendario) => {
 // - para la vista (al final, para no mover las de antes): alta (el día del alta del dataset, o null: distingue «se dio de alta ya
 //   vencido» en la cobertura), aviso_que (qué fue el aviso de la regla o, sin él, el primero del ciclo: 'email de 40 días',
 //   'email mensual de vencidos', 'Nota Digital 4/26'; null sin avisos) y emails_rpad (los días de los avisos de avisos_rpad que fueron
-//   emails a la DGMIT, los que salían hasta el 12/10/2026: para la aclaración de las reiteraciones).
+//   emails a la DGMIT, los que salían hasta el 12/10/2026: para la aclaración de las reiteraciones);
+// - los avisos que no son el de la regla y desde los que puede contar una entrega (inicioDeLaEntrega; spec
+//   2026-12-21-metricas-preaviso-y-pedido-formal, 4): preaviso (el día del aviso adelantado por la licencia del firmante, si después
+//   salió el pedido formal; null sin él, también mientras no salga) y aviso_anterior (el día del aviso que contaba con el vencimiento de
+//   antes, si se corrigió dentro del ciclo, o null).
 // Con un Map que no es un Map o un `hoy` que no es una fecha, [].
 export const casosDe = (fuentesPorDataset, opciones) => {
   const { hoy, calendario } = objeto(opciones);
@@ -400,21 +427,51 @@ const contextoDe = (opciones) => {
   };
 };
 
-// Desde dónde se cuenta la redacción y entrega de nota (spec 2026-12-17-nota-dgmit-fecha-corregida, 4; decisión del usuario del
-// 17/12/2026): el primer aviso del ciclo, si el ciclo tiene desde dónde contar (`inicioTramos`), la nota se entregó antes de ese día y
-// el primer aviso salió antes que la nota, o el mismo día (la DGMIT ya tenía un aviso cuando la entregó); si no, `inicioTramos`. Sin
-// esto, el piso de 0 deja esa nota en «En el día» con cualquier fecha. `inicio_tramos` no cambia: lo usan las reiteraciones y la
-// producción. Un avisado ya vencido no entra (su `inicioTramos` ya es el primer aviso), ni una nota anterior a todo aviso del ciclo.
-// Las tres fechas, ya leídas hasta `al` (null lo que todavía no pasó)
-const inicioDeLaNota = (inicioTramos, primerAviso, recibida) => (inicioTramos !== null && recibida !== null && recibida < inicioTramos
-  && primerAviso !== null && primerAviso <= recibida ? primerAviso : inicioTramos);
+// Desde qué aviso se cuenta una entrega: la de la nota DGMIT (la redacción) o la del relevamiento (la producción). Cuenta lo que se tardó de
+// verdad (decisiones del usuario del 17/12 y del 21/12/2026; specs 2026-12-17-nota-dgmit-fecha-corregida, 4, y
+// 2026-12-21-metricas-preaviso-y-pedido-formal, 4): desde el aviso que cuenta (`inicioTramos`) si se entregó ese día o después; si se
+// entregó antes, desde un aviso que ya había salido: el preaviso, el que contaba con el vencimiento de antes de corregirlo o el primero
+// del ciclo. Sin esto, el piso de 0 deja esa entrega en «En el día» con cualquier fecha. El primero, solo si el ciclo tiene desde dónde
+// contar o tuvo el aviso del vencimiento anterior: un ciclo sin el aviso de la regla sigue sin contar. Una entrega anterior a todo aviso
+// queda en `inicioTramos`, y un avisado ya vencido también (ya empieza en su primer aviso). `inicio_tramos` no cambia: lo usan las
+// reiteraciones y lo que está en curso. Las fechas, ya leídas hasta `al` (null lo que todavía no pasó)
+const inicioDeLaEntrega = ({ inicioTramos, primerAviso, preaviso, avisoAnterior }, entrega) => {
+  if (entrega === null || (inicioTramos !== null && entrega >= inicioTramos)) return inicioTramos;
+  const yaHabiaSalido = (aviso) => aviso !== null && aviso <= entrega;
+  if (yaHabiaSalido(preaviso)) return preaviso;
+  if (yaHabiaSalido(avisoAnterior)) return avisoAnterior;
+  if ((inicioTramos !== null || avisoAnterior !== null) && yaHabiaSalido(primerAviso)) return primerAviso;
+  return inicioTramos;
+};
 
-// Si la redacción de un ciclo se cuenta desde su primer aviso, y no desde donde empiezan sus demás tramos
-const desdeElPrimerAviso = (h) => h.inicioNota !== h.inicioTramos;
+// Lo que se dice de una entrega que no se cuenta desde el aviso que cuenta (null si se cuenta desde ese): `renglon`, lo de debajo de su
+// aviso en el modal, donde la fecha de arriba es la de `inicio` y el renglón dice cuál es el que cuenta; `desde`, la frase de «Los casos»,
+// donde el aviso que se muestra sigue siendo el que cuenta; y `preaviso`, si se cuenta desde el preaviso. `que`: 'la nota' o
+// 'el relevamiento'
+const otroInicio = (h, inicio, que) => {
+  if (inicio === h.inicioTramos) return null;
+  const elQueCuenta = formatoCorto(h.inicioTramos);
+  const del = `del ${formatoCorto(inicio)}`;
+  if (inicio === h.preaviso) {
+    return { preaviso: true, renglon: `preaviso: ${que} es anterior al pedido del ${elQueCuenta}`, desde: `desde el preaviso, ${del}` };
+  }
+  if (h.avisoAnterior !== null) {
+    return {
+      preaviso: false, desde: `desde el aviso del vencimiento anterior, ${del}`,
+      renglon: `aviso del vencimiento anterior: ${h.inicioTramos === null ? 'el del nuevo todavía no salió' : `${que} es anterior al del ${elQueCuenta}`}`
+    };
+  }
+  return { preaviso: false, renglon: `primer aviso: ${que} es anterior al del ${elQueCuenta}`, desde: `desde el primer aviso, ${del}` };
+};
+const otroInicioDeLaNota = (h) => otroInicio(h, h.inicioNota, 'la nota');
+const otroInicioDelRelevamiento = (h) => otroInicio(h, h.inicioProduccion, 'el relevamiento');
 
 // Un caso de casosDe, leído para la vista: lo que no se puede leer no está, y lo que pasó después de `al` todavía no pasó (la foto
-// al 31/12 se puede calcular con los casos de enero). `inicioNota`: desde dónde se cuenta la redacción (inicioDeLaNota); los demás
-// tramos que empiezan en el aviso siguen en `inicioTramos`. `abierto`: si el ciclo estaba abierto en `al` (sigue abierto, o se cerró
+// al 31/12 se puede calcular con los casos de enero). Con `al` entre el preaviso y el pedido formal, el pedido todavía no pasó: cuenta el
+// preaviso, como en casosDe con ese hoy (el caso guarda un solo `aviso_anterior`, el del último vencimiento: con dos correcciones en el
+// mismo ciclo, los días exactos de una fecha pasada son los de casosDe con ese hoy, que es lo que llaman la página y la foto). `inicioNota` e `inicioProduccion`: desde dónde se cuentan la redacción y la producción que ya
+// tienen su entrega (inicioDeLaEntrega; en la producción, solo con preaviso o con el vencimiento corregido: los emails de antes no le
+// cambian el inicio); lo que está en curso sigue en `inicioTramos`. `abierto`: si el ciclo estaba abierto en `al` (sigue abierto, o se cerró
 // después); `aplicaNota`: si le corresponden los tramos de la DGMIT y del área (un externo con «Requiere nota» Sí o sin dato, o uno
 // con nota DGMIT); `requiereNota`: si la nota se pide («Requiere nota» Sí o sin dato); `como` y `activo`, los del caso; `diaDelAviso`:
 // el día hábil en que sale el aviso de la regla (diaDelAvisoDe, con el calendario del contexto); `aprobado`: el día en que el ciclo
@@ -427,26 +484,32 @@ const hechosDe = (caso, ctx) => {
   const externa = caso.gestion !== 'interna';
   const nota = objeto(caso.nota_dgmit);
   const recibida = yaPaso(nota.recibida);
+  const actualizacion = caso.como === 'actualizacion';
+  const recibido = actualizacion ? yaPaso(caso.recibido) : null;
   const primerAviso = yaPaso(caso.primer_aviso);
-  const inicioTramos = yaPaso(caso.inicio_tramos);
+  const antesDelPedido = yaPaso(caso.preaviso) !== null && yaPaso(caso.inicio_tramos) === null;
+  const inicioTramos = yaPaso(antesDelPedido ? caso.preaviso : caso.inicio_tramos);
+  const preaviso = antesDelPedido ? null : yaPaso(caso.preaviso);
+  const avisoAnterior = yaPaso(caso.aviso_anterior);
+  const avisos = { inicioTramos, primerAviso, preaviso, avisoAnterior };
   const inicio = diaDe(caso.inicio);
   const cierre = diaDe(caso.cierre);
-  const actualizacion = caso.como === 'actualizacion';
   return {
     caso, id: Number(caso.dataset_id), gestion: externa ? 'externa' : 'interna', externa,
     venc: esFechaIso(caso.venc) ? caso.venc : null,
     fechaRegla: diaDe(caso.fecha_regla),
     diaDelAviso: diaDelAvisoDe(diaDe(caso.fecha_regla), ctx.calendario),
     aprobado: diaDe(caso.aprobado),
-    avisoRegla: yaPaso(caso.aviso_regla),
-    primerAviso,
-    inicioTramos,
-    inicioNota: inicioDeLaNota(inicioTramos, primerAviso, recibida),
+    avisoRegla: antesDelPedido ? inicioTramos : yaPaso(caso.aviso_regla),
+    ...avisos,
+    antesDelPedido,
+    inicioNota: inicioDeLaEntrega(avisos, recibida),
+    inicioProduccion: preaviso !== null || avisoAnterior !== null ? inicioDeLaEntrega(avisos, recibido) : inicioTramos,
     heredado: caso.heredado === true,
     avisos: lista(caso.avisos_rpad).map(diaDe).filter((dia) => dia !== null && dia <= ctx.al),
     emails: lista(caso.emails_rpad).map(diaDe).filter((dia) => dia !== null && dia <= ctx.al),
     nota: recibida === null ? null : { numero: nota.numero ?? null, tipo: nota.tipo, recibida },
-    recibido: actualizacion ? yaPaso(caso.recibido) : null,
+    recibido,
     carga: actualizacion ? yaPaso(caso.carga) : null,
     origen: externa && ORIGENES_DATOS.includes(caso.origen) ? caso.origen : null,
     actualizacion, cierre, como: caso.como ?? null, activo: caso.activo !== false,
@@ -480,8 +543,8 @@ const medir = (h, ctx) => {
     if (valor !== null) destino[clave] = valor;
   };
   if (h.avisoRegla !== null && h.venc !== null && h.venc >= ctx.inicio && h.venc <= ctx.fin) sumar(terminados, 'aviso', h.avisoRegla, h.venc);
-  // Externa: la redacción va de `inicioNota` (el aviso de la regla, o el primero si se avisó ya vencido o si la nota es anterior al de la
-  // regla) a la nota DGMIT; la respuesta, de la primera nota del ciclo a la entrega, salvo que los datos salieran de una fuente pública
+  // Externa: la redacción va de `inicioNota` (el aviso de la regla, el primero si se avisó ya vencido o, si la nota es anterior, uno que ya
+  // había salido) a la nota DGMIT; la respuesta, de la primera nota del ciclo a la entrega, salvo que los datos salieran de una fuente pública
   // (no fue el área)
   if (h.aplicaNota && h.nota !== null) {
     if (h.inicioNota !== null && enElAnio(h.nota.recibida, ctx)) sumar(terminados, 'tramite', h.inicioNota, h.nota.recibida);
@@ -490,10 +553,10 @@ const medir = (h, ctx) => {
       else if (h.abierto) sumar(enCurso, 'respuesta', h.nota.recibida, ctx.al);
     }
   }
-  // Interna: la producción del relevamiento va del aviso a la entrega
-  if (!h.externa && h.inicioTramos !== null) {
-    if (h.recibido !== null) { if (enElAnio(h.recibido, ctx)) sumar(terminados, 'produccion', h.inicioTramos, h.recibido); }
-    else if (h.abierto) sumar(enCurso, 'produccion', h.inicioTramos, ctx.al);
+  // Interna: la producción del relevamiento va del aviso (`inicioProduccion`) a la entrega
+  if (!h.externa && h.inicioProduccion !== null) {
+    if (h.recibido !== null) { if (enElAnio(h.recibido, ctx)) sumar(terminados, 'produccion', h.inicioProduccion, h.recibido); }
+    else if (h.abierto) sumar(enCurso, 'produccion', h.inicioProduccion, ctx.al);
   }
   if (h.recibido !== null && enElAnio(h.carga, ctx)) sumar(terminados, 'carga', h.recibido, h.carga);
   return { terminados, enCurso, pendiente: h.requiereNota && h.abierto && h.avisos.length > 0 && h.nota === null };
@@ -512,10 +575,11 @@ const CIERRES_CON_NOTA = Object.freeze(['actualizacion', 'reprogramacion']);
 const notaPendiente = (h, ctx) => h.requiereNota && h.activo && h.nota === null && h.avisos.length > 0
   && (h.abierto || (CIERRES_CON_NOTA.includes(h.como) && enElAnio(h.cierre, ctx) && h.origen !== 'fuente_publica'));
 
-// El aviso que se muestra de un ciclo: el de la regla o, si no lo hubo, el primero ({ dia, que }; sin aviso hasta `al`, null y '')
+// El aviso que se muestra de un ciclo: el de la regla o, si no lo hubo, el primero ({ dia, que }; sin aviso hasta `al`, null y ''; antes del
+// pedido formal, el preaviso, sin `que`: el del caso es el del pedido)
 const avisoMostrado = (h) => {
   const dia = h.caso.aviso_regla != null ? h.avisoRegla : h.primerAviso;
-  return { dia, que: dia !== null && typeof h.caso.aviso_que === 'string' ? h.caso.aviso_que : '' };
+  return { dia, que: dia !== null && !h.antesDelPedido && typeof h.caso.aviso_que === 'string' ? h.caso.aviso_que : '' };
 };
 
 // El motivo de un vencimiento sin el aviso de la regla, en palabras (Ruling 7): uno dado de alta después de su vencimiento «se dio de
@@ -645,7 +709,7 @@ const ENTREGA_DEL_RELEVAMIENTO = 'Entrega del relevamiento';
 
 // Quién actúa en cada tramo (con el nombre entero: en el modal hay lugar), los rótulos de la tabla del modal (spec 2026-11-08, 3: las
 // dos puntas de la etapa y la columna de los días), de dónde sale cada fecha, en los hechos del ciclo (hechosDe): las mismas que cuenta
-// medir (la redacción, desde `inicioNota`; la producción, desde `inicioTramos`), y en qué punta va el número de la nota DGMIT (spec
+// medir (la redacción, desde `inicioNota`; la producción, desde `inicioProduccion`), y en qué punta va el número de la nota DGMIT (spec
 // 2026-11-08, 4: junto a su fecha; sin `numero`, en ninguna). La carga es el único tramo cuyas puntas cambian con la gestión: las de la
 // interna van aparte (puntasDelModal)
 const DEL_MODAL = Object.freeze({
@@ -663,7 +727,7 @@ const DEL_MODAL = Object.freeze({
   }),
   produccion: Object.freeze({
     quien: 'DGMIT y Dirección de Investigación Territorial', puntas: Object.freeze([PEDIDO_DDPC, ENTREGA_DEL_RELEVAMIENTO]),
-    dias: 'Días de producción', desde: (h) => h.inicioTramos, hasta: (h) => h.recibido
+    dias: 'Días de producción', desde: (h) => h.inicioProduccion, hasta: (h) => h.recibido
   }),
   carga: Object.freeze({
     quien: 'Datos Públicos', puntas: Object.freeze(['Datos recibidos', 'Carga en el portal']), dias: 'Días de preparación y carga',
@@ -694,16 +758,16 @@ const AVISADO_YA_VENCIDO = 'avisado ya vencido: desde ese primer aviso';
 const MARCAN_LOS_YA_VENCIDOS = Object.freeze(['tramite', 'produccion']);
 const avisadoYaVencido = (h) => h.heredado && h.inicioTramos !== null;
 
-// Lo que dice debajo de su aviso una fila de la redacción que se cuenta desde el primer aviso del ciclo (inicioDeLaNota): la fecha de
-// arriba es ese primer aviso, y el renglón dice cuál es el aviso de la regla (spec 2026-12-17-nota-dgmit-fecha-corregida, 5)
-const primerAvisoDeLaNota = (h) => `primer aviso: la nota es anterior al del ${formatoCorto(h.inicioTramos)}`;
+// En los tramos que empiezan en el aviso, lo que se dice si la entrega se cuenta desde otro (otroInicio)
+const OTRO_INICIO = Object.freeze({ tramite: otroInicioDeLaNota, produccion: otroInicioDelRelevamiento });
 
 // El renglón de debajo de la primera fecha de una fila del modal (la clave `nota`): nada en una nota pendiente de carga, que no tiene
-// días; en la redacción, el del primer aviso; en la redacción y en la producción, el del avisado ya vencido. Nunca los dos: un avisado
-// ya vencido ya empieza en su primer aviso
+// días; en la redacción y en la producción, el del aviso desde el que se cuenta, si no es el que cuenta (otroInicio), o el del avisado ya
+// vencido. Nunca los dos: un avisado ya vencido ya empieza en su primer aviso
 const notaDeLaFila = (clave, h, estado) => {
   if (estado === 'pendiente') return '';
-  if (clave === 'tramite' && desdeElPrimerAviso(h)) return primerAvisoDeLaNota(h);
+  const otro = OTRO_INICIO[clave]?.(h) ?? null;
+  if (otro !== null) return otro.renglon;
   return MARCAN_LOS_YA_VENCIDOS.includes(clave) && avisadoYaVencido(h) ? AVISADO_YA_VENCIDO : '';
 };
 
@@ -771,18 +835,24 @@ const LINEAS_DEL_MODAL = Object.freeze({
   fuentePublica: (n) => lineaDe(n, '1 ciclo se resolvió con datos de una fuente pública: no cuenta en este tramo.',
     `${n} ciclos se resolvieron con datos de una fuente pública: no cuentan en este tramo.`),
   fuentePublicaEnLaCarga: (n) => lineaDe(n, '1 ciclo se resolvió con datos de una fuente pública: la carga se cuenta desde que se obtuvo.',
-    `${n} ciclos se resolvieron con datos de una fuente pública: la carga se cuenta desde que se obtuvo.`)
+    `${n} ciclos se resolvieron con datos de una fuente pública: la carga se cuenta desde que se obtuvo.`),
+  notasDesdeElPreaviso: (n) => lineaDe(n, '1 nota se entregó antes del pedido formal: se cuenta desde el preaviso.',
+    `${n} notas se entregaron antes del pedido formal: se cuentan desde el preaviso.`),
+  relevamientosDesdeElPreaviso: (n) => lineaDe(n, '1 relevamiento se entregó antes del pedido formal: se cuenta desde el preaviso.',
+    `${n} relevamientos se entregaron antes del pedido formal: se cuentan desde el preaviso.`)
 });
 
 // «Cómo se cuenta» del modal (spec 2026-11-07, 5): lo que no está en la cifra del tramo y cómo se cuentan algunos de los que sí, con las
 // cantidades del tramo (las de `medidas`, sin los destildados), en el orden de la spec; las líneas en 0 no van. Los que no requieren nota
 // y los resueltos con una fuente pública, con los filtros de aclaracionesDe (que no cambia: el Ciclo de vida usa sus cuentas; un test ata
 // las cantidades); los avisados ya vencidos de la redacción y de la producción son las filas de la lista (`ciclos`) con su marca
-// (AVISADO_YA_VENCIDO): las que dicen «primer aviso: …» no son de esos
+// (AVISADO_YA_VENCIDO): las que dicen «primer aviso: …» no son de esos. Los que se cuentan desde el preaviso, los que cuentan en la cifra
+// (una nota de otro año no está en la lista)
 const comoSeCuentaEnElModal = (clave, medidas, ctx, tramo, ciclos) => {
   const L = LINEAS_DEL_MODAL;
   const cuantos = (filtro) => medidas.filter(filtro).length;
   const yaVencidosDeLaLista = () => L.yaVencidos(ciclos.filter((c) => c.nota === AVISADO_YA_VENCIDO).length);
+  const desdeElPreaviso = () => cuantos((m) => Number.isFinite(m.terminados[clave]) && OTRO_INICIO[clave](m.h)?.preaviso === true);
   const noRequierenNota = () => L.noRequierenNota(cuantos((m) => m.enLista && !m.h.aplicaNota));
   // Los en curso, con el «hace» de los PDF en las dos unidades (tramo.en_curso es el de la vista en corridos)
   const enCurso = () => {
@@ -797,13 +867,13 @@ const comoSeCuentaEnElModal = (clave, medidas, ctx, tramo, ciclos) => {
       L.yaVencidosDelAviso(cuantos((m) => avisadoYaVencido(m.h) && venceEnElAnio(m.h, ctx))),
       L.sinElAvisoDeLaRegla(cuantos((m) => esDeLaCobertura(m.h, ctx) && m.h.avisoRegla === null && !avisadoYaVencido(m.h)))
     ],
-    tramite: () => [L.pendientes(tramo.pendientes ?? 0), yaVencidosDeLaLista(), noRequierenNota()],
+    tramite: () => [L.pendientes(tramo.pendientes ?? 0), yaVencidosDeLaLista(), noRequierenNota(), L.notasDesdeElPreaviso(desdeElPreaviso())],
     respuesta: () => [
       enCurso(),
       L.fuentePublica(cuantos((m) => m.enLista && m.h.aplicaNota && m.h.origen === 'fuente_publica' && enElAnio(m.h.carga, ctx))),
       noRequierenNota()
     ],
-    produccion: () => [enCurso(), yaVencidosDeLaLista()],
+    produccion: () => [enCurso(), yaVencidosDeLaLista(), L.relevamientosDesdeElPreaviso(desdeElPreaviso())],
     carga: () => [L.fuentePublicaEnLaCarga(cuantos((m) => Number.isFinite(m.terminados.carga) && m.h.origen === 'fuente_publica'))]
   };
   return lineas[clave]().filter((linea) => linea !== '');
@@ -1088,16 +1158,17 @@ const filaDe = (m, ctx) => {
   } else if (h.caso.aviso_regla == null && h.caso.motivo_sin_aviso != null && esperabaElAviso(h, ctx.al)) {
     textoDelAviso = textoDelMotivo(h);
   }
-  // La redacción, desde donde se cuenta (inicioNota): si es desde el primer aviso, la frase lo dice con su fecha, porque el aviso que
-  // muestra la fila sigue siendo el de la regla
-  const desdeDeLaNota = desdeElPrimerAviso(h) ? `desde el primer aviso, del ${formatoCorto(h.inicioNota)}` : DESDE_EL_AVISO;
+  // La redacción y la producción, desde donde se cuentan: si no es el aviso que muestra la fila, la frase dice cuál es, con su fecha
+  const desdeDeLaNota = otroInicioDeLaNota(h)?.desde ?? DESDE_EL_AVISO;
   const nota = h.nota !== null
     ? { numero: h.nota.numero, tipo: TEXTO_TIPO_NOTA_DGMIT[h.nota.tipo] ?? '', texto: h.inicioNota === null ? '' : textoDeDias(enLasDos(h.inicioNota, h.nota.recibida), desdeDeLaNota) }
     : { numero: null, tipo: '', texto: notaPendiente(h, ctx) ? 'pendiente de carga' : '' };
   let textoDeRecibido = '';
   if (h.recibido !== null) {
     if (h.aplicaNota && h.nota !== null && h.origen !== 'fuente_publica') textoDeRecibido = textoDeDias(enLasDos(h.nota.recibida, h.recibido), DESDE_LA_NOTA);
-    else if (!h.externa && h.inicioTramos !== null) textoDeRecibido = textoDeDias(enLasDos(h.inicioTramos, h.recibido), DESDE_EL_AVISO);
+    else if (!h.externa && h.inicioProduccion !== null) {
+      textoDeRecibido = textoDeDias(enLasDos(h.inicioProduccion, h.recibido), otroInicioDelRelevamiento(h)?.desde ?? DESDE_EL_AVISO);
+    }
   } else if (h.abierto) {
     const conNota = h.externa && h.nota !== null;
     const desde = conNota ? h.nota.recibida : h.inicioTramos;

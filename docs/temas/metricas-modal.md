@@ -6,6 +6,7 @@ Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-11-07-metricas-cajones-y-ciclos-design.md`
 - `docs/superpowers/specs/2026-11-08-metricas-modal-rotulos-design.md`
 - `docs/superpowers/specs/2026-12-17-nota-dgmit-fecha-corregida-design.md`
+- `docs/superpowers/specs/2026-12-21-metricas-preaviso-y-pedido-formal-design.md`
 
 Solo en la página (spec 2026-11-07-metricas-cajones-y-ciclos, 5): el PDF no lo lleva.
 
@@ -38,9 +39,14 @@ Solo en la página (spec 2026-11-07-metricas-cajones-y-ciclos, 5): el PDF no lo 
   Sin ciclos, «Sin ciclos en 2026.» y sin tabla.
 - «avisado ya vencido: desde ese primer aviso» va debajo del aviso solo en las filas con días (las que cuentan y las en curso) de la redacción y de la producción (decisión del usuario del 08/11/2026): una nota pendiente de carga no tiene días contados desde ningún lado.
   La línea «N ciclos se avisaron ya vencidos: se cuentan desde ese primer aviso.» de «Cómo se cuenta» cuenta esas mismas filas.
-- «primer aviso: la nota es anterior al del 22/07/2026» va en la misma clave `nota`, debajo del aviso, en las filas que cuentan de la redacción cuya nota DGMIT se cuenta desde el primer aviso del ciclo (`inicioNota`; spec 2026-12-17-nota-dgmit-fecha-corregida, 5; la regla, en `docs/temas/metricas-y-reportes.md`).
-  La primera fecha de esa fila es el primer aviso, la del renglón es la del aviso de la regla, y el punto del gráfico va en esos días.
-  Las dos marcas nunca van en la misma fila, y la línea de los avisados ya vencidos cuenta solo las filas con la suya.
+- En las filas que cuentan de la redacción y de la producción, si la entrega se cuenta desde otro aviso que el que cuenta (`inicioDeLaEntrega`; la regla, en `docs/temas/metricas-y-reportes.md`), la misma clave `nota` dice cuál es (`otroInicio`):
+  «preaviso: la nota es anterior al pedido del 22/07/2026»;
+  «aviso del vencimiento anterior: la nota es anterior al del 22/07/2026» o, si todavía no lo hay, «aviso del vencimiento anterior: el del nuevo todavía no salió»;
+  «primer aviso: la nota es anterior al del 22/07/2026».
+  En la producción, «el relevamiento» en lugar de «la nota».
+  La primera fecha de esa fila es la de ese aviso, la del renglón es la del que cuenta, y el punto del gráfico va en esos días.
+  Las marcas nunca van juntas en la misma fila, y la línea de los avisados ya vencidos cuenta solo las filas con la suya.
+- «5 notas se entregaron antes del pedido formal: se cuentan desde el preaviso.» («5 relevamientos se entregaron…» en la producción) va al final de «Cómo se cuenta», por las filas que cuentan desde el preaviso: una nota de otro año no está en la lista ni en la línea.
 - El número de la nota DGMIT («(N° 7/26)», con el «°» del Seguimiento) va en la misma celda que la fecha de la nota: en la redacción, junto a la entrega de la nota (`hasta`), y en la respuesta del área, junto a la primera fecha (`desde`).
   Lo llevan las filas que tienen esa fecha: en la redacción, las que cuentan; en la respuesta, las que cuentan y las en curso.
   Una nota pendiente de carga no tiene número ni fecha: su celda dice «pendiente de carga».
