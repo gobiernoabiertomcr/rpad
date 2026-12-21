@@ -765,6 +765,117 @@ describe('el primer párrafo de los avisos de la víspera (spec 2026-12-05)', ()
   });
 });
 
+// Los datasets que ya tienen su nota DGMIT en el ciclo (nota_dgmit, que suma prepararContenido) van en una tabla aparte del aviso
+// externo; si todos la tienen, la nota sale como constancia (spec 2026-12-21-pedido-con-nota-dgmit, 5; textos aprobados por el usuario)
+describe('aviso externo con la nota DGMIT ya entregada (spec 2026-12-21)', () => {
+  const NOTA = { numero: '90/26', tipo: 'solicitud', recibida: '2026-07-17' };
+  const INTRO = 'Los siguientes conjuntos de datos se encuentran próximos a cumplir su plazo de actualización:';
+  const INTRO_CON_NOTA = 'Los siguientes conjuntos de datos, también próximos a cumplir su plazo de actualización, ya tienen la nota de esa Dirección General. Se informan como constancia y no requieren una nueva nota:';
+  // Sin la tabla de próximos arriba y con un párrafo que pide (la víspera): la misma, sin «también»
+  const INTRO_SIN_PROXIMOS = INTRO_CON_NOTA.replace(', también próximos', ', próximos');
+  const CONSTANCIA = 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, requieren ser actualizados y ya tienen la nota de esa Dirección General. La presente queda como constancia de la solicitud en su fecha: no se requiere una nueva nota.';
+  const COLUMNAS = ['Conjunto de datos', 'Área responsable', 'Frecuencia', 'Nota DGMIT', 'Datos solicitados'];
+  const con = (cambios = {}) => dataset({ id: 1, titulo: 'Con', requiere_nota: 1, nota_dgmit: NOTA, ...cambios });
+  const sin = (cambios = {}) => dataset({ id: 2, titulo: 'Sin', requiere_nota: 1, nota_dgmit: null, ...cambios });
+  const externa = (datasets, cambios = {}) => nota({ gestion: 'externa', datasets, ...cambios });
+  // Los mismos datasets, como llegaban antes: sin la clave
+  const sinLaClave = (datasets) => datasets.map(({ nota_dgmit, ...resto }) => resto);
+  const titulos = (n) => n.secciones.map(s => [s.clave, s.filas.map(f => f.valores[0])]);
+
+  it('algunos con nota: dos tablas, cada una con sus columnas, y el párrafo de siempre', () => {
+    const n = externa([con(), sin()]);
+    assert.deepEqual(titulos(n), [['proximo', ['Sin']], ['con_nota', ['Con']]]);
+    const [proximos, conNota] = n.secciones;
+    assert.equal(proximos.introduccion, INTRO);
+    assert.equal(proximos.columnas[3], 'Requiere nota DGMIT');
+    assert.equal(conNota.titulo, 'Con nota DGMIT ya entregada');
+    assert.equal(conNota.introduccion, INTRO_CON_NOTA);
+    assert.deepEqual(conNota.columnas, COLUMNAS);
+    assert.deepEqual(conNota.filas[0].valores, ['Con', 'Área Uno', 'Anualmente', 'N° 90/26 (17/07/2026)', 'Del 01/01/2026 al 30/11/2026']);
+    assert.equal(conNota.filas[0].situacion, null);
+    assert.equal(conNota.proporciones, undefined, 'el PDF usa las de 5 columnas');
+    assert.equal(n.parrafoInicial, externa(sinLaClave([con(), sin()])).parrafoInicial);
+    assert.equal(n.anexo, 'Anexo: reporte de los conjuntos de datos (2 hojas).');
+    const html = renderHtml(n);
+    assert.ok(html.indexOf('<b>Próximos a vencer</b>') < html.indexOf('<b>Con nota DGMIT ya entregada</b>'));
+    assert.ok(html.includes(`>${INTRO_CON_NOTA}</p>`) && html.includes('>Nota DGMIT</th>') && html.includes('>N° 90/26 (17/07/2026)</td>'));
+    const texto = renderTexto(n);
+    assert.ok(texto.includes(INTRO_CON_NOTA) && texto.includes('    Nota DGMIT: N° 90/26 (17/07/2026)\n'), texto);
+  });
+
+  it('todos con nota: solo la segunda tabla, con la presentación de siempre, y el párrafo de constancia', () => {
+    const n = externa([con(), con({ id: 3, titulo: 'Otro' })]);
+    assert.deepEqual(titulos(n), [['con_nota', ['Con', 'Otro']]]);
+    assert.equal(n.secciones[0].titulo, 'Con nota DGMIT ya entregada');
+    assert.equal(n.secciones[0].introduccion, INTRO);
+    assert.equal(n.parrafoInicial, CONSTANCIA);
+    assert.ok(renderHtml(n).includes(`>${CONSTANCIA}</p>`) && renderTexto(n).includes(`\n${CONSTANCIA}\n`));
+    assert.ok(!renderHtml(n).includes('Solicito tenga a bien'));
+  });
+
+  it('en la víspera de una licencia, el párrafo es siempre el de la víspera', () => {
+    for (const version of ['preaviso', 'pedido']) {
+      const vispera = { version, desde: '2027-03-01', hasta: '2027-03-19' };
+      for (const datasets of [[con()], [con(), sin()]]) {
+        const n = externa(datasets, { vispera });
+        assert.equal(n.parrafoInicial, externa(sinLaClave(datasets), { vispera }).parrafoInicial, version);
+        assert.notEqual(n.parrafoInicial, CONSTANCIA);
+        const { clave, introduccion } = n.secciones.at(-1);
+        assert.deepEqual([clave, introduccion], ['con_nota', datasets.length === 1 ? INTRO_SIN_PROXIMOS : INTRO_CON_NOTA], version);
+      }
+    }
+  });
+
+  it('sin ninguna nota, el HTML y el texto son los mismos que sin el dato', () => {
+    const datasets = [sin({ antecedente: { cantidad: 1, primera: '2026-10-01', ultima: '2026-10-01' } }), sin({ id: 3, titulo: 'Otro', vencimiento: '2027-01-31' })];
+    const [n, antes] = [externa(datasets), externa(sinLaClave(datasets))];
+    assert.deepEqual(n, antes);
+    assert.equal(renderHtml(n), renderHtml(antes));
+    assert.equal(renderTexto(n), renderTexto(antes));
+  });
+
+  it('la interna y las reiteraciones no miran la nota', () => {
+    for (const [tipo, gestion] of [['aviso', 'interna'], ['reiteracion', 'interna'], ['reiteracion', 'externa']]) {
+      const datasets = [con(), sin(), con({ id: 4, titulo: 'Vencido', vencimiento: '2026-10-31' })];
+      assert.deepEqual(nota({ tipo, gestion, datasets }), nota({ tipo, gestion, datasets: sinLaClave(datasets) }), `${tipo} ${gestion}`);
+    }
+  });
+
+  it('un vencido de un aviso externo sigue en su tabla aunque tenga nota, y entonces el párrafo pide', () => {
+    const vencido = con({ id: 4, titulo: 'Vencido', vencimiento: '2026-10-31' });
+    const n = externa([vencido, con(), sin()]);
+    assert.deepEqual(titulos(n), [['proximo', ['Sin']], ['con_nota', ['Con']], ['vencido', ['Vencido']]]);
+    assert.notEqual(externa([vencido, con()]).parrafoInicial, CONSTANCIA);
+    assert.equal(externa([vencido, con()]).secciones[0].introduccion, INTRO_SIN_PROXIMOS);
+  });
+
+  it('con «Requiere nota DGMIT» en No y una nota entregada, va en la segunda tabla', () => {
+    const n = externa([con({ requiere_nota: 0 }), sin({ requiere_nota: 0 })]);
+    assert.deepEqual(titulos(n), [['proximo', ['Sin']], ['con_nota', ['Con']]]);
+    assert.equal(n.secciones[0].filas[0].valores[3], 'No');
+  });
+
+  it('con varios vencimientos, cada tabla agrupa los suyos', () => {
+    const enero = { vencimiento: '2027-01-31' };
+    const dos = externa([sin(), sin({ id: 3, titulo: 'Sin enero', ...enero }), con(), con({ id: 5, titulo: 'Con enero', ...enero })]);
+    assert.deepEqual(dos.secciones.map(s => s.filas.map(f => f.grupo)),
+      [['Vence el 31/12/2026', 'Vence el 31/01/2027'], ['Vence el 31/12/2026', 'Vence el 31/01/2027']]);
+  });
+
+  it('el antecedente y el párrafo del adelanto siguen', () => {
+    const adelantado = { numero: 7, anio: 2026, fecha: '2026-07-10' };
+    const antecedente = { cantidad: 1, primera: '2026-07-01', ultima: '2026-07-01' };
+    const n = externa([con({ adelantado, antecedente }), sin({ adelantado })]);
+    assert.equal(n.secciones[1].filas[0].antecedente, 'Antecedente: notificado a la DGMIT por correo electrónico el 01/07/2026.');
+    assert.equal(n.adelanto, 'Este pedido ya se había adelantado por Nota Digital N° 7/26 del 10/07/2026.');
+  });
+
+  it('el número de la nota, que se escribe a mano, sale escapado en el HTML', () => {
+    const n = externa([con({ nota_dgmit: { ...NOTA, numero: '9<b>&/26' } })]);
+    assert.ok(renderHtml(n).includes('>N° 9&lt;b&gt;&amp;/26 (17/07/2026)</td>'));
+  });
+});
+
 describe('textos del 14/10/2026', () => {
   it('el aviso interno dice "En tal sentido, solicito"', () => {
     assert.ok(nota().parrafoInicial.includes('requieren ser actualizados. En tal sentido, solicito tenga a bien gestionar su actualización'));

@@ -504,6 +504,35 @@ describe('renderPdf: tabla de 5 columnas del aviso externo con valores reales', 
     assert.deepEqual(fragmentos(n, textos), []);
   });
 
+  // Los que ya tienen su nota DGMIT, en su tabla (spec 2026-12-21-pedido-con-nota-dgmit, 5): "Nota DGMIT" en lugar de "Requiere nota DGMIT"
+  describe('la tabla de los que ya tienen su nota DGMIT', () => {
+    const NOTA = { numero: '90/26', tipo: 'solicitud', recibida: '2026-07-17' };
+    const conNota = (cuales, notaDgmit = NOTA) => avisoReal({ datasets: AVISO_REAL.map((d, i) => ({ ...d, nota_dgmit: cuales(i) ? notaDgmit : null })) });
+    const adentro = (textos) => {
+      for (const t of textos) assert.ok(t.x + anchoDe(t.texto, t.tamano) <= ANCHO_HOJA - 30 * MM + 0.5, `"${t.texto}" sale del margen derecho`);
+    };
+
+    it('las dos tablas, cada una con su título y sus encabezados enteros, dentro de los márgenes', async () => {
+      const n = conNota(i => i % 2 === 0);
+      assert.deepEqual(n.secciones.map(s => s.clave), ['proximo', 'con_nota']);
+      const textos = textosPorHoja(await renderPdf(n)).flat();
+      adentro(textos);
+      assert.deepEqual(fragmentos(n, textos), [], textos.map(t => t.texto).join(' | '));
+      const lineas = lineasPorHoja(await renderPdf(n)).flat();
+      assert.ok(lineas.indexOf('Próximos a vencer') >= 0 && lineas.indexOf('Próximos a vencer') < lineas.indexOf('Con nota DGMIT ya entregada'), lineas.join(' | '));
+      // El encabezado entra en un renglón, y la nota, en dos: el número y, debajo, su fecha
+      const [columna] = xDeLasColumnas(textos, ['Nota DGMIT']);
+      assert.deepEqual(renglonesDeLaCelda(textos, 'Nota DGMIT', columna), ['Nota DGMIT']);
+      assert.deepEqual(renglonesDeLaCelda(textos, 'N° 90/26 (17/07/2026)', columna), ['N° 90/26', '(17/07/2026)']);
+      assert.ok(!renglonesDeTabla(textos).some(numeralSuelto));
+    });
+
+    it('un número de nota de 40 caracteres sin espacios no saca nada de los márgenes', async () => {
+      const n = conNota(() => true, { ...NOTA, numero: 'W'.repeat(40) });
+      adentro(textosPorHoja(await renderPdf(n)).flat());
+    });
+  });
+
   // Spec 18: "Cuatrimestralmente (Acumulado)" es la frecuencia más larga de los avisos reales: va en dos renglones, con la palabra
   // más larga ("Cuatrimestralmente") entera y sin salir del margen derecho
   it('la frecuencia dice "(Acumulado)" en los acumulados de menos de un año y en ningún otro, sin partir palabras ni salir del margen', async () => {

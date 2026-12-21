@@ -15,10 +15,12 @@ notasDgmitReglas (la validación de una nota DGMIT y de su motivo, pura).
 
 - Se dice «Entregada» en todo lo que se ve (decisión del usuario, 06/11/2026); la columna y el campo de la API siguen siendo `recibida`, que es un contrato y no se ve. «Recibido el» es otra cosa: el día en que llegaron los datos.
 - Qué es: la nota formal que la DGMIT (con la Dirección Administrativa) le manda al área por fuera del RPAD.
-  Acá solo se registra (número, día en que se le entregó al área, tipo y datasets) y queda en el Seguimiento de cada dataset que pide.
+  Acá solo se registra (número, día en que se entregó, tipo y datasets) y queda en el Seguimiento de cada dataset que pide.
   Revierte la decisión de la spec del Seguimiento de no cargar nada a mano (24/10/2026).
   No es un aviso del RPAD ni una Nota Digital (esa la manda el RPAD a la DGMIT): no cuenta en "Avisos del ciclo abierto" ni en la columna de avisos de la lista y no cambia `avisosDelCiclo`, `ultimoAviso`, `ciclosDe`, `hitosDe` ni el estado.
-  No sale ningún email y no cambia ninguna Nota Digital.
+  No sale ningún email, y no cambia qué Notas Digitales salen, cuándo ni con qué datasets.
+  Sí cambia dónde va el dataset en el aviso externo que salga después: en la tabla «Con nota DGMIT ya entregada» (`docs/temas/notas-digitales.md`).
+  «Entregada» es el día en que la DGMIT la entrega, no el día en que el área la recibe: antes pasa por la subsecretaría y la secretaría de cada lado.
   Gestión interna no tiene nota formal (el relevamiento sigue "por fuera del RPAD").
   Las tablas arrancan vacías; las notas anteriores se cargan a mano desde el Seguimiento (decisión del usuario, 25/10/2026): no hay SQL de importación.
   Antiobjetivo: que algo se lea como un reproche o un control sobre la DGMIT.
@@ -65,7 +67,7 @@ notasDgmitReglas (la validación de una nota DGMIT y de su motivo, pura).
   Cada dataset dice a qué ciclo fue la nota, con el texto que arma el servidor (`textoDelCicloDeLaNota`).
   «Corregir» pasa al formulario de siempre, con «Volver a la lista» (`#nd-volver`), y cerrar o guardar vuelve a la lista; «Anular» abre encima el modal de siempre. Los botones, con `editable`, la regla de siempre.
 - Las reglas (`services/seguimientoReglas.js`): vigentes son las no anuladas recibidas hasta hoy (el anexo usa la fecha de la nota como hoy).
-  Una nota es del ciclo que regía el día en que se le entregó al área, a las 00:00 (`cicloDelAviso`): si ese día se aprobó una actualización, queda en el ciclo anterior.
+  Una nota es del ciclo que regía el día en que se entregó, a las 00:00 (`cicloDelAviso`): si ese día se aprobó una actualización, queda en el ciclo anterior.
   Si ningún ciclo regía ese día (anterior al primero, o posterior a la baja), `cicloDelAviso` da el 0, salvo lo que dice `fueraDeLosCiclos`: ahí no es de ningún ciclo, porque ya la respondió una carga.
   Con un solo ciclo (un dataset sin alta conocida y sin actualizaciones registradas "empieza" en su vencimiento), si `recibida` es anterior a la última carga en el portal (`dataset.ultima`; sin ella, cuenta; ruling R7).
   Con varios, si es posterior a la baja o anterior a la carga que el dataset tenía al empezar el primero (`cargaAntesDelPrimerCiclo`); si esa carga no se conoce, porque el primer ciclo lo cerró una actualización simple, es del primero, que no tiene vencimiento y no suma en ningún tramo.

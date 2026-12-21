@@ -10,7 +10,7 @@ import {
 } from './notasDigitalesContenido.js';
 import { renderPdf } from './notasDigitalesPdf.js';
 import { renderAnexo } from './notasDigitalesAnexo.js';
-import { fuentesDeLaNota, seguimientosDeLaNota, renderAnexoDeReiteracion } from './notasDigitalesSeguimiento.js';
+import { fuentesDeLaNota, seguimientosDeLaNota, renderAnexoDeReiteracion, notasDgmitDelAviso } from './notasDigitalesSeguimiento.js';
 import {
   hoyArgentina, ahoraArgentina, esFechaIso, periodoDe, periodoSiguiente, esMesDeReiteracion, sumarDias, formatoCorto, diasEntre
 } from './notasDigitalesCalendario.js';
@@ -71,7 +71,17 @@ const fichasDelAviso = async (datasets, fecha) => {
     .filter(f => f.vencimiento);
 };
 
-// Agrega a cada dataset lo que la nota muestra: antecedentes y contactos (externa); en los avisos, las fichas del anexo.
+// Los datasets de un aviso externo con su nota DGMIT del ciclo (nota_dgmit, o null), primero los que no la tienen: el orden de las tablas
+// (construirNota), que siguen el anexo y lo que se guarda (spec 2026-12-21-pedido-con-nota-dgmit). Estable: en cada grupo, el que traían
+const conSuNotaDgmit = async (datasets, fecha) => {
+  const notas = await notasDgmitDelAviso(datasets, fecha);
+  return datasets
+    .map(d => ({ ...d, nota_dgmit: notas.get(d.id) ?? null }))
+    .sort((a, b) => Number(a.nota_dgmit !== null) - Number(b.nota_dgmit !== null));
+};
+
+// Agrega a cada dataset lo que la nota muestra: antecedentes, contactos (externa) y, en los avisos externos, su nota DGMIT; en los avisos,
+// las fichas del anexo.
 // fecha: el día de la nota. Un dataset que no trae su pedido (uno armado a mano: los de la selección lo traen) lo calcula
 // acá, una sola vez, con las fechas de la nota y su día: la tabla de la nota, el anexo y lo que se guarda en
 // notas_digitales_datasets salen del mismo cálculo.
@@ -79,10 +89,11 @@ const prepararContenido = async ({ tipo, gestion, datasets, fecha }) => {
   // Antecedente de los emails anteriores, de todos los datasets: en los avisos va en una fila a todo el ancho y en
   // las reiteraciones, en la celda "Informado en" (spec 6.4)
   const antecedentes = await antecedentesDe(datasets.map(d => d.id));
-  const conDatos = datasets.map(d => ({
+  const completos = datasets.map(d => ({
     informado: null, reiteraciones: 0, ...(d.pedido === undefined ? conPedido({ tipo_gestion: gestion, ...d }, fecha) : d),
     antecedente: antecedentes.get(d.id) ?? null
   }));
+  const conDatos = tipo === 'aviso' && gestion === 'externa' ? await conSuNotaDgmit(completos, fecha) : completos;
   const areas = gestion === 'externa' ? await areasDe([...new Set(datasets.map(d => d.area_id))]) : [];
   const fichas = tipo === 'aviso' ? await fichasDelAviso(conDatos, fecha) : [];
   return { datasets: conDatos, areas, fichas };

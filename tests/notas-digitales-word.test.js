@@ -387,6 +387,23 @@ describe('bloquesDeNotaDigital: el HTML que arma hoy renderHtml', () => {
     assert.ok(bloques.every(b => !textoDe(b).includes('Nombre Apellido')));
   });
 
+  // La tabla de los que ya tienen su nota DGMIT (spec 2026-12-21-pedido-con-nota-dgmit): una tabla más, de 5 columnas
+  it('un aviso externo con datasets que ya tienen su nota DGMIT: las dos tablas, con su nota', () => {
+    const { datasets: [proximo], areas } = ejemplo('aviso', 'externa', '2026-11-02');
+    const bloques = bloquesDeNotaDigital(renderHtml(construirNota({
+      tipo: 'aviso', gestion: 'externa', numero: 3, anio: 2026, fecha: '2026-11-02', areas, config: { linea_cc_externa: 'CC' },
+      firma: { titular: { nombre: 'Nombre Apellido', cargo: 'Cargo' } },
+      datasets: [proximo, { ...proximo, id: 1, titulo: 'El que ya la tiene', nota_dgmit: { numero: '90/26', tipo: 'solicitud', recibida: '2026-07-17' } }]
+    })));
+    const tablas = tablasDe(bloques);
+    assert.deepEqual(tablas.map(t => encabezadoDe(t)[3]), ['Requiere nota DGMIT', 'Nota DGMIT']);
+    assert.ok(tablas.every(t => t.letra === 17 && t.sinPartirPalabras === true));
+    assert.deepEqual(tablas.map(t => t.anchos), [PROPORCIONES[5], PROPORCIONES[5]]);
+    const [titulo, , , laNota] = tablas[1].filas[1].celdas.map(c => textoDePartes(c.partes));
+    assert.deepEqual([titulo, laNota], ['El que ya la tiene', 'N°\u00a090/26 (17/07/2026)']);
+    assert.ok(bloques.some(b => b.tipo === 'parrafo' && textoDe(b) === 'Con nota DGMIT ya entregada'));
+  });
+
   // Los HTML de prueba son fotos fijas: si cambia renderHtml (la marca de la firma, la tabla de las dos firmas, la primera línea o
   // el remitente), las notas nuevas darían 422. Acá cada nota se arma con el código de hoy y los datos de ejemplo() (notasDigitales.js)
   const FECHA = '2026-11-02';

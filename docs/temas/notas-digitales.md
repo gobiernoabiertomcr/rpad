@@ -9,6 +9,7 @@ Historia y motivos, en las specs:
 - `docs/superpowers/specs/2026-10-24-reiteracion-en-su-anexo-design.md`
 - `docs/superpowers/specs/2026-10-24-notas-hoja-oficio-design.md`
 - `docs/superpowers/specs/2026-12-05-parrafo-de-la-vispera-design.md`
+- `docs/superpowers/specs/2026-12-21-pedido-con-nota-dgmit-design.md`
 
 ## Archivos
 
@@ -51,6 +52,23 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
   `datasetsExternosPorArea` (`avisosDiariosService.js`) deja afuera a los `requiere_nota = 0` (`AND (d.requiere_nota IS NULL OR d.requiere_nota = 1)`), porque ese email anticipa una nota formal que ese dataset no recibe.
   La vista previa y la prueba del email en Correos usan la misma función.
   Un dataset con "No" no desaparece de ninguna nota a DGMIT.
+  Sale también por los que ya tienen su nota DGMIT entregada, a propósito (decisión del usuario, 21/12/2026).
+  La nota pasa por la subsecretaría y la secretaría de la DGMIT, y por la secretaría y la subsecretaría de destino, antes de llegar al área: «próximamente recibirán una nota formal» sigue siendo cierto.
+- Los datasets que ya tienen su nota DGMIT (spec 2026-12-21-pedido-con-nota-dgmit), en todo aviso externo, con licencia del firmante o sin ella.
+  Van en una segunda tabla, «Con nota DGMIT ya entregada», con 5 columnas: la cuarta es «Nota DGMIT» (`N° 90/26 (17/07/2026)`: el número y la fecha de entrega que se cargó) en lugar de «Requiere nota DGMIT».
+  Pasa sobre todo en una licencia: entre el preaviso y el pedido formal, la DGMIT puede entregar la nota de varios.
+  En un aviso común, solo si el vencimiento se corrigió antes de vencer y ya se había avisado el anterior.
+  No salen del aviso, a propósito: el preaviso anuncia que cada solicitud se presenta en su fecha, Métricas cuenta desde el pedido formal, y sin el aviso un dataset entraría a la reiteración como «Sin aviso previo».
+  La nota es la última vigente del ciclo abierto, entregada hasta el día del aviso: `notasDgmitDelAviso` (`services/notasDigitalesSeguimiento.js`), sobre `notasDgmitDelCicloAbierto`, la regla del Seguimiento y del Generador de Notas.
+  Y vale solo si ese día el RPAD ya le había avisado a la DGMIT en ese ciclo (`respondeAUnAviso`, con `avisosDelCiclo`; decisión del usuario, 21/12/2026).
+  Sin eso, una nota del pedido anterior entregada cuando los datos ya se cargaron cae en el ciclo nuevo, y el aviso diría que no hace falta otra nota cuando sí.
+  Por eso el Seguimiento puede mostrar una nota en el ciclo abierto y el aviso pedir el dataset igual: es a propósito, ante la duda se pide.
+  `prepararContenido` se la suma a cada dataset (`nota_dgmit`) y pone primero a los que no la tienen: el anexo sigue el orden de las tablas.
+  `construirNota` arma la sección (`clave: 'con_nota'`); en la base, los dos grupos se guardan con `seccion = 'proximo'`, de la que dependen el Seguimiento y Métricas.
+  Los textos son del usuario: ninguno dice que el área ya recibió la nota, porque la fecha es la de la entrega y la nota todavía tiene que llegar (ver el email de los 40 días).
+  Si todos la tienen, el primer párrafo es el de la constancia (`CONSTANCIA`), que no pide gestionar nada; en la víspera de una licencia, siempre el de la víspera.
+  Si la lectura falla, el error queda en la consola y el aviso sale igual, en una sola tabla: `notasDgmitDelAviso` nunca tira.
+  La interna y la reiteración no miran la nota DGMIT: la reiteración sale porque los datos todavía no llegaron, y su anexo ya la muestra.
 - Anexo de la reiteración (interna y externa): un solo PDF, con una hoja A4 por dataset de la nota en el orden de la tabla (primero los próximos a vencer y después los vencidos:
   `ordenDeLaTabla`), cada una la hoja del Seguimiento de ese dataset (`seguimientoDe(fuentes, fecha, OPCIONES_CINTA_PDF, { anexo: true })`, con la fecha de la nota como hoy;
   `{ anexo: true }` deja neutral el tramo de la nota formal sin nota DGMIT: ver `docs/temas/notas-dgmit.md`).
@@ -224,4 +242,4 @@ firmasService (la firma de cada usuario) e imagenesSubidas (las imágenes que ll
 
 ## Archivos de tests
 
-`requiere-nota-reglas.test.js`, `requiere-nota-api.test.js`, `notas-contenido.test.js`, `notas-pdf.test.js`, `notas-seguimiento-anexo.test.js`, `notas-motor.test.js`, `notas-api.test.js`, `seguimiento-pdf.test.js`, `feriados-en-notas.test.js`, `notas-anexo.test.js`
+`requiere-nota-reglas.test.js`, `requiere-nota-api.test.js`, `notas-contenido.test.js`, `notas-pdf.test.js`, `notas-seguimiento-anexo.test.js`, `notas-motor.test.js`, `notas-api.test.js`, `seguimiento-pdf.test.js`, `feriados-en-notas.test.js`, `notas-anexo.test.js`, `notas-con-nota-dgmit.test.js`, `notas-digitales-word.test.js`

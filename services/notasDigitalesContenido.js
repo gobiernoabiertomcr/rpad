@@ -49,11 +49,22 @@ const SECCIONES = {
     titulo: 'Próximos a vencer',
     introduccion: 'Los siguientes conjuntos de datos se encuentran próximos a cumplir su plazo de actualización:'
   },
+  // Los próximos a vencer de un aviso externo que ya tienen su nota DGMIT en el ciclo (spec 2026-12-21-pedido-con-nota-dgmit; textos
+  // aprobados por el usuario). No dice que el área la recibió, a propósito: la nota pasa por la subsecretaría y la secretaría de cada
+  // lado antes de llegar, y la fecha que se carga es la de la entrega. Su introducción la elige introduccionConNota
+  con_nota: { titulo: 'Con nota DGMIT ya entregada' },
   vencido: {
     titulo: 'Plazo de actualización vencido',
     introduccion: 'Los siguientes conjuntos de datos se encuentran con su plazo de actualización vencido:'
   }
 };
+
+// La introducción de esa tabla. Con el primer párrafo de la constancia, que ya dice lo demás, la de los próximos; si no, dice que ya
+// tienen la nota y que no requieren otra, con «también» solo si arriba está la tabla de los próximos (en la víspera de una licencia
+// puede no estar, y su párrafo sigue siendo el de la víspera)
+const introduccionConNota = ({ hayProximos, esConstancia }) => (esConstancia
+  ? SECCIONES.proximo.introduccion
+  : `Los siguientes conjuntos de datos, ${hayProximos ? 'también ' : ''}próximos a cumplir su plazo de actualización, ya tienen la nota de esa Dirección General. Se informan como constancia y no requieren una nueva nota:`);
 
 const JUSTIFICACION = {
   aviso: [
@@ -152,8 +163,12 @@ const PARRAFO_PREAVISO = {
   externa: 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, son los que corresponde solicitar durante mi licencia. La presente es un aviso anticipado, para su conocimiento: cada solicitud será presentada en su fecha, conforme a la autorización que se indica a continuación.'
 };
 const ORACION_ANTICIPO = (vispera) => `Con motivo de mi licencia, ${periodoLicencia(vispera)}, se anticipan los que corresponde solicitar durante ese período.`;
+// Un aviso externo en que todos los datasets ya tienen su nota DGMIT no pide gestionar nada: queda como constancia del pedido en su
+// fecha (spec 2026-12-21-pedido-con-nota-dgmit, 5; texto aprobado por el usuario)
+const CONSTANCIA = 'Informo a Ud. que los conjuntos de datos detallados a continuación, publicados en el Portal de Datos Abiertos Municipal y provistos por otras áreas municipales y organismos, requieren ser actualizados y ya tienen la nota de esa Dirección General. La presente queda como constancia de la solicitud en su fecha: no se requiere una nueva nota.';
 // Una reiteración, o un aviso sin víspera, lleva el párrafo de siempre
-const parrafoInicialDe = (tipo, gestion, vispera) => {
+const parrafoInicialDe = (tipo, gestion, vispera, esConstancia) => {
+  if (esConstancia) return CONSTANCIA;
   if (tipo !== 'aviso' || !vispera) return PARRAFO_INICIAL[tipo][gestion];
   if (vispera.version === 'preaviso') return PARRAFO_PREAVISO[gestion];
   return `${AVISO[gestion].pide} ${ORACION_ANTICIPO(vispera)} ${AVISO[gestion].solicita}`;
@@ -282,8 +297,11 @@ const RAYA = '—';
 // Las externas (spec 2026-10-20-requiere-nota-y-anexo-reiteracion, 1.5) suman "Requiere nota DGMIT" entre la frecuencia y el
 // pedido: el aviso pasa a 5 columnas y la reiteración sigue con 7, porque "Situación" deja de ser una columna y va debajo de
 // la fecha, en la celda "Venció" (o "Vence"): con 8, todas quedaban en su mínimo y el título se partía. La interna no cambia.
-const conColumnasDeAviso = (tipo, clave) => tipo === 'aviso' && clave === 'proximo';
+// La de los que ya tienen su nota DGMIT (spec 2026-12-21-pedido-con-nota-dgmit) es la del aviso externo con la nota en lugar de
+// "Requiere nota DGMIT".
+const conColumnasDeAviso = (tipo, clave) => tipo === 'aviso' && clave !== 'vencido';
 const columnasDe = (tipo, gestion, clave) => {
+  if (clave === 'con_nota') return ['Conjunto de datos', 'Área responsable', 'Frecuencia', 'Nota DGMIT', 'Datos solicitados'];
   const vence = clave === 'vencido' ? 'Venció' : 'Vence';
   if (gestion === 'externa') {
     const comunes = ['Conjunto de datos', 'Área responsable', 'Frecuencia', 'Requiere nota DGMIT', 'Datos solicitados'];
@@ -326,8 +344,17 @@ export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPru
   const asunto = `${esPrueba ? '[PRUEBA] ' : ''}Nota Digital N° ${numeroTexto} – Ref.: ${ref} (gestión ${gestion} – ${cuando})`;
 
   const externa = gestion === 'externa';
-  const secciones = ['proximo', 'vencido'].map((clave) => {
-    const incluidos = datasets.filter(d => (d.vencimiento < fecha ? 'vencido' : 'proximo') === clave);
+  // La tabla de cada dataset. nota_dgmit, { numero, tipo, recibida } o null, la suma prepararContenido (notasDigitales.js) en los
+  // avisos externos: en los demás no se mira
+  const claveDe = (d) => {
+    if (d.vencimiento < fecha) return 'vencido';
+    return tipo === 'aviso' && externa && d.nota_dgmit ? 'con_nota' : 'proximo';
+  };
+  const hayProximos = datasets.some(d => claveDe(d) === 'proximo');
+  // En la víspera de una licencia del firmante, el párrafo es el de la víspera, aunque todos tengan su nota
+  const esConstancia = !vispera && datasets.length > 0 && datasets.every(d => claveDe(d) === 'con_nota');
+  const secciones = ['proximo', 'con_nota', 'vencido'].map((clave) => {
+    const incluidos = datasets.filter(d => claveDe(d) === clave);
     const columnas = columnasDe(tipo, gestion, clave);
     const deAviso = conColumnasDeAviso(tipo, clave);
     // Los próximos de un aviso van agrupados por vencimiento si hay más de uno; las demás tablas, tal cual (sin grupos)
@@ -340,8 +367,11 @@ export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPru
       // dato; de la base llega 0 o 1). "Datos solicitados": el pedido calculado el día de la nota (d.pedido, de la selección)
       const frecuencia = frecuenciaEnNota({ frecuencia: d.frecuencia_nombre, tipo: d.tipo_pedido, meses: d.meses });
       const pedido = d.pedido?.texto || RAYA;
+      const deLaNota = clave === 'con_nota'
+        ? `N° ${d.nota_dgmit.numero} (${formatoCorto(d.nota_dgmit.recibida)})`
+        : textoRequiereNota(d.requiere_nota, RAYA);
       const valores = externa
-        ? [d.titulo, d.area_nombre, frecuencia, textoRequiereNota(d.requiere_nota, RAYA), pedido]
+        ? [d.titulo, d.area_nombre, frecuencia, deLaNota, pedido]
         : [d.titulo, d.area_nombre, frecuencia, pedido];
       // Reiteraciones: el antecedente de los emails anteriores es la segunda parte de la celda "Informado en", en
       // todas las filas (con aviso o "Sin aviso previo"); cada formato la escribe en letra más chica
@@ -378,7 +408,8 @@ export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPru
         proporciones: filas.some(f => f.informadoAnterior) ? PROPORCIONES_EXTERNA.conSegunda : PROPORCIONES_EXTERNA.sinSegunda
       }
       : {};
-    return { clave, ...SECCIONES[clave], columnas, filas, ...deSieteExterna };
+    const presentacion = clave === 'con_nota' ? { introduccion: introduccionConNota({ hayProximos, esConstancia }) } : {};
+    return { clave, ...SECCIONES[clave], ...presentacion, columnas, filas, ...deSieteExterna };
   }).filter(seccion => seccion.filas.length > 0);
 
   const contactos = gestion === 'externa'
@@ -400,8 +431,8 @@ export const construirNota = ({ tipo, gestion, numero = null, anio = null, esPru
     ref,
     destinatario: DESTINATARIO,
     avisoAdjunto: AVISO_ADJUNTO.conAnexo,
-    // En la víspera de una licencia del firmante, el preaviso o el pedido adelantado (parrafoInicialDe)
-    parrafoInicial: parrafoInicialDe(tipo, gestion, vispera),
+    // En la víspera de una licencia del firmante, el preaviso o el pedido adelantado; si todos tienen su nota DGMIT, la constancia
+    parrafoInicial: parrafoInicialDe(tipo, gestion, vispera, esConstancia),
     secciones,
     contactos,
     // Una hoja del anexo por dataset, los próximos a vencer y los vencidos

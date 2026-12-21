@@ -6,7 +6,9 @@
 // más nuevo, cuenta en «Avisos del ciclo abierto» y tiene su marca en la cinta. Lleva las notas DGMIT cargadas hasta el momento en
 // que se genera; sin nota, el tramo de la nota formal es neutral (spec 2026-10-24-notas-dgmit, 7).
 import { fuentesDe } from './seguimientoDatos.js';
-import { seguimientoDe } from './seguimientoReglas.js';
+import {
+  seguimientoDe, notasDgmitDelCicloAbierto, avisosDelCiclo, ciclosDe, momentoDe, momentoDeEnvioDeNota
+} from './seguimientoReglas.js';
 import { renderAnexoDeSeguimiento, OPCIONES_CINTA_PDF } from './seguimientoPdf.js';
 
 // El circuito del anexo (spec 2026-10-24-notas-dgmit, 7): el anexo le llega solo a la DGMIT y a la Dirección Administrativa con cada
@@ -35,6 +37,41 @@ export const fuentesDeLaNota = async (datasets, fuentesPorId = null) => {
     if (!fuentes.get(dataset.id)) throw new Error(`El anexo de la reiteración necesita el Seguimiento de cada dataset: falta el del dataset ${dataset.id}`);
   }
   return fuentes;
+};
+
+// ¿El RPAD ya le había avisado a la DGMIT, en el ciclo abierto, el día en que se entregó esta nota? Con los avisos del Seguimiento
+// (avisosDelCiclo: Notas Digitales enviadas y, antes de ellas, los emails), solo los que habían salido hasta ese día
+const respondeAUnAviso = (fuentes, fecha, nota) => {
+  const ciclos = ciclosDe(fuentes, fecha) ?? [];
+  const yaHabiaSalido = (momento) => momento !== null && momento.slice(0, 10) <= nota.recibida;
+  return avisosDelCiclo({
+    notas: fuentes.notas.filter(n => yaHabiaSalido(momentoDeEnvioDeNota(n))), emails: fuentes.emails.filter(e => yaHabiaSalido(momentoDe(e.enviado)))
+  }, ciclos, ciclos.length - 1).total > 0;
+};
+
+/**
+ * La nota DGMIT de cada dataset de un aviso externo (spec 2026-12-21-pedido-con-nota-dgmit, 4): Map<id, { numero, tipo, recibida }>, con la
+ * última vigente de su ciclo abierto entregada hasta la fecha del aviso, la misma del Seguimiento y del Generador de Notas; un dataset sin
+ * nota no figura. Vale solo si responde a un aviso del RPAD de ese ciclo (decisión del usuario, 21/12/2026): una nota del pedido anterior que
+ * se entrega cuando los datos ya se cargaron cae en el ciclo nuevo, y el aviso diría que no hace falta otra nota cuando sí. Alcanza con mirar
+ * la última: si ella no responde a un aviso, las anteriores tampoco.
+ * Nunca tira: el aviso no puede dejar de salir por esto. Si la lectura falla queda en la consola y el Map, vacío: el aviso sale en una sola
+ * tabla y los pide a todos.
+ */
+export const notasDgmitDelAviso = async (datasets, fecha) => {
+  try {
+    const fuentesPorId = await fuentesDe(datasets.map(d => d.id));
+    const notas = new Map();
+    for (const { id } of datasets) {
+      const fuentes = fuentesPorId.get(id);
+      const nota = notasDgmitDelCicloAbierto(fuentes, fecha).at(-1);
+      if (nota && respondeAUnAviso(fuentes, fecha, nota)) notas.set(id, nota);
+    }
+    return notas;
+  } catch (error) {
+    console.error('No se pudieron leer las notas DGMIT de los datasets del aviso: sale sin decir cuáles ya la tienen.', error);
+    return new Map();
+  }
 };
 
 /**
